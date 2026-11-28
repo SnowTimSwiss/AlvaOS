@@ -34,6 +34,9 @@ FILE = 'calendar.json'
 COLORS = ['#039be5', '#7986cb', '#33b679', '#8e24aa', '#e67c73', '#f6bf26', '#f4511e', '#3f51b5',
           '#616161', '#0b8043', '#d50000']
 REPEATS = ('', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly')
+# A reminder: minutes before the start (negative: after it, e.g. -540 is 9:00 on an all-day event's
+# day). The phone's calendar shows it; the NAS only keeps it and hands it on over CalDAV (VALARM).
+REMINDER_MIN, REMINDER_MAX = -1440, 4 * 7 * 1440
 ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,40}$')
 MAX_EVENTS = 20000
 MAX_TASKS = 5000
@@ -106,10 +109,15 @@ def check_event(item: dict[str, Any], calendars: list[str]) -> tuple[dict[str, A
     until = _day(item.get('until')) if item.get('until') and repeat else None
     if item.get('until') and repeat and not until:
         return None, 'Choose the last day it repeats.'
+    reminder = item.get('reminder')
+    if reminder is not None and (isinstance(reminder, bool) or not isinstance(reminder, int)
+                                 or not REMINDER_MIN <= reminder <= REMINDER_MAX):
+        return None, 'Choose when to be reminded.'
     return {'id': str(item['id']) if ID_RE.match(str(item.get('id') or '')) else _new_id(),
             'calendar': calendar, 'title': _text(item.get('title'), 300), 'start': start, 'end': end,
             'all_day': all_day, 'color': color, 'location': _text(item.get('location'), 300),
-            'notes': _text(item.get('notes'), 8000), 'repeat': repeat, 'until': until or ''}, ''
+            'notes': _text(item.get('notes'), 8000), 'repeat': repeat, 'until': until or '',
+            **({'reminder': reminder} if reminder is not None else {})}, ''
 
 
 def check_task(item: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:

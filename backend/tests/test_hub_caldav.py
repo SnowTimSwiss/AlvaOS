@@ -166,3 +166,44 @@ def test_long_lines_are_folded_without_breaking_letters():
     assert cd._repeat("FREQ=DAILY;COUNT=99999999999999", day)[0] == "daily"      # cut short, not an error
     assert cd._repeat("FREQ=YEARLY;COUNT=99999", day)[0] in ("yearly", "")
     assert cd._repeat("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=99999999999999", day)[0] == "weekdays"
+
+
+# ── Reminders (VALARM) ───────────────────────────────────────────────────────
+
+def phone_event(trigger_line):
+    return ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:r-1\r\nDTSTART:20261201T100000\r\n"
+            "DTEND:20261201T110000\r\nSUMMARY:Dentist\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n"
+            f"{trigger_line}\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\n"
+            "END:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+
+
+@pytest.mark.parametrize("line, minutes", [
+    ("TRIGGER:-PT15M", 15), ("TRIGGER;RELATED=START:-P1D", 1440), ("TRIGGER:PT9H", -540),
+    ("TRIGGER;RELATED=END:-PT5M", None), ("TRIGGER;VALUE=DATE-TIME:20261201T090000Z", None),
+    ("TRIGGER:-P60W", None),
+])
+def test_the_first_reminder_of_a_phones_event_is_kept(line, minutes):
+    [(kind, props)] = cd.components(phone_event(line))
+    item, _ = cd.event_from(props)
+    assert item.get("reminder") == minutes
+
+
+def test_a_reminder_is_handed_to_the_phone_as_an_alarm():
+    base = {"id": "e1", "title": "Dentist", "start": "2026-12-01T10:00", "end": "2026-12-01T11:00",
+            "all_day": False, "repeat": "", "until": ""}
+    ics = cd.ics_of({**base, "reminder": 30}, "event")
+    assert "BEGIN:VALARM" in ics and "TRIGGER:-PT30M" in ics
+    assert "TRIGGER:PT540M" in cd.ics_of({**base, "all_day": True, "start": "2026-12-01", "end": "2026-12-01",
+                                           "reminder": -540}, "event")
+    assert "VALARM" not in cd.ics_of(base, "event")
+    [(_, props)] = cd.components(ics)
+    assert cd.event_from(props)[0]["reminder"] == 30                       # the same back
+
+
+def test_the_page_checks_a_reminder():
+    import hub_calendar as cal
+    ok = {"title": "x", "start": "2026-12-01T10:00", "end": "2026-12-01T11:00"}
+    assert cal.check_event({**ok, "reminder": 15}, ["main"])[0]["reminder"] == 15
+    assert "reminder" not in cal.check_event(ok, ["main"])[0]
+    for bad in ("15", True, 10**9, -5000):
+        assert cal.check_event({**ok, "reminder": bad}, ["main"])[0] is None

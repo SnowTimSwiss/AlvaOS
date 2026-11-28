@@ -20,7 +20,8 @@ Places are the person's own calendar file and every family calendar
 
 What the page cannot show is simplified when a phone saves it: one repeat
 rule (daily, weekdays, weekly, monthly, yearly, with an end day; "every
-2 weeks" becomes weekly), no exceptions to a repeat, no reminders. Times are
+2 weeks" becomes weekly), no exceptions to a repeat, one reminder (the first
+alarm, relative to the start; the phone shows it). Times are
 local times of the NAS ("floating"), like on the page. Nothing here needs a
 library: iCalendar is a simple line format.
 """
@@ -91,7 +92,7 @@ def _unescape(value: str) -> str:
 
 def components(text: str) -> list[tuple[str, dict[str, tuple[dict[str, str], str]]]]:
     """The VEVENTs and VTODOs of a calendar: [(kind, {NAME: (params, value)})].
-    Nested parts (alarms, time zones) are skipped."""
+    Nested parts are skipped, except the trigger of an event's first alarm (as X-ALARM-TRIGGER)."""
     found, stack = [], []
     current: dict[str, tuple[dict[str, str], str]] = {}
     for line in _unfold(text):
@@ -108,6 +109,9 @@ def components(text: str) -> list[tuple[str, dict[str, tuple[dict[str, str], str
             continue
         if len(stack) == 2 and stack[-1] in ('VEVENT', 'VTODO') and name not in current:
             current[name] = (params, value)
+        elif len(stack) == 3 and stack[1] == 'VEVENT' and stack[-1] == 'VALARM' and name == 'TRIGGER' \
+                and 'X-ALARM-TRIGGER' not in current:
+            current['X-ALARM-TRIGGER'] = (params, value)
     return found
 
 
@@ -215,7 +219,22 @@ def event_from(props: dict[str, tuple[dict[str, str], str]]) -> tuple[dict[str, 
         return None, 'The start of the event could not be read.'
     if 'RRULE' in props:
         item['repeat'], item['until'] = _repeat(props['RRULE'][1], first)
+    reminder = _reminder(*props['X-ALARM-TRIGGER']) if 'X-ALARM-TRIGGER' in props else None
+    if reminder is not None:
+        item['reminder'] = reminder
     return item, ''
+
+
+def _reminder(params: dict[str, str], value: str) -> int | None:
+    """Minutes before the start, from an alarm's TRIGGER; None for what the page cannot show
+    (a fixed date and time, or relative to the end)."""
+    if params.get('VALUE', '').upper() == 'DATE-TIME' or params.get('RELATED', 'START').upper() == 'END':
+        return None
+    length = _duration(value)
+    if length is None:
+        return None
+    minutes = round(-length.total_seconds() / 60)
+    return minutes if cal.REMINDER_MIN <= minutes <= cal.REMINDER_MAX else None
 
 
 def task_from(props: dict[str, tuple[dict[str, str], str]]) -> dict[str, Any]:
@@ -286,6 +305,11 @@ def ics_of(item: dict[str, Any], kind: str) -> str:
                 last = date.fromisoformat(item['until'])
                 rule += f';UNTIL={last:%Y%m%d}' if item.get('all_day') else f';UNTIL={last:%Y%m%d}T235959'
             lines.append(f'RRULE:{rule}')
+        reminder = item.get('reminder')
+        if isinstance(reminder, int) and not isinstance(reminder, bool):
+            trigger = f'-PT{reminder}M' if reminder >= 0 else f'PT{-reminder}M'
+            lines += ['BEGIN:VALARM', 'ACTION:DISPLAY', f"DESCRIPTION:{_escape(str(item.get('title') or 'Reminder'))}",
+                      f'TRIGGER:{trigger}', 'END:VALARM']
         lines.append('END:VEVENT')
     else:
         lines += ['BEGIN:VTODO', f'UID:{_uid(item)}', f'DTSTAMP:{_stamp(item)}',

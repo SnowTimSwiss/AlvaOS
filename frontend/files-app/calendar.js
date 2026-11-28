@@ -15,6 +15,7 @@
         check: '<path d="M20 6 9 17l-5-5"/>',
         'check-circle': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
         circle: '<circle cx="12" cy="12" r="10"/>',
+        bell: '<path d="M10.27 21a2 2 0 0 0 3.46 0"/><path d="M3.26 15.33A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.67C19.41 13.96 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.41 5.96-2.74 7.33"/>',
         'map-pin': '<path d="M20 10c0 4.99-5.54 10.19-7.4 11.8a1 1 0 0 1-1.2 0C9.54 20.19 4 14.99 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
         notes: '<path d="M15 12h-5M15 8h-5M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>',
         repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
@@ -83,6 +84,17 @@
     const TASK_COLOR = '#1a73e8';
 
     // ── Repeats ────────────────────────────────────────────────────────────
+    // A reminder: minutes before the start; the phone's calendar (CalDAV) shows it.
+    const REMIND_TIMED = [[0, 'At the start'], [5, '5 minutes before'], [10, '10 minutes before'], [15, '15 minutes before'],
+        [30, '30 minutes before'], [60, '1 hour before'], [120, '2 hours before'], [1440, '1 day before'], [2880, '2 days before'], [10080, '1 week before']];
+    const REMIND_DAY = [[-540, 'On the day at 9:00'], [900, 'The day before at 9:00'], [2340, '2 days before at 9:00'], [9540, '1 week before at 9:00']];
+    function remindOptions(allDay, current) {
+        const list = allDay ? REMIND_DAY : REMIND_TIMED;
+        const known = current === undefined || current === null || list.some(([v]) => v === current);
+        return `<option value=""${current === undefined || current === null ? ' selected' : ''}>No reminder</option>`
+            + list.map(([v, label]) => `<option value="${v}"${v === current ? ' selected' : ''}>${label}</option>`).join('')
+            + (known ? '' : `<option value="${current}" selected>${current >= 0 ? `${current} minutes before` : `${-current} minutes after the start`}</option>`);
+    }
     const REPEATS = [['', 'Does not repeat'], ['daily', 'Every day'], ['weekdays', 'Every weekday (Monday to Friday)'],
         ['weekly', 'Every week'], ['monthly', 'Every month'], ['yearly', 'Every year']];
     function repeatText(ev) {
@@ -1149,6 +1161,7 @@
                 <label class="ed-until" ${ev.repeat ? '' : 'hidden'}>until <input type="date" name="until" value="${esc(ev.until || '')}" aria-label="Last day"></label>
             </div>
             <div class="ed-field">${icon('calendar')}<select name="target" aria-label="Calendar">${targetOptions(target, false)}</select></div>
+            <div class="ed-field">${icon('bell')}<select name="reminder" aria-label="Reminder" title="Your phone or computer reminds you, if it syncs this calendar">${remindOptions(!!ev.all_day, ev.reminder)}</select></div>
             <div class="ed-field">${icon('palette')}${swatches('color', ev.color || '', true)}</div>
             <div class="ed-field">${icon('map-pin')}<input name="location" placeholder="Add location" value="${esc(ev.location || '')}" maxlength="300"></div>
             <div class="ed-field top">${icon('notes')}<textarea name="notes" placeholder="Add description" rows="4" maxlength="8000">${esc(ev.notes || '')}</textarea></div>
@@ -1156,8 +1169,13 @@
             <div class="actions">${existing ? '<button type="button" class="btn ghost danger" data-del>Delete</button><span class="grow"></span>' : ''}
                 <button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" data-save>Save</button></div>`, true);
         const f = (n) => d.el.querySelector(`[name="${n}"]`);
+        let wasAllDay = !!ev.all_day;
         const sync = () => {
             const all = f('all_day').checked;
+            if (all !== wasAllDay) {         // other choices for a whole day; "none" stays none
+                wasAllDay = all;
+                f('reminder').innerHTML = remindOptions(all, f('reminder').value === '' ? null : (all ? 900 : 15));
+            }
             f('st').hidden = all;
             f('et').hidden = all;
             d.el.querySelector('.ed-until').hidden = !f('repeat').value;
@@ -1204,6 +1222,7 @@
                 repeat: f('repeat').value, until: f('repeat').value ? f('until').value : '',
                 color: (d.el.querySelector('[name="color"]:checked') || {}).value || '',
                 location: f('location').value.trim(), notes: f('notes').value,
+                ...(f('reminder').value !== '' ? { reminder: Number(f('reminder').value) } : {}),
             };
             try {
                 await save(pid, 'event', item);
