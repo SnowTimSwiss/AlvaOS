@@ -21,6 +21,7 @@
         flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
         bookmark: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
         globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+        image: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
         ghost: '<path d="M9 10h.01M15 10h.01"/><path d="M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z"/>',
     });
 
@@ -39,6 +40,7 @@
     let chats = [];
     let problem = '';
     let keepDays = 30;
+    let attached = [];       // pictures for the next message (data URLs, made smaller in shrink)
     let limit = { per_day: 0, used: 0 };      // messages a day the admin allows (0: no limit)
     let privateMode = false;
     let canSearch = false;    // web search is on and open to this person
@@ -273,13 +275,16 @@
                 <div class="ch-scroll" id="ch-scroll"><div class="ch-thread" id="ch-thread"></div></div>
                 <div class="ch-bottom">
                     <form class="ch-box" id="ch-box">
+                        <div class="ch-attached" id="ch-attached" hidden></div>
                         <textarea id="ch-input" rows="1" placeholder="Message" aria-label="Message" maxlength="32000"></textarea>
+                        <input type="file" id="ch-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
                         <div class="ch-tools">
                             <button type="button" class="ch-pill" id="ch-search" aria-pressed="false" title="Search the web first (DuckDuckGo) and answer with sources" hidden>${icon('globe')}<span>Search</span></button>
                             <button type="button" class="ch-pill" id="ch-think" aria-pressed="false" title="Think first: slower, better for hard questions" hidden>${icon('bulb')}<span>Think</span></button>
                             <div class="ch-effort" id="ch-effort" role="group" aria-label="How hard it thinks" hidden>
                                 ${EFFORTS.map(([v, label, hint]) => `<button type="button" data-effort="${v}" title="${hint}">${label}</button>`).join('')}
                             </div>
+                            <button type="button" class="ch-pill" id="ch-attach" title="Add a picture (for models that can see pictures)">${icon('image')}<span>Picture</span></button>
                             <span class="ch-grow"></span>
                             <button type="submit" class="ch-send" id="ch-send" aria-label="Send" title="Send (Enter)">${icon('arrow-up')}</button>
                         </div>
@@ -298,6 +303,25 @@
             $c('#ch-input').focus();
         });
         $c('#ch-new-small').addEventListener('click', newChat);
+        $c('#ch-attach').addEventListener('click', () => $c('#ch-file').click());
+        $c('#ch-file').addEventListener('change', async (e) => {
+            const files = [...e.target.files];
+            e.target.value = '';
+            for (const file of files) {
+                if (attached.length >= 4) { toast('Up to 4 pictures in one message.', 'error'); break; }
+                try { attached.push(await shrink(file)); } catch (_e) { toast(`"${file.name}" could not be read as a picture.`, 'error'); }
+            }
+            renderAttached();
+            renderTools();
+            $c('#ch-input').focus();
+        });
+        $c('#ch-attached').addEventListener('click', (e) => {
+            const b = e.target.closest('[data-unattach]');
+            if (!b) return;
+            attached.splice(Number(b.dataset.unattach), 1);
+            renderAttached();
+            renderTools();
+        });
         $c('#ch-menu').addEventListener('click', () => { $c('#ch-side').classList.add('open'); $c('#ch-scrim').hidden = false; });
         $c('#ch-scrim').addEventListener('click', closeSide);
         $c('#ch-list').addEventListener('click', onListClick);
@@ -381,13 +405,41 @@
         $c('#ch-search').setAttribute('aria-pressed', canSearch && searchOn);
         root.classList.toggle('is-private', privateMode);
         root.querySelectorAll('[data-effort]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.effort === effort));
-        const empty = !$c('#ch-input').value.trim();
+        const empty = !$c('#ch-input').value.trim() && !attached.length;
         const send = $c('#ch-send');
         send.innerHTML = icon(streaming ? 'stop' : 'arrow-up');
         send.setAttribute('aria-label', streaming ? 'Stop' : 'Send');
         send.title = streaming ? 'Stop' : 'Send (Enter)';
         send.disabled = !streaming && (empty || !!problem);
         $c('#ch-input').disabled = !!problem;
+    }
+
+    // Pictures for the next message: made smaller here (at most 1600 pixels a side, JPEG), so
+    // a phone photo of 8 MB becomes a few hundred KB before it goes to the NAS and the model.
+    function shrink(file) {
+        return new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = () => {
+                URL.revokeObjectURL(url);
+                const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+                canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                resolve(canvas.toDataURL('image/jpeg', 0.85));
+            };
+            img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('not a picture')); };
+            img.src = url;
+        });
+    }
+    function renderAttached() {
+        const el = $c('#ch-attached');
+        el.hidden = !attached.length;
+        el.innerHTML = attached.map((src, i) => `<span class="ch-att"><img src="${src}" alt=""><button type="button" data-unattach="${i}" aria-label="Remove this picture" title="Remove">×</button></span>`).join('');
     }
 
     // ── The chats on the left ──────────────────────────────────────────────
@@ -591,7 +643,11 @@
             <div class="ch-think-text">${esc(m.reasoning)}</div></details>`;
     }
     function messageHtml(m, i, live) {
-        if (m.role === 'user') return `<div class="ch-msg user"><div class="ch-bubble">${esc(m.content)}</div></div>`;
+        if (m.role === 'user') {
+            const pics = (m.images || []).filter((src) => /^data:image\/(png|jpeg|webp|gif);base64,/.test(src))
+                .map((src) => `<img src="${esc(src)}" alt="A picture you sent">`).join('');
+            return `<div class="ch-msg user">${pics ? `<div class="ch-pics">${pics}</div>` : ''}${m.content ? `<div class="ch-bubble">${esc(m.content)}</div>` : ''}</div>`;
+        }
         cites = m.sources && m.sources.length ? m.sources : null;
         const body = m.content ? markdown(m.content) : '';
         cites = null;
@@ -676,12 +732,15 @@
     async function send() {
         const input = $c('#ch-input');
         const text = input.value.trim();
-        if (!text || streaming || problem) return;
+        if ((!text && !attached.length) || streaming || problem) return;
         input.value = '';
         grow();
+        const images = attached;
+        attached = [];
+        renderAttached();
         if (!chat) chat = { id: '', title: '', messages: [] };
         const history = privateMode ? chat.messages.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content })) : null;
-        chat.messages.push({ role: 'user', content: text });
+        chat.messages.push({ role: 'user', content: text, ...(images.length ? { images } : {}) });
         const picked = current() || {};
         const answer = { role: 'assistant', content: '', reasoning: '', model: picked.model, service: picked.service };
         chat.messages.push(answer);
@@ -697,8 +756,8 @@
                 method: 'POST', credentials: 'same-origin', signal: controller.signal,
                 headers: { 'Content-Type': 'application/json', 'X-AlvaOS-Files': '1' },
                 body: JSON.stringify(privateMode
-                    ? { private: true, history, message: text, model, reasoning, effort, search: canSearch && searchOn }
-                    : { chat: chat.id || null, message: text, model, reasoning, effort, search: canSearch && searchOn }),
+                    ? { private: true, history, message: text, images, model, reasoning, effort, search: canSearch && searchOn }
+                    : { chat: chat.id || null, message: text, images, model, reasoning, effort, search: canSearch && searchOn }),
             });
             if (!res.ok) {
                 const data = await res.json().catch(() => ({}));

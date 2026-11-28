@@ -44,10 +44,55 @@ EFFORTS = ('low', 'medium', 'high')
 MAX_CHATS = 2000
 MAX_MESSAGE = 32000
 MAX_CONTEXT_MESSAGES = 40
+# Pictures in a message, for models that can read them: data URLs the page made smaller.
+IMAGE_RE = re.compile(r'^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$')
+MAX_IMAGES = 4                 # in one message
+MAX_IMAGE_CHARS = 3_000_000    # one picture as a data URL (about 2 MB)
+IMAGES_IN_CONTEXT = 4          # pictures of the last messages that are sent again with a question
 USAGE_FILE = '/var/lib/alvaos/chat_usage.json'   # messages per person today, for the daily limit
 _usage_lock = threading.Lock()
 SYSTEM_PROMPT = ('You are a helpful assistant. Answer in the language of the question. Use Markdown where it '
                  'helps (lists, code blocks, tables). Today is {today}.')
+
+
+def clean_images(raw: Any) -> tuple[list[str], str]:
+    """The pictures of a message, or why not."""
+    if raw in (None, []):
+        return [], ''
+    if not isinstance(raw, list) or len(raw) > MAX_IMAGES:
+        return [], f'Add up to {MAX_IMAGES} pictures to a message.'
+    out = []
+    for item in raw:
+        if not isinstance(item, str) or len(item) > MAX_IMAGE_CHARS or not IMAGE_RE.match(item):
+            return [], 'A picture could not be used (PNG, JPEG, WebP or GIF, up to about 2 MB).'
+        out.append(item)
+    return out, ''
+
+
+def model_messages(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What was said, for the model: the pictures of the last few messages go along
+    (OpenAI's content parts), older ones are only named, so a long chat stays small."""
+    recent = history[-MAX_CONTEXT_MESSAGES:]
+    left = IMAGES_IN_CONTEXT
+    with_pictures: set[int] = set()
+    for i in range(len(recent) - 1, -1, -1):
+        if recent[i].get('images') and left > 0:
+            with_pictures.add(i)
+            left -= len(recent[i]['images'])
+    out = []
+    for i, m in enumerate(recent):
+        if m.get('role') not in ('user', 'assistant'):
+            continue
+        text = str(m.get('content') or '')
+        images = m.get('images') if isinstance(m.get('images'), list) else []
+        if images and i in with_pictures:
+            parts: list[dict[str, Any]] = [{'type': 'text', 'text': text}] if text else []
+            parts += [{'type': 'image_url', 'image_url': {'url': url}} for url in images]
+            out.append({'role': m['role'], 'content': parts})
+        else:
+            note = f' [{len(images)} picture{"s" if len(images) != 1 else ""} sent earlier]' if images else ''
+            out.append({'role': m['role'], 'content': text + note})
+    return out
 
 
 def _today() -> str:
@@ -464,8 +509,7 @@ def stream_answer(service: dict[str, Any], model: str, history: list[dict[str, A
         import requests
         post = requests.post
     messages = [{'role': 'system', 'content': SYSTEM_PROMPT.format(today=datetime.now().strftime('%A, %d %B %Y'))}]
-    messages += [{'role': m['role'], 'content': str(m.get('content') or '')}
-                 for m in history[-MAX_CONTEXT_MESSAGES:] if m.get('role') in ('user', 'assistant')]
+    messages += model_messages(history)
     if found:
         messages.insert(len(messages) - 1, {'role': 'system', 'content': found})
     res, error, no_thinking = _open(service, model, messages, reasoning, effort, post)
@@ -522,7 +566,10 @@ def send():
         return refused
     body = request.get_json(silent=True) or {}
     text = str(body.get('message') or '').strip()
-    if not text:
+    images, problem = clean_images(body.get('images'))
+    if problem:
+        return jsonify({'error': problem}), 400
+    if not text and not images:
         return jsonify({'error': 'Type a message.'}), 400
     if len(text) > MAX_MESSAGE:
         return jsonify({'error': 'That message is too long.'}), 400
@@ -549,7 +596,7 @@ def send():
         return jsonify({'error': NO_PLACE}), 409
     chat_id = '' if private else str(body.get('chat') or '')
     if private:
-        chat: dict[str, Any] = {'id': '', 'title': title_for(text), 'messages': _private_history(body.get('history'))}
+        chat: dict[str, Any] = {'id': '', 'title': title_for(text or 'A picture'), 'messages': _private_history(body.get('history'))}
     elif chat_id:
         if not ID_RE.match(chat_id) or place is None:
             return jsonify({'error': 'This chat is not there.'}), 404
@@ -561,14 +608,14 @@ def send():
         chat = found
     else:
         chat_id = secrets.token_urlsafe(9)
-        chat = {'id': chat_id, 'title': title_for(text), 'created': _stamp(), 'messages': []}
+        chat = {'id': chat_id, 'title': title_for(text or 'A picture'), 'created': _stamp(), 'messages': []}
     limit = hub_apps.load()['apps']['chat']['daily_limit']
     if not take_message(session['user'], limit):
         return jsonify({'error': f'You have sent {limit} messages today, as many as you may. '
                                  'Chat works again tomorrow; the person who looks after the NAS can change the limit.',
                         'limit_reached': True}), 429
     chat['messages'] = [m for m in chat.get('messages') or [] if isinstance(m, dict)]
-    chat['messages'].append({'role': 'user', 'content': text, 'at': _stamp()})
+    chat['messages'].append({'role': 'user', 'content': text, 'at': _stamp(), **({'images': images} if images else {})})
     chat['model'], chat['updated'] = wanted, _stamp()
     if place:
         error = _save(place, chat)

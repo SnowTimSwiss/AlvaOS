@@ -84,7 +84,8 @@ What it needs from you: Windows code signing (else SmartScreen warns at install)
 - [ ] More catalog apps that can use a graphics card (Plex, Frigate, Stable Diffusion)
 
 ### Chat
-- [ ] Pictures and files in a chat (for models that can read them)
+- [x] Pictures in a chat (for models that can read them)
+- [ ] Files (PDF, text) in a chat
 - [ ] Making pictures (only with a graphics card or a paid service; maybe a ComfyUI app)
 - [x] A daily message limit per person
 - [ ] Token limits and a cost line for paid services

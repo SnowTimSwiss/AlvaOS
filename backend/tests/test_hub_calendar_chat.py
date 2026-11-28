@@ -419,3 +419,34 @@ def test_the_admin_can_limit_messages_per_person_and_day(store, monkeypatch):
     assert store.get("/api/chat").get_json()["limit"] == {"per_day": 2, "used": 2}
     sign_in(store, "ben", "ben-pass")                                        # each person has their own
     assert store.get("/api/chat").get_json()["limit"]["used"] == 0
+
+
+PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+
+def test_pictures_go_to_the_model_with_the_question(store, monkeypatch):
+    sent = chat_ready(store, monkeypatch)
+    lines = say(store, message="What is this?", model="cloud/gpt-5", images=[PIXEL])
+    assert lines[-1]["done"]
+    last = sent[0][1]["messages"][-1]
+    assert last["content"] == [{"type": "text", "text": "What is this?"},
+                               {"type": "image_url", "image_url": {"url": PIXEL}}]
+    chat_id = lines[0]["chat"]["id"]
+    assert store.get(f"/api/chat/{chat_id}").get_json()["messages"][0]["images"] == [PIXEL]
+    say(store, message="Only a picture", model="cloud/gpt-5", images=[PIXEL], chat=chat_id)
+    assert say(store, model="cloud/gpt-5", images=[PIXEL])[-1]["done"]                    # a picture alone is a message
+
+
+def test_what_is_not_a_picture_is_refused(store, monkeypatch):
+    chat_ready(store, monkeypatch)
+    for images in (["data:text/html;base64,PGI+"], ["http://example.org/a.png"], [PIXEL] * 5, "x"):
+        res = store.post("/api/chat/send", json={"message": "?", "model": "cloud/gpt-5", "images": images}, headers=H)
+        assert res.status_code == 400, images
+
+
+def test_only_the_pictures_of_the_last_messages_are_sent_again():
+    import hub_chat
+    history = [{"role": "user", "content": f"q{i}", "images": [PIXEL]} for i in range(6)]
+    out = hub_chat.model_messages(history)
+    assert [isinstance(m["content"], list) for m in out] == [False, False, True, True, True, True]
+    assert out[0]["content"] == "q0 [1 picture sent earlier]"

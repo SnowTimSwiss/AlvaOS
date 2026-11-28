@@ -326,6 +326,7 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
 11. Files › search › Inside documents: a word from a PDF, a Word file and a text file finds all three, with the words around it (list view); on an existing NAS PDFs are found only after `apt install poppler-utils` (new installs have it).
 12. Buddy Backup: a buddy with automatic sending on, every day at a time a few minutes from now: the send starts by itself at that time (Notifications: "Buddy backup completed"), and not again that day. Pull the network of the buddy: the next send fails, is tried once more an hour later, then waits for the next day. With a UPS on battery nothing is sent.
 13. Hub page › Contacts › Shared address books › Family: Contacts shows "Mine" and "Family"; a contact added in Family is seen by everyone who may open Family; someone who may only look cannot add. DAVx5 or an iPhone shows a second address book "Family · Contacts".
+14. Chat with a model that can see (llava, gpt-4o, Gemma 3, Qwen-VL): Picture › a phone photo: it shows small in the box; ask what is on it: the answer describes it; the chat reopens later with the picture. A model that cannot see answers with an error, nothing breaks.
 9. Backup disk with a folder whose name has a space ("Family Photos"): after the update the next copy is small (it goes on in the folder of before), not a full copy again.
 
 ## 12zzk. Security fixes: sign-in file, two-factor codes, web files
