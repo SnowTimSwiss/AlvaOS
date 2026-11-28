@@ -18,18 +18,18 @@ Current version: **beta-v0.8.1**
 
 ### Files
 - [x] "You use 42 of 100 GB" everywhere (Files, Photos, Calendar, Contacts and Chat)
-- [ ] Recent and Starred kept on the NAS, so every device sees the same
+- [x] Recent and Starred kept on the NAS, so every device sees the same
 - [ ] Search inside documents (text in PDFs and office files)
-- [ ] Activity: who changed, deleted or shared what
-- [ ] Links: download limit, how often opened, "end all my links"
+- [x] Activity: who changed, deleted or shared what (Hub, computer drive and links; not SMB)
+- [x] Links: download limit, how often opened, "end all my links"
 - [x] Unpack ZIP files, download several files as one ZIP, folder sizes
-- [ ] Rename many files at once
+- [x] Rename many files at once
 - [x] Edit Office documents in the Hub with EuroOffice (installed by itself, no App Store step)
 - [ ] Share links for people without the app, done differently from the old Remote access
 - [ ] Docker images out of the system backup: see whether `/var/lib/docker` should be its own subvolume that system snapshots skip (images are downloaded again on restore, so only app data and settings need saving)
 
 ### Photos
-- [ ] Share an album with the household
+- [x] Share an album with the household
 - [ ] Better video thumbnails and playback
 - [ ] Photos on contacts
 
@@ -85,11 +85,12 @@ What it needs from you: Windows code signing (else SmartScreen warns at install)
 ### Chat
 - [ ] Pictures and files in a chat (for models that can read them)
 - [ ] Making pictures (only with a graphics card or a paid service; maybe a ComfyUI app)
-- [ ] Limits per person (messages or tokens per day) and a cost line for paid services
+- [x] A daily message limit per person
+- [ ] Token limits and a cost line for paid services
 
 ### Assistant
-- [ ] Answers that stream word by word
-- [ ] An audit line in the notifications for every confirmed action
+- [x] Answers that stream word by word
+- [x] An audit line in the notifications for every confirmed action
 - [ ] "May do everything" mode (not recommended, clearly marked)
 
 ---

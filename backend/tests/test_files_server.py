@@ -856,3 +856,11 @@ def test_activity_shows_what_people_did_in_folders_i_can_open(client):
     sign_in(client, "ben", "ben-pass")                       # Ben sees Family only
     bens = client.get("/api/activity").get_json()["events"]
     assert {e["share"] for e in bens} == {"Family"} and bens[0]["user"] == "anna"
+
+
+def test_search_inside_documents_runs_its_own_helper_command_as_the_person(client):
+    sign_in(client, "anna", "anna-pass")
+    assert client.get("/api/search?share=Family&q=boiler&inside=1").status_code == 200
+    assert client.calls[-1] == (["files-search-text", "/mnt/alvaos/main/Family", "boiler"], "anna")
+    client.get("/api/search?share=Family&q=boiler")
+    assert client.calls[-1][0][0] == "files-search"
