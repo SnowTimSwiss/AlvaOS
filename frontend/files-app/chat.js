@@ -39,6 +39,7 @@
     let chats = [];
     let problem = '';
     let keepDays = 30;
+    let limit = { per_day: 0, used: 0 };      // messages a day the admin allows (0: no limit)
     let privateMode = false;
     let canSearch = false;    // web search is on and open to this person
     let searchOn = store.get('search', false);
@@ -418,9 +419,9 @@
             last = g;
             return h + row(c);
         }).join('') || '<div class="ch-list-empty">Your chats show up here.</div>';
-        $c('#ch-keep-note').textContent = keepDays
-            ? `Chats unused for ${keepDays} days are deleted. Pin or keep the ones you need.`
-            : '';
+        const left = Math.max(0, limit.per_day - limit.used);
+        $c('#ch-keep-note').textContent = [keepDays ? `Chats unused for ${keepDays} days are deleted. Pin or keep the ones you need.` : '',
+            limit.per_day ? `You can send ${left} more message${left === 1 ? '' : 's'} today.` : ''].filter(Boolean).join(' ');
         $c('#ch-burn').disabled = !chats.some((c) => !c.pinned && !c.kept) && !chats.length;
     }
     async function onListClick(e) {
@@ -704,6 +705,8 @@
                 if (res.status === 401 && data.signed_out) { H.signOut(); return; }
                 throw new Error(data.error || 'That did not work.');
             }
+            limit.used += 1;
+            renderList();
             const reader = res.body.getReader();
             const decoder = new TextDecoder();
             let buffer = '';
@@ -763,6 +766,7 @@
             problem = got.problem || '';
             keepDays = got.keep_days === undefined ? 30 : got.keep_days;
             canSearch = !!got.search;
+            limit = got.limit || { per_day: 0, used: 0 };
         } catch (err) {
             problem = err.message;
         }

@@ -406,3 +406,16 @@ def test_a_saved_key_is_only_used_for_the_saved_address():
     assert elsewhere["api_key"] == ""
     typed = api_ai._draft({"connection": {"id": saved["id"], "base_url": "http://evil.example/v1", "api_key": "new"}}, settings)
     assert typed["api_key"] == "new"
+
+
+def test_the_admin_can_limit_messages_per_person_and_day(store, monkeypatch):
+    sent = chat_ready(store, monkeypatch)
+    assert hub_apps.save({"apps": {"chat": {"daily_limit": -1}}}, ["anna", "ben"])[0] is None
+    hub_apps.save({"apps": {"chat": {"daily_limit": 2}}}, ["anna", "ben"])
+    say(store, message="one", model="home/llama3.1")
+    say(store, message="two", model="home/llama3.1", private=True)          # private chats count too
+    third = store.post("/api/chat/send", json={"message": "three", "model": "home/llama3.1"}, headers=H)
+    assert third.status_code == 429 and third.get_json()["limit_reached"] is True and len(sent) == 2
+    assert store.get("/api/chat").get_json()["limit"] == {"per_day": 2, "used": 2}
+    sign_in(store, "ben", "ben-pass")                                        # each person has their own
+    assert store.get("/api/chat").get_json()["limit"]["used"] == 0

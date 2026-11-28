@@ -28,7 +28,9 @@ def _private_sessions_file(tmp_path, monkeypatch):
     developer machine (or a NAS someone runs the tests on)."""
     import hub_activity
     import hub_albums
+    import hub_chat
     import hub_lists
+    monkeypatch.setattr(hub_chat, "USAGE_FILE", str(tmp_path / "chat_usage.json"))
     monkeypatch.setattr(hub_albums, "SHARED_FILE", str(tmp_path / "shared_albums.json"))
     hub_albums._shared_cache.clear()
     monkeypatch.setattr(hub_activity, "ACTIVITY_FILE", str(tmp_path / "files_activity.jsonl"))

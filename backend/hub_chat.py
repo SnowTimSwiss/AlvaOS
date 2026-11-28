@@ -20,8 +20,10 @@ Answers stream to the page as lines of JSON: {"chat": {...}} first, then
 """
 
 import json
+import os
 import re
 import secrets
+import threading
 import time
 from datetime import datetime, timedelta, UTC
 from typing import Any, Callable, Iterator
@@ -32,6 +34,7 @@ import ai_assistant
 import hub_apps
 import hub_data
 import web_search
+from common import StateFileError, read_json_state, write_json_atomic
 
 bp = Blueprint('hub_chat', __name__)
 
@@ -41,8 +44,43 @@ EFFORTS = ('low', 'medium', 'high')
 MAX_CHATS = 2000
 MAX_MESSAGE = 32000
 MAX_CONTEXT_MESSAGES = 40
+USAGE_FILE = '/var/lib/alvaos/chat_usage.json'   # messages per person today, for the daily limit
+_usage_lock = threading.Lock()
 SYSTEM_PROMPT = ('You are a helpful assistant. Answer in the language of the question. Use Markdown where it '
                  'helps (lists, code blocks, tables). Today is {today}.')
+
+
+def _today() -> str:
+    return datetime.now().strftime('%Y-%m-%d')
+
+
+def used_today(user: str) -> int:
+    try:
+        data = read_json_state(USAGE_FILE, {})
+    except StateFileError:
+        return 0
+    entry = data.get(user) if isinstance(data, dict) else None
+    return int(entry.get('count') or 0) if isinstance(entry, dict) and entry.get('day') == _today() else 0
+
+
+def take_message(user: str, limit: int) -> bool:
+    """Count one message of this person today; False when the day's limit is reached (0: no limit)."""
+    with _usage_lock:
+        try:
+            data = read_json_state(USAGE_FILE, {})
+        except StateFileError:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        today = _today()
+        entry = data.get(user)
+        count = int(entry.get('count') or 0) if isinstance(entry, dict) and entry.get('day') == today else 0
+        if limit and count >= limit:
+            return False
+        data = {k: v for k, v in data.items() if isinstance(v, dict) and v.get('day') == today}
+        data[user] = {'day': today, 'count': count + 1}
+        os.makedirs(os.path.dirname(USAGE_FILE), exist_ok=True)
+        write_json_atomic(USAGE_FILE, data, mode=0o600)
+    return True
 
 
 def _stamp() -> str:
@@ -200,7 +238,8 @@ def overview():
     chats.sort(key=lambda c: str(c.get('updated') or ''), reverse=True)
     return jsonify({'models': [{k: i[k] for k in ('id', 'model', 'service', 'thinking')} for i in items],
                     'chats': chats, 'problem': problem, 'keep_days': days,
-                    'search': may_search(session['user'], hub=hub)})
+                    'search': may_search(session['user'], hub=hub),
+                    'limit': {'per_day': hub['apps']['chat']['daily_limit'], 'used': used_today(session['user'])}})
 
 
 @bp.get('/api/chat/<chat_id>')
@@ -508,6 +547,11 @@ def send():
     place = None if private else _own(session)
     if not private and not place:
         return jsonify({'error': NO_PLACE}), 409
+    limit = hub_apps.load()['apps']['chat']['daily_limit']
+    if not take_message(session['user'], limit):
+        return jsonify({'error': f'You have sent {limit} messages today, as many as you may. '
+                                 'Chat works again tomorrow; the person who looks after the NAS can change the limit.',
+                        'limit_reached': True}), 429
     chat_id = '' if private else str(body.get('chat') or '')
     if private:
         chat: dict[str, Any] = {'id': '', 'title': title_for(text), 'messages': _private_history(body.get('history'))}
