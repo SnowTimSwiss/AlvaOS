@@ -119,7 +119,7 @@ def test_an_app_whose_card_went_missing_still_starts_without_it(gpu_store, monke
 def test_the_catalog_names_services_that_exist():
     catalog = json.load(open(__file__.rsplit("/backend/", 1)[0] + "/apps/catalog.json"))
     with_gpu = {k: v["gpu"] for k, v in catalog.items() if "gpu" in v}
-    assert set(with_gpu) == {"jellyfin", "immich", "ollama"}
+    assert set(with_gpu) == {"jellyfin", "immich", "ollama", "plex", "frigate"}
     for app_id, spec in with_gpu.items():
         assert spec["service"] in catalog[app_id]["docker_compose"]["services"]
         assert set(spec["vendors"]) <= set(gm.GOOD_DRIVERS)

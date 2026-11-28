@@ -83,7 +83,8 @@ What it needs from you: Windows code signing (else SmartScreen warns at install)
 - [x] Snapshots in the page (while the machine is off; the disks only)
 
 ### Apps and graphics cards
-- [ ] More catalog apps that can use a graphics card (Plex, Frigate, Stable Diffusion)
+- [x] Plex and Frigate in the catalog, with the graphics card
+- [ ] Stable Diffusion (or ComfyUI) in the catalog
 
 ### Chat
 - [x] Pictures in a chat (for models that can read them)
