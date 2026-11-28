@@ -202,3 +202,14 @@ def test_a_failed_delete_keeps_the_registry_entry(setup):
     copier.run = lambda cmd, timeout=30: (subprocess.CompletedProcess(cmd, 1, "", "busy"), "busy")
     copier._thin_out("/mnt/alvaos/main/Family", str(target))
     assert any(e["snapshot_path"] == str(target / names[0]) for e in backup.entries)
+
+
+def test_a_source_keeps_its_old_copy_folder_unless_another_shares_its_name(tmp_path):
+    from backup_copy import copy_folder
+    (tmp_path / "main__Family_Photos").mkdir()
+    one = "/mnt/alvaos/main/Family Photos"
+    assert copy_folder(str(tmp_path), one, [one]) == str(tmp_path / "main__Family_Photos")
+    both = [one, "/mnt/alvaos/main/Family_Photos"]
+    assert copy_folder(str(tmp_path), one, both) != str(tmp_path / "main__Family_Photos")
+    assert copy_folder(str(tmp_path), "/mnt/alvaos/main/New Folder", ["/mnt/alvaos/main/New Folder"]).endswith(
+        tuple("0123456789abcdef"))

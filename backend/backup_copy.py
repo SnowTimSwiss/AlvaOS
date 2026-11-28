@@ -80,6 +80,23 @@ def slug(source_path: str) -> str:
     return name[:180] + '-' + hashlib.sha256(source_path.encode()).hexdigest()[:8]
 
 
+def _old_slug(source_path: str) -> str:
+    """The folder name before beta-v0.9: two sources could get the same one."""
+    parts = [p for p in source_path.split('/') if p][2:] or ['root']
+    return re.sub(r'[^A-Za-z0-9._-]', '_', '__'.join(parts))[:200]
+
+
+def copy_folder(base: str, source: str, sources: list[str]) -> str:
+    """Where one source's copies go: its folder of before when it has one there and no
+    other source shares that name (else its copies would be made again and the old ones
+    never thinned out), otherwise a name of its own."""
+    old = _old_slug(source)
+    if old != slug(source) and os.path.isdir(os.path.join(base, old)) \
+            and not any(_old_slug(other) == old for other in sources if other != source):
+        return os.path.join(base, old)
+    return os.path.join(base, slug(source))
+
+
 class BackupCopier:
     def __init__(self, backup_manager, run_command: Callable, load_pools_state: Callable,
                  popen: Callable = subprocess.Popen, build_cmd: Callable | None = None,
@@ -251,7 +268,7 @@ class BackupCopier:
                 name = os.path.basename(str(newest.get('snapshot_path') or ''))
                 if not source or not SNAPSHOT_NAME_RE.match(name):
                     continue
-                target_dir = os.path.join(mount, COPY_DIR, slug(source))
+                target_dir = copy_folder(os.path.join(mount, COPY_DIR), source, list(by_source))
                 self.run([CMD['MKDIR'], '-p', target_dir], timeout=30)
                 have = set(self._copies(target_dir))
                 if name not in have:
