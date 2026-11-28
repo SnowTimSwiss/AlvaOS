@@ -504,13 +504,16 @@ def _open(service: dict[str, Any], model: str, messages: list[dict[str, str]], r
     headers = {'Content-Type': 'application/json'}
     if service.get('api_key'):
         headers['Authorization'] = f"Bearer {service['api_key']}"
-    body: dict[str, Any] = {'model': model, 'messages': messages, 'stream': True}
+    # include_usage: the last piece says how many tokens the answer took (shown under it).
+    body: dict[str, Any] = {'model': model, 'messages': messages, 'stream': True,
+                            'stream_options': {'include_usage': True}}
     if reasoning:
         body['reasoning_effort'] = effort
     elif service['provider'].startswith('ollama'):
         body['reasoning_effort'] = 'none'   # Ollama: do not think first
     url = service['base_url'].rstrip('/') + '/chat/completions'
-    for attempt in (1, 2):
+    dropped_thinking = False
+    for _attempt in (1, 2, 3):
         try:
             res = post(url, headers=headers, json=body, stream=True, timeout=(15, 300))
         except Exception as e:  # noqa: BLE001 - requests raises many kinds
@@ -518,11 +521,15 @@ def _open(service: dict[str, Any], model: str, messages: list[dict[str, str]], r
                 return None, 'The AI service took too long to answer.', False
             return None, f'The NAS cannot reach the AI service at {service["base_url"]}.', False
         if res.status_code < 400:
-            return res, '', attempt == 2 and reasoning
+            return res, '', dropped_thinking and reasoning
         text = _error_text(res, service, model)
-        if attempt == 1 and 'reasoning_effort' in body and res.status_code in (400, 422) \
+        if 'stream_options' in body and res.status_code in (400, 422) and re.search(r'stream_options|include_usage', text, re.I):
+            del body['stream_options']      # a service that does not know it: the answer without a count
+            continue
+        if 'reasoning_effort' in body and res.status_code in (400, 422) \
                 and re.search(r'reason|think|effort|unknown|unrecognized|extra', text, re.I):
             del body['reasoning_effort']
+            dropped_thinking = True
             continue
         return None, text, False
     return None, 'The AI service did not answer.', False
@@ -565,6 +572,9 @@ def stream_answer(service: dict[str, Any], model: str, history: list[dict[str, A
                 err = chunk['error']
                 yield 'error', str(err.get('message') if isinstance(err, dict) else err)
                 return
+            usage = chunk.get('usage')
+            if isinstance(usage, dict) and isinstance(usage.get('completion_tokens'), int):
+                yield 'usage', json.dumps({'in': int(usage.get('prompt_tokens') or 0), 'out': usage['completion_tokens']})
             delta = ((chunk.get('choices') or [{}])[0] or {}).get('delta') or {}
             thinking = delta.get('reasoning_content') or delta.get('reasoning')
             if thinking:
@@ -697,6 +707,9 @@ def send():
                     break
                 if kind == 'note':
                     _cannot_think.add(item['id'])
+                if kind == 'usage':
+                    answer['tokens'] = json.loads(piece)
+                    continue
                 if kind == 'r':
                     answer['reasoning'] += piece
                 elif kind == 't':
@@ -716,7 +729,8 @@ def send():
                 chat['updated'] = _stamp()
                 _save(place, chat)
         yield json.dumps({'error': failed} if failed else {'done': True,
-                                                           'thought_seconds': answer.get('thought_seconds')}) + '\n'
+                                                           'thought_seconds': answer.get('thought_seconds'),
+                                                           'tokens': answer.get('tokens')}) + '\n'
 
     return Response(lines(), mimetype='application/x-ndjson',
                     headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})

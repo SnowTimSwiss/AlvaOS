@@ -90,6 +90,7 @@ What it needs from you: Windows code signing (else SmartScreen warns at install)
 - [x] Files (PDF, Office, text) in a chat
 - [ ] Making pictures (only with a graphics card or a paid service; maybe a ComfyUI app)
 - [x] A daily message limit per person
+- [x] How many tokens an answer took (under each answer)
 - [ ] Token limits and a cost line for paid services
 
 ### Assistant

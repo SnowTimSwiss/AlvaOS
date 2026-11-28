@@ -471,3 +471,28 @@ def test_a_file_is_read_as_the_person_and_its_words_go_to_the_model(store, monke
     too_many = [{"name": f"{i}.txt", "text": "x"} for i in range(4)]
     assert store.post("/api/chat/send", json={"message": "?", "model": "cloud/gpt-5", "files": too_many},
                       headers=H).status_code == 400
+
+
+def test_an_answer_says_how_many_tokens_it_took_and_old_services_still_answer():
+    sent = []
+
+    class Refused:
+        status_code = 400
+        text = ""
+
+        def json(self):
+            return {"error": {"message": "unknown field: stream_options"}}
+
+    def post(url, headers=None, json=None, stream=False, timeout=None):
+        sent.append(dict(json))
+        if "stream_options" in json and len(sent) == 1:
+            return Stream([sse(content="Hi"), 'data: {"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 3}}'])
+        if "stream_options" in json:
+            return Refused()
+        return Stream([sse(content="Hi")])
+
+    service = {"provider": "openai", "base_url": "https://x/v1", "api_key": "k", "model": "m"}
+    out = list(hub_chat.stream_answer(service, "m", [{"role": "user", "content": "q"}], False, "low", post))
+    assert ("usage", '{"in": 12, "out": 3}') in out and sent[0]["stream_options"] == {"include_usage": True}
+    out = list(hub_chat.stream_answer(service, "m", [{"role": "user", "content": "q"}], False, "low", post))
+    assert [k for k, _ in out] == ["t"] and "stream_options" not in sent[-1]       # asked again without it

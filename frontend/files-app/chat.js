@@ -689,7 +689,7 @@
                 <div class="ch-md">${body}${live && m.content ? '<span class="ch-caret"></span>' : ''}</div>
                 ${sources}
                 ${m.error ? `<div class="ch-error">${icon('alert')}<span>${esc(m.error)}</span></div>` : ''}
-                ${live || !m.content ? '' : `<div class="ch-actions"><button type="button" class="ch-act" data-copy="${i}" title="Copy">${icon('copy')}</button>${m.model ? `<span class="ch-meta">${esc(m.model)}${m.service && manyServices() ? ` · ${esc(m.service)}` : ''}</span>` : ''}</div>`}
+                ${live || !m.content ? '' : `<div class="ch-actions"><button type="button" class="ch-act" data-copy="${i}" title="Copy">${icon('copy')}</button>${m.model ? `<span class="ch-meta">${esc(m.model)}${m.service && manyServices() ? ` · ${esc(m.service)}` : ''}${m.tokens && m.tokens.out ? ` · ${Number(m.tokens.out).toLocaleString()} tokens` : ''}</span>` : ''}</div>`}
             </div>
         </div>`;
     }
@@ -828,6 +828,7 @@
                     } else if (msg.note) toast(msg.note);
                     else if (msg.error) answer.error = msg.error;
                     else if (msg.done && msg.thought_seconds !== undefined && msg.thought_seconds !== null) answer.thought_seconds = msg.thought_seconds;
+                    if (msg.done && msg.tokens) answer.tokens = msg.tokens;
                 }
             }
         } catch (err) {
