@@ -622,6 +622,20 @@ def buddy_peer_vault_key():
         return jsonify({'error': str(exc)}), 400
     return jsonify({'success': True})
 
+@bp.route('/api/v1/backup/buddy/peer/power', methods=['GET'])
+def buddy_peer_power():
+    """Whether this NAS runs on its battery (UPS): a buddy then holds off an automatic send."""
+    _peer, error_response = _authenticated_buddy()
+    if error_response:
+        return error_response
+    from app_services import ups
+    try:
+        on_battery = bool((ups.status().get('live') or {}).get('on_battery'))
+    except (OSError, ValueError) as exc:
+        return jsonify({'error': str(exc)}), 500
+    return jsonify({'on_battery': on_battery})
+
+
 @bp.route('/api/v1/backup/buddy/peer/list', methods=['GET'])
 def buddy_peer_list():
     """List snapshot streams stored for a specific owner node."""

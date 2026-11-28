@@ -22,6 +22,8 @@ def manager(tmp_path, monkeypatch):
         return m.answer
     m.answer = (True, {"status": "success"})
     m.sync_to_peer = sync
+    m.buddy_battery = False
+    m.peer_on_battery = lambda node_id: m.buddy_battery
     return m
 
 
@@ -75,3 +77,26 @@ def test_hourly_buddies_go_by_the_interval(manager):
     policy(manager, interval_minutes=60)
     manager.run_due(at("28T10:15"))
     assert manager.due_peers(at("28T11:00")) == [] and manager.due_peers(at("28T11:15")) == [BUDDY]
+
+
+def test_a_buddy_on_its_battery_is_sent_to_later(manager):
+    policy(manager)
+    manager.buddy_battery = True
+    assert manager.run_due(at("28T03:00")) == [] and manager.sent == []
+    manager.buddy_battery = False
+    assert manager.run_due(at("28T03:05")) == [BUDDY]
+
+
+def test_asking_a_buddy_that_does_not_answer_means_not_on_battery(tmp_path, monkeypatch):
+    monkeypatch.setattr(bbm.BuddyBackupManager, "_resolve_state_dir", lambda self: str(tmp_path))
+    m = bbm.BuddyBackupManager(lambda *a, **k: (None, "no commands in tests"))
+    m._save_peers({BUDDY: {"node_id": BUDDY, "api_secret": "s"}})
+
+    def down(*a, **k):
+        raise bbm.requests.ConnectionError("no route")
+    m._peer_request = down
+    assert m.peer_on_battery(BUDDY) is False
+    m._peer_request = lambda *a, **k: (200, {"on_battery": True})
+    assert m.peer_on_battery(BUDDY) is True
+    m._peer_request = lambda *a, **k: (404, {})
+    assert m.peer_on_battery(BUDDY) is False

@@ -2071,6 +2071,8 @@ class BuddyBackupManager:
             return []
         done = []
         for node_id in self.due_peers(now):
+            if self.peer_on_battery(node_id):
+                continue        # asked again on the next round, a few minutes later
             when = (now or datetime.now()).isoformat(timespec="seconds")
             try:
                 ok, payload = self.sync_to_peer(node_id)
@@ -2083,6 +2085,17 @@ class BuddyBackupManager:
             self._update_runtime({"peer": {"auto_last_attempt": when, "auto_failures": failures}}, node_id=node_id)
             done.append(node_id)
         return done
+
+    def peer_on_battery(self, node_id: str) -> bool:
+        """The buddy says it runs on its battery. Unknown (offline, an older AlvaOS) is no."""
+        peer = self._load_peers().get(node_id)
+        if not isinstance(peer, dict) or not str(peer.get("api_secret") or "").strip():
+            return False
+        try:
+            status, body = self._peer_request(peer, "GET", "/api/v1/backup/buddy/peer/power", timeout=10)
+        except (requests.RequestException, _TransferError):
+            return False
+        return 200 <= status < 300 and body.get("on_battery") is True
 
     def serve_schedule(self, on_battery: Callable[[], bool] = lambda: False, every: int = 300) -> None:
         """The background loop of the automatic sends (a thread of the backend)."""
