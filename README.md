@@ -14,16 +14,16 @@ Phones, computers and a second NAS reach your NAS from anywhere, even behind a s
 
 ### Buddy Backup: a copy that survives a fire
 
-An encrypted, incremental copy of your data on a friend's or family member's AlvaOS, over AlvaOS Link: nothing to open in either router, and only you can read it. If your NAS is lost, a fresh install gets everything back with the recovery kit. No cloud bill, nobody else's servers.
+An encrypted, incremental copy of your data on a friend's or family member's AlvaOS, over AlvaOS Link, sent by itself on the schedule you choose: nothing to open in either router, and only you can read it. If your NAS is lost, a fresh install gets everything back with the recovery kit. No cloud bill, nobody else's servers.
 
 ### The Hub: what the household uses every day
 
 One address, one sign-in per person, in the browser, in the Android app and in the desktop app. You choose which apps are on and who sees each one.
 
-* **Files**: shared folders in the browser, links, trash, previous versions, several files as one ZIP, WebDAV.
-* **Photos**: backup from the phone, albums, favourites, a timeline.
-* **Calendar and Contacts**: week, month and schedule, events over several days, CalDAV/CardDAV so phones sync on their own.
-* **Chat**: a simple page in front of a local or cloud model.
+* **Files**: shared folders in the browser, search by name and inside documents (PDF, Office, text), links with an expiry and a download limit, activity (who changed what), rename many at once, trash, previous versions, several files as one ZIP, WebDAV.
+* **Photos**: backup from the phone, albums (also shared with the household), favourites, a timeline.
+* **Calendar and Contacts**: week, month and schedule, family calendars and shared address books, CalDAV/CardDAV so phones sync on their own.
+* **Chat**: a simple page in front of a local or cloud model, with pictures and documents, web search and a daily limit per person.
 * Installed catalog apps show up as tiles.
 
 ---
@@ -32,7 +32,7 @@ One address, one sign-in per person, in the browser, in the Android app and in t
 
 * **Storage**: Btrfs pools that grow disk by disk, shared folders (SMB, NFS), people with their own folders and limits, restore points, health monitoring.
 * **Apps**: Docker and Docker Compose, a catalog with one-click install and updates, graphics cards for apps and VMs.
-* **Virtual machines**: QEMU/KVM with the screen in the browser (Windows 11 with UEFI and TPM).
+* **Virtual machines**: QEMU/KVM with the screen in the browser (Windows 11 with UEFI and TPM), snapshots.
 * **Android app**: the whole Hub, photo backup in the background, your shared folders in the system's Files app.
 * **Desktop app** (Windows, Linux): the NAS from anywhere on the computer, also in its browser; the Hub apps in a window; a sync folder that only downloads what you open (Windows: experimental).
 * **Clean web UI**: dark and light, works on a phone, API-driven.
