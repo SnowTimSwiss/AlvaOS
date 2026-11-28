@@ -915,7 +915,7 @@ def sync_tree():
 @app.get('/api/search')
 def search():
     """Names below a folder of one share, or in every share of the person
-    (everywhere=1), always as the person."""
+    (everywhere=1), always as the person; with inside=1 the words in documents instead."""
     session, refused = need_session()
     if refused:
         return refused
@@ -935,8 +935,9 @@ def search():
         if len(results) >= SEARCH_LIMIT:
             complete = False
             break
-        result, error = files_manager.run_helper(['files-search', path, query], timeout=30,
-                                                 user=as_user(session, share))
+        inside = request.args.get('inside') == '1'
+        result, error = files_manager.run_helper(['files-search-text' if inside else 'files-search', path, query],
+                                                 timeout=40 if inside else 30, user=as_user(session, share))
         if result is None:
             if len(places) == 1:
                 return jsonify({'error': error or 'The search did not work.'}), 409

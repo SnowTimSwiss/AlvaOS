@@ -177,6 +177,160 @@ def search(dir_path: str, query: str, root: str = DATA_ROOT, limit: int = SEARCH
     return {'results': found, 'complete': state['complete']}
 
 
+# ── Search inside documents ─────────────────────────────────────────────────
+# No index: the folder is read when someone searches, as that person, like the name search.
+# Text, Office (docx, xlsx, pptx, odt, ods, odp) and PDF (with pdftotext, if it is there).
+
+TEXT_LIMIT = 100
+TEXT_SECONDS = 20
+TEXT_MAX_FILE = 20 * 1024 ** 2          # bigger files are not read
+TEXT_MAX_UNPACKED = 16 * 1024 ** 2       # what one Office file may unpack to
+PLAIN_TYPES = ('.txt', '.md', '.csv', '.tsv', '.log', '.json', '.xml', '.html', '.htm', '.ini', '.conf',
+               '.yaml', '.yml', '.py', '.js', '.css', '.sh', '.tex', '.rtf', '.srt', '.vtt', '.eml')
+OFFICE_PARTS = {
+    '.docx': re.compile(r'^word/(document|header\d*|footer\d*|footnotes)\.xml$'),
+    '.xlsx': re.compile(r'^xl/(sharedStrings|worksheets/sheet\d+)\.xml$'),
+    '.pptx': re.compile(r'^ppt/(slides/slide\d+|notesSlides/notesSlide\d+)\.xml$'),
+    '.odt': re.compile(r'^content\.xml$'), '.ods': re.compile(r'^content\.xml$'), '.odp': re.compile(r'^content\.xml$'),
+}
+_TAG = re.compile(r'<[^>]{0,2000}>')
+_SPACE = re.compile(r'\s+')
+
+
+def _office_text(fd: int, ext: str) -> str:
+    import zipfile
+    from html import unescape
+    with os.fdopen(os.dup(fd), 'rb') as f, zipfile.ZipFile(f) as z:
+        parts = [i for i in z.infolist() if OFFICE_PARTS[ext].match(i.filename)]
+        if sum(i.file_size for i in parts) > TEXT_MAX_UNPACKED:
+            return ''
+        out = []
+        for info in parts:
+            xml = z.read(info).decode('utf-8', 'replace')
+            # Paragraph and cell ends become spaces, so words of two cells do not run together.
+            out.append(unescape(_TAG.sub(' ', xml)))
+        return ' '.join(out)
+
+
+def _pdf_text(fd: int, seconds: float) -> str:
+    """pdftotext on the open file, fed on its input: it never gets a path. Run as root (the
+    admin), it runs as nobody with limits, since it reads files other people put there."""
+    import shutil as _shutil
+    import subprocess
+    tool = _shutil.which('pdftotext')
+    if not tool:
+        return ''
+    extra: dict[str, Any] = {}
+    if os.geteuid() == 0:
+        extra = {'user': 'nobody', 'group': 'nogroup', 'extra_groups': []}
+
+    def limits() -> None:
+        import resource
+        resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 ** 2, 512 * 1024 ** 2))
+        resource.setrlimit(resource.RLIMIT_CPU, (10, 10))
+
+    os.lseek(fd, 0, os.SEEK_SET)
+    try:
+        res = subprocess.run([tool, '-q', '-enc', 'UTF-8', '-', '-'], stdin=fd, capture_output=True,
+                             timeout=max(1.0, min(10.0, seconds)), preexec_fn=limits, env={'LC_ALL': 'C'},
+                             **extra)
+    except (OSError, subprocess.SubprocessError, KeyError):
+        return ''
+    return res.stdout[:TEXT_MAX_UNPACKED].decode('utf-8', 'replace') if res.returncode == 0 else ''
+
+
+def document_text(name: str, dir_fd: int, seconds: float = 10.0) -> str | None:
+    """The words in a file, or None when it is not a kind that is read (or too big)."""
+    ext = os.path.splitext(name.lower())[1]
+    if ext not in PLAIN_TYPES and ext not in OFFICE_PARTS and ext != '.pdf':
+        return None
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=dir_fd)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > TEXT_MAX_FILE:
+            return None
+        if ext in PLAIN_TYPES:
+            with os.fdopen(os.dup(fd), 'rb') as f:
+                return f.read(2 * 1024 ** 2).decode('utf-8', 'replace')
+        if ext == '.pdf':
+            return _pdf_text(fd, seconds)
+        import zipfile
+        import zlib
+        try:
+            return _office_text(fd, ext)
+        except (OSError, ValueError, EOFError, RuntimeError, NotImplementedError, zipfile.BadZipFile, zlib.error):
+            return ''           # not a real Office file, damaged, or with a password
+    finally:
+        os.close(fd)
+
+
+def _snippet(text: str, words: list[str]) -> str:
+    flat = _SPACE.sub(' ', text)
+    at = flat.lower().find(words[0])
+    start = max(0, at - 60)
+    return ('…' if start else '') + flat[start:at + 100].strip() + ('…' if at + 100 < len(flat) else '')
+
+
+def search_text(dir_path: str, query: str, root: str = DATA_ROOT, limit: int = TEXT_LIMIT,
+                seconds: float = TEXT_SECONDS) -> dict[str, Any]:
+    """Files below a folder whose text holds every word of the query (any case), with a few
+    words around the first hit. Like search(): no symlinks, stops at `limit` or `seconds`."""
+    words = [w for w in str(query or '').lower().split() if w][:8]
+    if not words or len(query) > 200:
+        raise FileOpError('Type what to look for.')
+    deadline = time.monotonic() + seconds
+    found: list[dict[str, Any]] = []
+    state = {'complete': True}
+
+    def walk(dfd: int, rel: str, depth: int) -> None:
+        try:
+            names = sorted(os.listdir(dfd))
+        except OSError:
+            return
+        for name in names:
+            if len(found) >= limit or time.monotonic() > deadline:
+                state['complete'] = False
+                return
+            if name == TRASH_DIR or name.endswith(PART_SUFFIX) or name.startswith('.'):
+                continue
+            try:
+                st = os.lstat(name, dir_fd=dfd)
+            except OSError:
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                if depth < SEARCH_DEPTH:
+                    try:
+                        sub = _open_subdir(name, dfd)
+                    except OSError:
+                        continue
+                    try:
+                        walk(sub, f'{rel}/{name}' if rel else name, depth + 1)
+                    finally:
+                        os.close(sub)
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            text = document_text(name, dfd, deadline - time.monotonic())
+            if not text:
+                continue
+            lower = text.lower()
+            if all(w in lower for w in words):
+                found.append({'name': name, 'folder': rel, 'type': 'file', 'size_bytes': st.st_size,
+                              'modified_at': datetime.fromtimestamp(st.st_mtime).astimezone().isoformat(),
+                              'snippet': _snippet(text, words)})
+
+    dfd = open_dir(dir_path, root)
+    try:
+        walk(dfd, '', 0)
+    finally:
+        os.close(dfd)
+    found.sort(key=lambda e: (str(e['name']).lower(), str(e['folder'])))
+    return {'results': found, 'complete': state['complete']}
+
+
 TREE_LIMIT = 200_000
 TREE_SECONDS = 25
 

@@ -459,3 +459,68 @@ def test_a_saved_office_document_replaces_its_file_whole_and_keeps_its_rights(sh
     with pytest.raises(fo.FileOpError, match="Nothing"):
         fo.replace_file(s_, "notes.txt", io.BytesIO(b""), root)
     assert open(path).read() == "new text"
+
+
+# ── Search inside documents ──────────────────────────────────────────────────
+
+def _docx(path, text):
+    import zipfile
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", f"<w:document><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+                                        "<w:p><w:r><w:t>Second &amp; last</w:t></w:r></w:p></w:body></w:document>")
+
+
+def test_words_are_found_inside_text_and_office_files(tmp_path):
+    root = tmp_path / "data"
+    (root / "share" / "Letters").mkdir(parents=True)
+    (root / "share" / "notes.txt").write_text("Call the plumber about the boiler on Monday")
+    _docx(root / "share" / "Letters" / "Offer.docx", "The boiler costs 1200 francs")
+    (root / "share" / "photo.jpg").write_bytes(b"boiler" * 10)                # not read: not a document
+    (root / "share" / "broken.docx").write_bytes(b"not a zip at all")
+    os.symlink(tmp_path, root / "share" / "link.txt")
+    got = fo.search_text(str(root / "share"), "BOILER", root=str(root))
+    assert [(r["folder"], r["name"]) for r in got["results"]] == [("", "notes.txt"), ("Letters", "Offer.docx")]
+    assert got["complete"] and "boiler costs 1200" in got["results"][1]["snippet"]
+    assert fo.search_text(str(root / "share"), "boiler francs", root=str(root))["results"][0]["name"] == "Offer.docx"
+    assert fo.search_text(str(root / "share"), "Second & last", root=str(root))["results"][0]["name"] == "Offer.docx"
+
+
+def test_an_office_file_that_unpacks_to_too_much_is_not_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(fo, "TEXT_MAX_UNPACKED", 100)
+    root = tmp_path / "data"
+    (root / "s").mkdir(parents=True)
+    _docx(root / "s" / "big.docx", "needle " + "x" * 500)
+    assert fo.search_text(str(root / "s"), "needle", root=str(root))["results"] == []
+
+
+def test_a_search_stops_at_its_time_and_says_so(tmp_path):
+    root = tmp_path / "data"
+    (root / "s").mkdir(parents=True)
+    (root / "s" / "a.txt").write_text("needle")
+    assert fo.search_text(str(root / "s"), "needle", root=str(root), seconds=0)["complete"] is False
+
+
+def _pdf(text):
+    stream = f"BT /F1 24 Tf 72 720 Td ({text}) Tj ET".encode()
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+            b"/Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for i, obj in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + obj + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+
+
+@pytest.mark.skipif(not __import__("shutil").which("pdftotext"), reason="pdftotext (poppler-utils) is not installed")
+def test_words_are_found_inside_a_pdf(tmp_path):
+    root = tmp_path / "data"
+    (root / "s").mkdir(parents=True)
+    (root / "s" / "invoice.pdf").write_bytes(_pdf("Invoice for the heating repair"))
+    got = fo.search_text(str(root / "s"), "heating", root=str(root))
+    assert [r["name"] for r in got["results"]] == ["invoice.pdf"]

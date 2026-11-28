@@ -142,6 +142,7 @@
     let found = null;       // search results below the folder, or null
     let foundInfo = { q: '', complete: true };
     let searchAll = false;   // false: this folder and below; true: every shared folder
+    let searchInside = false; // the words in documents (text, Office, PDF) instead of names
     let searchId = 0;
     // Results come from many folders: they are opened or shown in their
     // folder, changes happen there.
@@ -591,7 +592,7 @@
                     ? `<img class="rthumb" loading="lazy" alt="" src="${thumbSrc(e)}" data-fallback="${k}">`
                     : `<span class="ricon kind-${k}">${icon(k === 'folder' ? 'folder-fill' : k)}</span>`;
                 const size = e.type === 'folder' ? '' : bytes(e.size_bytes);
-                return `<div class="row" data-i="${i}" draggable="${access() === 'write'}">${lead}<div class="rtext"><div class="rname">${esc(e.name)}</div>${found ? `<div class="rsub rwhere" style="display:block">${esc(where(e))}</div>` : `<div class="rsub">${esc([size, when(e.modified_at)].filter(Boolean).join(' · '))}</div>`}</div>
+                return `<div class="row" data-i="${i}" draggable="${access() === 'write'}">${lead}<div class="rtext"><div class="rname">${esc(e.name)}</div>${found ? `<div class="rsub rwhere" style="display:block">${esc(where(e))}</div>${e.snippet ? `<div class="rsub rsnippet">${esc(e.snippet)}</div>` : ''}` : `<div class="rsub">${esc([size, when(e.modified_at)].filter(Boolean).join(' · '))}</div>`}</div>
                     <span class="rsize">${esc(size)}</span><span class="rdate">${esc(when(e.modified_at))}</span>
                     <button type="button" class="more" data-more="${i}" aria-label="More for ${esc(e.name)}">${icon('more')}</button></div>`;
             }).join('');
@@ -633,6 +634,7 @@
                 <button type="button" class="link" id="results-close">Back to the folder</button>`
                 : `${icon('search').replace('<svg', '<svg width="16" height="16"')}<span>${found.length}${foundInfo.complete ? '' : '+'} found for "${esc(foundInfo.q)}"${foundInfo.complete ? '' : ' · type more to narrow it down'}</span>
                 <span class="scope" role="group" aria-label="Where to search"><button type="button" data-scope="here" aria-pressed="${!searchAll}">In ${esc(here)}</button><button type="button" data-scope="all" aria-pressed="${searchAll}">All shared folders</button></span>
+                <span class="scope" role="group" aria-label="What to search"><button type="button" data-inside="0" aria-pressed="${!searchInside}">Names</button><button type="button" data-inside="1" aria-pressed="${searchInside}" title="Text, Word, Excel, PowerPoint, OpenDocument and PDF files">Inside documents</button></span>
                 <button type="button" class="link" id="results-close">Back to the folder</button>`;
             items.prepend(head);
             if (foundInfo.photos) {
@@ -690,6 +692,10 @@
             head.querySelector('#album-delete')?.addEventListener('click', deleteAlbum);
             head.querySelectorAll('[data-scope]').forEach((b) => b.addEventListener('click', () => {
                 searchAll = b.dataset.scope === 'all';
+                deepSearch();
+            }));
+            head.querySelectorAll('[data-inside]').forEach((b) => b.addEventListener('click', () => {
+                searchInside = b.dataset.inside === '1';
                 deepSearch();
             }));
         }
@@ -1253,7 +1259,8 @@
         const id = ++searchId;
         $('status').textContent = 'Searching…';
         try {
-            const data = await api(`search?${new URLSearchParams(searchAll ? { everywhere: '1', q } : { share, path, q })}`);
+            const where = searchAll ? { everywhere: '1', q } : { share, path, q };
+            const data = await api(`search?${new URLSearchParams(searchInside ? { ...where, inside: '1' } : where)}`);
             if (id !== searchId || $('search').value.trim() !== q) return;
             found = (data.results || []).filter((e) => !e.name.startsWith('.'));
             foundInfo = { q, complete: !!data.complete };
