@@ -103,6 +103,15 @@ def validate_install_paths(pool_path, volume_mappings, port_mappings, pools_stat
     return None
 
 
+def check_parent_subvolume(value) -> str | None:
+    """A folder name below the pool (a path like /etc would replace the pool in os.path.join)."""
+    if value in (None, ''):
+        return None
+    if not isinstance(value, str) or value.startswith('/') or '..' in value.split('/'):
+        return 'The parent folder must be a name below the pool, like apps.'
+    return None
+
+
 class AppStore:
     """Manages the AlvaOS app catalog and installation"""
 

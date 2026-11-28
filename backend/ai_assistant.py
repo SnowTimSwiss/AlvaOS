@@ -4,12 +4,17 @@
 It talks to any OpenAI-compatible chat API (Ollama on the network or in the
 cloud, OpenAI, OpenRouter, LM Studio, ...). To answer, it may read the same
 API endpoints the web page uses, as the signed-in admin, through a fixed list
-of read-only endpoints without secrets. It cannot change anything yet.
+of read-only endpoints without secrets. It never changes anything by itself:
+at the "ask" level it only proposes changes, which run after the person
+confirms them.
 """
 
+import ipaddress
 import json
+import math
 import os
 import re
+from urllib.parse import urlsplit
 from collections.abc import Iterator
 from typing import Any, Callable
 
@@ -113,7 +118,8 @@ COMMANDS: dict[str, tuple[str, list[str], tuple[str, str, 're.Pattern[str]'] | N
     'service_status': ('The state and last lines of one service (systemctl status)',
                        ['/usr/bin/systemctl', 'status', '--no-pager', '-n', '25', '{}'],
                        ('service', 'One of smbd, nmbd, nfs-kernel-server, docker, ssh, alvaos, alvaos-files, '
-                        'nut-server, nut-monitor, NetworkManager, systemd-timesyncd', SERVICE_RE)),
+                        'alvaos-watchdog, nut-server, nut-monitor, NetworkManager, systemd-timesyncd, '
+                        'systemd-resolved, or alvaos-vm@ followed by the 8-character machine id', SERVICE_RE)),
     'time_sync': ('Whether the clock is synchronised (timedatectl)', ['/usr/bin/timedatectl'], None),
     'name_lookup': ('What address a name resolves to (getent ahosts)', ['/usr/bin/getent', 'ahosts', '{}'],
                     ('host', 'A host name like example.com or nas.local', HOST_RE)),
@@ -401,7 +407,7 @@ def build_action(name: str, args: dict[str, Any], read: Callable[[str], tuple[in
             gb = float(str(args.get('gigabytes')))
         except (TypeError, ValueError):
             gb = -1
-        if gb < 0 or gb > 1_000_000:
+        if not math.isfinite(gb) or gb < 0 or gb > 1_000_000:
             raise ValueError('Give the limit in GB, or 0 for no limit.')
         size = f'{gb:g} GB'
         return {'title': f'No space limit for "{share.get("name")}"' if gb == 0 else
@@ -621,13 +627,33 @@ def check_url(url: str) -> bool:
     return bool(re.match(r'^https?://[A-Za-z0-9.\-\[\]:]+(/[A-Za-z0-9._~/-]*)?$', url or ''))
 
 
+def _private_host(host: str) -> bool:
+    """A device on this network or this machine: an IP in a private range, or a name that is local."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return '.' not in host or host.endswith(('.local', '.lan', '.home.arpa', '.internal'))
+    return ip.is_private or ip.is_loopback or ip.is_link_local
+
+
+def key_problem(conn: dict[str, Any]) -> str:
+    """Why the key of this connection must not be sent, or ''. Over plain http a key is readable on
+    the way, which is fine inside the home network (Ollama, LM Studio) but not across the internet."""
+    url = str(conn.get('base_url') or '')
+    if conn.get('api_key') and url.startswith('http://') and not _private_host(urlsplit(url).hostname or ''):
+        return (f'{conn.get("name") or "This service"}: an API key must not be sent over http:// across the internet; '
+                'use an https:// address.')
+    return ''
+
+
 def thinking_of(conn: dict[str, Any], model: str) -> str:
     return conn.get('thinking', {}).get(model) or guess_thinking(model)
 
 
 def usable(conn: dict[str, Any]) -> bool:
     """Can AlvaOS talk to this connection (an address, and a key when it needs one)?"""
-    return check_url(conn.get('base_url', '')) and (not PROVIDERS[conn['provider']]['needs_key'] or bool(conn['api_key']))
+    return (check_url(conn.get('base_url', '')) and not key_problem(conn)
+            and (not PROVIDERS[conn['provider']]['needs_key'] or bool(conn['api_key'])))
 
 
 def _new_id(name: str, taken: list[str]) -> str:
@@ -678,14 +704,14 @@ def _connections_from(payload: Any, current: list[dict[str, Any]]) -> tuple[list
 def _check_connection(conn: dict[str, Any]) -> str:
     if not check_url(conn['base_url']):
         return f'{conn["name"]}: enter the address of the service, like http://192.168.1.20:11434/v1.'
-    return ''
+    return key_problem(conn)
 
 
 def save_settings(current: dict[str, Any], payload: dict[str, Any],
                   path: str | None = None) -> tuple[dict[str, Any], str]:
     """Change the settings. `connections` replaces the list of AI services;
     `assistant` ({connection, model}) chooses the assistant's model. The
-    fields of the time with one service (provider, base_url, model, api_key,
+    older single-service fields (provider, base_url, model, api_key,
     clear_key) still change the assistant's connection."""
     path = path or SETTINGS_FILE
     connections = [dict(c, models=list(c['models'])) for c in current['connections']]
@@ -825,6 +851,8 @@ def list_models(conn: dict[str, Any], get: Callable[..., Any] | None = None) -> 
         get = requests.get
     if not check_url(conn.get('base_url', '')):
         return [], 'Enter the address of the service first.'
+    if key_problem(conn):
+        return [], key_problem(conn)
     headers = {'Authorization': f"Bearer {conn['api_key']}"} if conn.get('api_key') else {}
     try:
         res = get(conn['base_url'].rstrip('/') + '/models', headers=headers, timeout=15)
@@ -837,6 +865,10 @@ def list_models(conn: dict[str, Any], get: Callable[..., Any] | None = None) -> 
     try:
         data = res.json()
     except ValueError:
+        data = None
+    if isinstance(data, list):
+        data = {'data': [m if isinstance(m, dict) else {'id': m} for m in data]}
+    if not isinstance(data, dict):
         return [], 'The service sent no list of models. Type the model names instead.'
     found = sorted({str(m.get('id')) for m in (data.get('data') or data.get('models') or [])
                     if isinstance(m, dict) and MODEL_RE.match(str(m.get('id') or m.get('name') or ''))
@@ -1135,8 +1167,9 @@ def chat_events(settings: dict[str, Any], history: Any, read: Callable[[str], tu
             return
         if message.get('content'):
             yield {'reset': True}
+        calls = calls[:8]   # every call kept in the message needs its own answer below
         messages.append({'role': 'assistant', 'content': message.get('content') or '', 'tool_calls': calls})
-        for call in calls[:8]:
+        for call in calls:
             function = (call or {}).get('function') or {}
             name = str(function.get('name') or '')
             call_id = str((call or {}).get('id') or name)

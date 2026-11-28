@@ -204,6 +204,9 @@ def ai_test():
             trial['api_key'] = ''
     if not ai_assistant.check_url(trial['base_url']):
         return jsonify({'error': 'Enter the address of the service.'}), 400
+    problem = ai_assistant.key_problem(trial)
+    if problem:
+        return jsonify({'error': problem}), 400
     if not ai_assistant.MODEL_RE.match(trial['model'] or ''):
         return jsonify({'error': 'Add a model first.'}), 400
     try:

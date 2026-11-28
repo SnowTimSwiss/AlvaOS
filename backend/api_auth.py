@@ -113,17 +113,28 @@ def _verify_totp(secret, code):
         return False
 
 def _refresh_totp_runtime():
-    global pyotp, qrcode, base64, TOTP_AVAILABLE
+    global pyotp, qrcode, TOTP_AVAILABLE
     try:
         pyotp = importlib.import_module('pyotp')
         qrcode = importlib.import_module('qrcode')
         importlib.import_module('qrcode.image.pil')
-        base64 = importlib.import_module('base64')
         TOTP_AVAILABLE = True
         return True, None
     except Exception as e:  # noqa: BLE001 - a broken 2FA library must only switch 2FA off
         TOTP_AVAILABLE = False
         return False, str(e)
+
+
+def password_problem(password):
+    """Why a password cannot be used, or None. A line break would add a second
+    account line to the chpasswd input."""
+    if not isinstance(password, str):
+        return 'Password must be text'
+    if len(password) < 8:
+        return 'Password must be at least 8 characters'
+    if any(c in password for c in '\n\r\0'):
+        return 'Password must not contain line breaks'
+    return None
 
 
 TIMEZONE_RE = re.compile(r'^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$')
@@ -161,15 +172,16 @@ def complete_setup():
         return jsonify({'error': 'Setup already completed'}), 409
 
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True)
 
-        if not data or 'password' not in data:
+        if not isinstance(data, dict) or 'password' not in data:
             return jsonify({'error': 'Password is required'}), 400
 
         password = data['password']
 
-        if len(password) < 8:
-            return jsonify({'error': 'Password must be at least 8 characters'}), 400
+        problem = password_problem(password)
+        if problem:
+            return jsonify({'error': problem}), 400
 
         timezone_name = data.get('timezone')
         if timezone_name is not None and not is_valid_timezone(timezone_name):
@@ -203,9 +215,9 @@ def complete_setup():
         sync_samba_password('root', password)
 
         # Set Timezone if provided
-        if 'timezone' in data and platform.system() == 'Linux':
+        if timezone_name is not None and platform.system() == 'Linux':
             try:
-                run_sudo_command([CMD['TIMEDATECTL'], 'set-timezone', data['timezone']])
+                run_sudo_command([CMD['TIMEDATECTL'], 'set-timezone', timezone_name])
             except Exception as e:  # noqa: BLE001 - the timezone is optional during setup
                 print(f"Warning: Could not set timezone during setup: {e}")
 
@@ -229,10 +241,6 @@ def complete_setup():
     except Exception as e:  # noqa: BLE001 - any failure becomes a JSON error for the request
         return jsonify({'error': str(e)}), 500
 
-# API paths reachable before first-run setup is complete. Everything else is
-# refused until an admin password exists, so an unconfigured box on the network
-# cannot be inventoried or taken over through the browser of anyone on the LAN.
-
 @bp.route('/api/v1/auth/login', methods=['POST'])
 def login():
     """Login with root password. Returns full token or temp_token when 2FA is required."""
@@ -247,8 +255,8 @@ def login():
         resp.headers['Retry-After'] = str(retry_after)
         return resp, 429
 
-    data = request.get_json()
-    if not data or 'password' not in data:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or 'password' not in data:
         return jsonify({'error': 'Password required'}), 400
 
     password = data['password']
@@ -371,8 +379,9 @@ def change_admin_password():
     data = request.get_json(silent=True) or {}
     current = str(data.get('current_password') or '')
     new = str(data.get('new_password') or '')
-    if len(new) < 8:
-        return jsonify({'error': 'The new password needs at least 8 characters.'}), 400
+    problem = password_problem(new)
+    if problem:
+        return jsonify({'error': f'The new password cannot be used: {problem.lower()}.'}), 400
     if new == current:
         return jsonify({'error': 'The new password is the same as the current one.'}), 400
 
@@ -588,14 +597,10 @@ def manage_users():
         users.sort(key=lambda u: u['username'])
         return jsonify({'users': users})
 
-    # CSRF required for state-changing operations
-    session = _get_current_session()
-    csrf_token = request.headers.get('X-CSRF-Token', '').strip()
-    if not csrf_token or csrf_token != (session or {}).get('csrf_token', ''):
-        return jsonify({'error': 'CSRF token missing or invalid'}), 403
-
-    data = request.get_json() or {}
-    username = data.get('username', '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required'}), 400
+    username = str(data.get('username') or '').strip()
     if not username:
         return jsonify({'error': 'Username is required'}), 400
     if not is_valid_username(username):
@@ -607,8 +612,9 @@ def manage_users():
 
     if request.method == 'POST':
         password = data.get('password', '')
-        if len(password) < 8:
-            return jsonify({'error': 'Password must be at least 8 characters'}), 400
+        problem = password_problem(password)
+        if problem:
+            return jsonify({'error': problem}), 400
         if username in users_state or system_user_exists(username):
             return jsonify({'error': 'User already exists'}), 400
         personal = data.get('personal_folder') if isinstance(data.get('personal_folder'), dict) else None
@@ -634,6 +640,8 @@ def manage_users():
             )
             stdout, stderr = process.communicate(input=f'{username}:{password}\n', timeout=5)
             if process.returncode != 0:
+                # Without this the next try fails with "User already exists".
+                run_sudo_command([CMD['USERDEL'], username])
                 return jsonify({'error': f'Failed to set password: {stderr}'}), 500
 
             # Add/Update Samba password
@@ -664,7 +672,8 @@ def manage_users():
             return jsonify({'error': f'Failed to create user: {str(e)}'}), 500
 
     if request.method == 'DELETE':
-        if username not in users_state and not system_user_exists(username):
+        # Only accounts made here; other system accounts are not ours to remove.
+        if username not in users_state:
             return jsonify({'error': 'User not found'}), 404
         try:
             # Remove SMB user
@@ -736,15 +745,18 @@ def update_user(username):
     if username in ('root', 'alvaos'):
         return jsonify({'error': 'Reserved username'}), 400
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required'}), 400
     users_state = load_users_state()
-    if username not in users_state and not system_user_exists(username):
+    if username not in users_state:
         return jsonify({'error': 'User not found'}), 404
 
     if 'password' in data:
         password = data.get('password', '')
-        if len(password) < 8:
-            return jsonify({'error': 'Password must be at least 8 characters'}), 400
+        problem = password_problem(password)
+        if problem:
+            return jsonify({'error': problem}), 400
         try:
             process = subprocess.Popen(
                 build_privileged_cmd([CMD['CHPASSWD']]),
