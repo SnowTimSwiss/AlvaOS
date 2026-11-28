@@ -40,9 +40,19 @@ KEEP_FREE_MB = 1024           # what the NAS keeps for itself
 _lock = threading.Lock()
 _job: dict[str, Any] = {'running': False, 'started_at': '', 'finished_at': '', 'error': ''}
 # Ready disk images (Home Assistant OS): where the newest one is listed, and where it may come from.
-IMAGE_RELEASES = {'haos': 'https://api.github.com/repos/home-assistant/operating-system/releases/latest'}
+# Not "latest": some releases are for Raspberry Pis only and carry no image for a VM.
+IMAGE_RELEASES = {'haos': 'https://api.github.com/repos/home-assistant/operating-system/releases?per_page=20'}
 IMAGE_FROM = {'haos': 'https://github.com/home-assistant/operating-system/releases/download/'}
 _images: dict[str, dict[str, Any]] = {}      # vm id -> {'state': downloading|installing|failed, 'percent', 'error'}
+
+
+def _sha256(path: str) -> str:
+    import hashlib
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def _now() -> str:
@@ -352,16 +362,25 @@ class VmManager:
             import requests
             get = requests.get
         try:
-            release = get(IMAGE_RELEASES[kind], timeout=30, headers={'Accept': 'application/vnd.github+json'}).json()
-            asset = next((a for a in (release.get('assets') or []) if isinstance(a, dict)
-                          and vm_ops.IMAGE_NAMES[kind].match(str(a.get('name') or ''))), None)
+            releases = get(IMAGE_RELEASES[kind], timeout=30, headers={'Accept': 'application/vnd.github+json'}).json()
+            asset = None
+            for release in releases if isinstance(releases, list) else []:   # newest first
+                if not isinstance(release, dict) or release.get('prerelease') or release.get('draft'):
+                    continue
+                asset = next((a for a in (release.get('assets') or []) if isinstance(a, dict)
+                              and vm_ops.IMAGE_NAMES[kind].match(str(a.get('name') or ''))), None)
+                if asset:
+                    break
             url = str((asset or {}).get('browser_download_url') or '')
             if not asset or not url.startswith(IMAGE_FROM[kind]):
                 raise RuntimeError('The newest Home Assistant OS could not be found. Try again later.')
             name, size = str(asset['name']), int(asset.get('size') or 0)
+            digest = str(asset.get('digest') or '')     # "sha256:...", GitHub's own sum of the file
+            want_sum = digest[7:].lower() if digest.startswith('sha256:') else ''
             os.makedirs(self.image_dir, mode=0o750, exist_ok=True)
             path = os.path.join(self.image_dir, name)
-            if not (os.path.isfile(path) and size and os.path.getsize(path) == size):
+            if not (os.path.isfile(path) and size and os.path.getsize(path) == size
+                    and (not want_sum or _sha256(path) == want_sum)):
                 for old in os.listdir(self.image_dir):      # only the newest is kept
                     if vm_ops.IMAGE_NAMES[kind].match(old) or old.endswith('.part'):
                         os.remove(os.path.join(self.image_dir, old))
@@ -377,6 +396,9 @@ class VmManager:
                             self._set_image(cfg['id'], percent=min(99, done * 100 // size))
                 if size and done != size:
                     raise RuntimeError('The download stopped before it was complete. Try again.')
+                if want_sum and _sha256(part) != want_sum:
+                    os.remove(part)
+                    raise RuntimeError('The download does not match its checksum. Try again.')
                 os.replace(part, path)
             self._set_image(cfg['id'], state='installing', percent=100)
             _result, error = self.helper(['vm-image', cfg['id'], path], 1800)
