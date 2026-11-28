@@ -387,3 +387,48 @@ def test_a_service_restart_is_only_proposed():
     assert action["path"] == "/api/v1/system/services/restart" and action["body"] == {"service": "smbd"}
     with pytest.raises(ValueError):
         ai.build_action("restart_service", {"service": "ssh"}, lambda p: (200, {}))
+
+
+class Streamed:
+    """A streamed chat completion: server-sent events, one delta each."""
+
+    def __init__(self, deltas):
+        self.status_code = 200
+        self.closed = False
+        self._lines = [b"data: " + json.dumps({"choices": [{"delta": d}]}).encode() for d in deltas] + [b"data: [DONE]"]
+
+    def iter_lines(self):
+        yield from self._lines
+
+    def close(self):
+        self.closed = True
+
+
+def test_a_streamed_answer_comes_in_pieces_and_tool_calls_are_put_together():
+    rounds = []
+
+    def post(url, headers, json, timeout, stream=False):
+        assert stream and json["stream"] is True
+        rounds.append(json)
+        if len(rounds) == 1:
+            return Streamed([{"content": "Let me look."},
+                             {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "storage_", "arguments": "{"}}]},
+                             {"tool_calls": [{"index": 0, "function": {"name": "pools", "arguments": "}"}}]}])
+        return Streamed([{"content": "Your pool "}, {"content": "is 41% full."}])
+
+    events = list(ai.chat_events(settings(), [{"role": "user", "content": "How full?"}],
+                                 lambda p: (200, {"pools": []}), post=post))
+    assert events[:3] == [{"t": "Let me look."}, {"reset": True}, {"looking": "storage_pools"}]
+    assert [e["t"] for e in events if "t" in e][1:] == ["Your pool ", "is 41% full."]
+    assert events[-1]["done"]["reply"] == "Your pool is 41% full."
+    assert rounds[1]["messages"][-2]["tool_calls"][0]["function"] == {"name": "storage_pools", "arguments": "{}"}
+
+
+def test_a_stream_that_reports_an_error_stops_with_it():
+    def post(url, headers, json, timeout, stream=False):
+        s = Streamed([])
+        s._lines = [b'data: {"error": {"message": "out of credit"}}']
+        return s
+
+    with pytest.raises(RuntimeError, match="out of credit"):
+        list(ai.chat_events(settings(), [{"role": "user", "content": "?"}], lambda p: (200, {}), post=post))

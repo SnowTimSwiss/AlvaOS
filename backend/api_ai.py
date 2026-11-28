@@ -1,11 +1,12 @@
 """The AlvaOS assistant API (admins). See ai_assistant.py."""
 
+import json
 import secrets
 import threading
 import time
 from typing import Any
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request, stream_with_context
 
 import ai_assistant
 from auth_manager import require_auth
@@ -63,17 +64,49 @@ def _reader(token):
 @bp.route('/api/v1/ai/chat', methods=['POST'])
 @require_auth(require_admin=True)
 def ai_chat():
+    """The answer to the last question; with {"stream": true} as lines of JSON while it is written
+    (ai_assistant.chat_events), the last one {"done": {...}} like the whole answer."""
     settings = ai_assistant.load_settings()
     if not settings['enabled']:
         return jsonify({'error': 'The assistant is off. Turn it on in Settings › AI.'}), 409
     data = request.get_json(silent=True) or {}
     token = request.headers.get('Authorization', '')
+    events = ai_assistant.chat_events(settings, data.get('messages'), _reader(token),
+                                      page=str(data.get('page') or ''), stream=bool(data.get('stream')))
     try:
-        answer = ai_assistant.chat(settings, data.get('messages'), _reader(token), page=str(data.get('page') or ''))
+        first = next(events)          # a question that cannot be asked is a plain error, not a stream
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     except Exception as e:  # noqa: BLE001 - the service is outside AlvaOS
         return jsonify({'error': f'The assistant could not answer: {e}'}), 502
+    if not data.get('stream'):
+        while 'done' not in first:
+            try:
+                first = next(events)
+            except Exception as e:  # noqa: BLE001 - the service is outside AlvaOS
+                return jsonify({'error': f'The assistant could not answer: {e}'}), 502
+        return jsonify({'success': True, **_with_proposals(first['done'], token)})
+
+    def lines():
+        event = first
+        while True:
+            if 'done' in event:
+                yield json.dumps({'done': {'success': True, **_with_proposals(event['done'], token)}}) + '\n'
+                return
+            yield json.dumps(event) + '\n'
+            try:
+                event = next(events)
+            except StopIteration:
+                return
+            except Exception as e:  # noqa: BLE001 - the service is outside AlvaOS
+                yield json.dumps({'error': f'The assistant could not answer: {e}'}) + '\n'
+                return
+    return Response(stream_with_context(lines()), mimetype='application/x-ndjson',
+                    headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
+
+
+def _with_proposals(answer: dict[str, Any], token: str) -> dict[str, Any]:
+    """The answer with its proposed changes kept for the person's click (by id, for 10 minutes)."""
     shown = []
     now = time.time()
     with _lock:
@@ -83,7 +116,7 @@ def ai_chat():
             pid = secrets.token_urlsafe(12)
             _proposals[pid] = {'action': action, 'token': token, 'expires': now + PROPOSAL_SECONDS}
             shown.append({'id': pid, 'title': action['title'], 'detail': action['detail']})
-    return jsonify({'success': True, **answer, 'proposals': shown})
+    return {**answer, 'proposals': shown}
 
 
 @bp.route('/api/v1/ai/actions/<proposal_id>', methods=['POST'])
