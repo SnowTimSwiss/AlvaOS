@@ -26,6 +26,10 @@ import pytest  # noqa: E402
 def _private_sessions_file(tmp_path, monkeypatch):
     """Never write test sessions to /var/lib/alvaos/sessions.json on a
     developer machine (or a NAS someone runs the tests on)."""
+    import hub_activity
+    import hub_lists
+    monkeypatch.setattr(hub_activity, "ACTIVITY_FILE", str(tmp_path / "files_activity.jsonl"))
+    monkeypatch.setattr(hub_lists, "LISTS_FILE", str(tmp_path / "hub_lists.json"))
     try:
         import auth_manager
     except ImportError:  # Flask missing: those tests are skipped anyway

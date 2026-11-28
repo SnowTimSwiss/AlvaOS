@@ -341,22 +341,33 @@
             return json({ success: true });
         }
         if (path === 'rename' && method === 'POST') {
-            const { share, path: from, name } = body || {};
-            const parts = String(from || '').split('/');
-            const old = parts.pop();
-            const node = walk(share, parts.join('/'));
+            const { share, path: base, old, new: name } = body || {};
+            const node = walk(share, base);
             if (node && old in node && name) { node[name] = node[old]; delete node[old]; }
             return json({ success: true });
         }
+        if (path === 'rename-many' && method === 'POST') {
+            const { share, path: base, names } = body || {};
+            const node = walk(share, base);
+            const moving = (names || []).filter(([o]) => node && o in node).map(([o, n]) => [o, n, node[o]]);
+            moving.forEach(([o]) => { delete node[o]; });
+            moving.forEach(([, n, v]) => { node[n] = v; });
+            moving.forEach((m, i) => { moving[i] = [m[1]]; });
+            return json({ success: true, renamed: moving.map(([n]) => n), failed: [] });
+        }
         if (path === 'delete' && method === 'POST') {
-            const { share, items } = body || {};
-            for (const it of items || []) {
-                const parts = String(it.path || it).split('/');
-                const old = parts.pop();
-                const node = walk(share, parts.join('/'));
-                if (node) delete node[old];
-            }
-            return json({ success: true });
+            const { share, path: base, names } = body || {};
+            const node = walk(share, base);
+            for (const name of names || []) if (node) delete node[name];
+            return json({ success: true, moved: names || [], failed: [] });
+        }
+        if (path === 'activity') {
+            return json({ events: [
+                { at: iso(addDays(today, 0)), user: 'sam', action: 'upload', share: 'Family', path: 'Holidays', names: ['beach.jpg', 'dinner.jpg'], count: 14 },
+                { at: iso(addDays(today, -1)), user: 'demo', action: 'rename', share: 'Demo', path: '', names: ['Notes.txt'], new: ['Ideas.txt'], count: 1 },
+                { at: iso(addDays(today, -2)), user: 'demo', action: 'share', share: 'Demo', path: '', names: ['Projects'], new: ['sam'], count: 1 },
+                { at: iso(addDays(today, -3)), user: '', action: 'drop', share: 'Demo', path: 'Inbox', names: ['scan.pdf'], count: 1 },
+            ] });
         }
         if (path.startsWith('upload') || path === 'zip' || path === 'link' || path.startsWith('versions') || path.startsWith('trash/') || path === 'video/convert') return refused();
         return json({ success: true });

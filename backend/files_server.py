@@ -39,6 +39,7 @@ import hub_video
 import hub_chat
 import hub_contacts
 import hub_data
+import hub_activity
 import hub_lists
 import hub_prefs
 import hub_office
@@ -577,6 +578,17 @@ def set_prefs():
     return jsonify({'success': True, **saved})
 
 
+@app.get('/api/activity')
+def activity():
+    """What happened lately in the folders this person can open (?share= for one)."""
+    session, refused = need_session()
+    if refused:
+        return refused
+    roots = {name: s['path'] for name, s in shares_for(session).items()}
+    share = request.args.get('share') or None
+    return jsonify({'events': hub_activity.for_viewer(roots, share=share)})
+
+
 @app.put('/api/lists/<kind>')
 def set_list(kind):
     """This person's Recent, Starred or pinned folders in Files: {"items": [...]} replaces the list."""
@@ -855,6 +867,18 @@ def _helper_answer(result, error, status=200, **extra):
     if result is None:
         return jsonify({'error': error}), 409
     return jsonify({'success': True, **result, **extra}), status
+
+
+def _note(session: dict[str, Any] | None, action: str, folder: str, names: list[str], **extra: Any) -> None:
+    """One line in Files › Activity (hub_activity); `session` None is a visitor with a link."""
+    hub_activity.record(session['user'] if session else '', action, folder, [str(n) for n in names], **extra)
+
+
+def _noted(answer, session, action, folder, names, **extra):
+    """(result, error) from the helper, noted in the activity when it worked."""
+    if answer[0] is not None:
+        _note(session, action, folder, names, **extra)
+    return answer
 
 
 @app.get('/api/list')
@@ -1535,7 +1559,8 @@ def upload_finish():
             ['files-trash', share.get('root', share['path']), path, str(data.get('name') or '')], user=as_user(session))
         if trashed is None:
             return jsonify({'error': error}), 409
-    return _helper_answer(*files_manager.run_helper(_finish_args(path, data, size), user=as_user(session)), 201)
+    return _helper_answer(*_noted(files_manager.run_helper(_finish_args(path, data, size), user=as_user(session)),
+                                  session, 'upload', path, [str(data.get('name') or '')]), 201)
 
 
 def _finish_args(path: str, data: dict[str, Any], size: str) -> list[str]:
@@ -1572,8 +1597,9 @@ def mkdir():
     _, path, _, bad = target(session, data, write=True)
     if bad:
         return bad
-    return _helper_answer(*files_manager.run_helper(['files-mkdir', path, str(data.get('name') or '')],
-                                                    user=as_user(session)))
+    return _helper_answer(*_noted(files_manager.run_helper(['files-mkdir', path, str(data.get('name') or '')],
+                                                           user=as_user(session)),
+                                  session, 'folder', path, [str(data.get('name') or '')]))
 
 
 @app.post('/api/rename')
@@ -1585,8 +1611,9 @@ def rename():
     _, path, _, bad = target(session, data, write=True)
     if bad:
         return bad
-    return _helper_answer(*files_manager.run_helper(
-        ['files-rename', path, str(data.get('old') or ''), str(data.get('new') or '')], user=as_user(session)))
+    old, new = str(data.get('old') or ''), str(data.get('new') or '')
+    return _helper_answer(*_noted(files_manager.run_helper(['files-rename', path, old, new], user=as_user(session)),
+                                  session, 'rename', path, [old], new=[new]))
 
 
 RENAME_MANY_MAX = 1000
@@ -1631,7 +1658,7 @@ def rename_many():
     if taken:
         return jsonify({'error': f'"{taken[0]}" is already there.'}), 409
 
-    renamed, failed = [], []
+    renamed, renamed_from, failed = [], [], []
     moving = set(olds)
     parked = []                         # (hidden name, new name, old name)
     for old, new in pairs:
@@ -1648,6 +1675,7 @@ def rename_many():
             failed.append(f'{old}: {error}')
         else:
             renamed.append(new)
+            renamed_from.append(old)
             moving.discard(old)
     for hidden, new, old in parked:
         result, error = files_manager.run_helper(['files-rename', path, hidden, new], user=user)
@@ -1656,6 +1684,9 @@ def rename_many():
             failed.append(f'{old}: {error}' if back is not None else f'{old}: {error} It is called "{hidden}" now.')
         else:
             renamed.append(new)
+            renamed_from.append(old)
+    if renamed:
+        _note(session, 'rename', path, renamed_from, new=renamed)
     return jsonify({'success': not failed, 'renamed': renamed, 'failed': failed})
 
 
@@ -1696,6 +1727,7 @@ def _move_or_copy(operation: str):
             failed.append(f'{name}: {problem}')
     if not moved:
         return jsonify({'error': '; '.join(failed) or 'Nothing was done.'}), 409
+    _note(session, 'copy' if operation == 'files-copy' else 'move', path, moved, to=dest)
     return jsonify({'success': True, 'moved': moved, 'failed': failed})
 
 
@@ -1722,6 +1754,7 @@ def delete():
             failed.append(f'{name}: {problem}')
     if not moved:
         return jsonify({'error': '; '.join(failed) or 'Nothing was deleted.'}), 409
+    _note(session, 'delete', path, moved)
     return jsonify({'success': True, 'moved': moved, 'failed': failed})
 
 
@@ -1799,6 +1832,9 @@ def grants_save():
                      'created_at': old['created_at'] if old else _now().isoformat()}
             grants.append(grant)
         _save_grants(grants)
+    folder, name = os.path.split(path.rstrip('/'))
+    if to or old:
+        _note(session, 'share' if to else 'unshare', folder, [name], new=sorted(set(to)) if to else None)
     return jsonify({'success': True, 'grant': _grant_view(grant) if grant else None})
 
 
@@ -1844,8 +1880,12 @@ def trash_restore():
         return bad
     if share.get('granted_by'):
         return jsonify({'error': f'Ask {share["granted_by"]} to get it back from their trash.'}), 403
-    return _helper_answer(*files_manager.run_helper(['files-trash-restore', share['path'], str(data.get('id') or '')],
-                                                    user=as_user(session)))
+    result, error = files_manager.run_helper(['files-trash-restore', share['path'], str(data.get('id') or '')],
+                                             user=as_user(session))
+    if result is not None and result.get('name'):
+        folder = os.path.join(share['path'], str(result.get('folder') or ''))
+        _note(session, 'restore', folder, [str(result['name'])])
+    return _helper_answer(result, error)
 
 
 @app.post('/api/trash/empty')
@@ -1967,6 +2007,7 @@ def create_link():
         links = _load_links()
         links[token] = link
         _save_links(links)
+    _note(session, 'link', os.path.dirname(path.rstrip('/')), [link['name']])
     return jsonify({'success': True, **_public_link(link, token)}), 201
 
 
@@ -2012,8 +2053,9 @@ def delete_link(link_id):
             return jsonify({'error': 'This link does not exist any more.'}), 404
         if session['role'] != 'admin' and links[token].get('owner') != session['user']:
             return jsonify({'error': 'Only the person who made a link can remove it.'}), 403
-        del links[token]
+        gone = links.pop(token)
         _save_links(links)
+    _note_unlink(session, [gone])
     return jsonify({'success': True})
 
 
@@ -2026,11 +2068,20 @@ def end_all_links():
     with _lock:
         links = _load_links()
         mine = [k for k, v in links.items() if v.get('owner') == session['user']]
-        for token in mine:
-            del links[token]
+        gone = [links.pop(token) for token in mine]
         if mine:
             _save_links(links)
+    _note_unlink(session, gone)
     return jsonify({'success': True, 'removed': len(mine)})
+
+
+def _note_unlink(session: dict[str, Any], gone: list[dict[str, Any]]) -> None:
+    shares = shares_for({'user': session['user'], 'role': session['role']})
+    for link in gone:
+        share = shares.get(link.get('share'))
+        if share:
+            folder = os.path.dirname(os.path.join(share['path'], str(link.get('path') or '')).rstrip('/'))
+            _note(session, 'unlink', folder, [str(link.get('name') or '')])
 
 
 def _used_up(link: dict[str, Any]) -> bool:
@@ -2339,6 +2390,7 @@ def public_upload_finish(token):
     result, error = files_manager.run_helper(_finish_args(base, data, size), user=owner)
     if result is not None:
         _count_file(token)
+        _note(None, 'drop', base, [str(data.get('name') or '').strip()])
     return _helper_answer(result, error, 201)
 
 

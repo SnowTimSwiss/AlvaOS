@@ -843,3 +843,16 @@ def test_many_items_are_renamed_at_once_and_can_swap_names(client, monkeypatch):
     assert client.post("/api/rename-many", json={"share": "Family", "path": "", "names": [["a.jpg", "z"]]}).status_code == 403
     sign_in(client, "ben", "ben-pass")                                         # ben may only look at Family
     assert ask([["a.jpg", "z.jpg"]]).status_code == 403
+
+
+def test_activity_shows_what_people_did_in_folders_i_can_open(client):
+    sign_in(client, "anna", "anna-pass")
+    client.post("/api/mkdir", json={"share": "Family", "path": "", "name": "Trips"}, headers=H)
+    client.post("/api/mkdir", json={"share": "Anna", "path": "", "name": "Private"}, headers=H)
+    client.post("/api/delete", json={"share": "Family", "path": "", "names": ["old.txt"]}, headers=H)
+    mine = client.get("/api/activity").get_json()["events"]
+    assert [(e["action"], e["share"], e["names"]) for e in mine] == [
+        ("delete", "Family", ["old.txt"]), ("folder", "Anna", ["Private"]), ("folder", "Family", ["Trips"])]
+    sign_in(client, "ben", "ben-pass")                       # Ben sees Family only
+    bens = client.get("/api/activity").get_json()["events"]
+    assert {e["share"] for e in bens} == {"Family"} and bens[0]["user"] == "anna"

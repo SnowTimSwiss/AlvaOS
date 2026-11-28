@@ -1964,6 +1964,37 @@
         return [opened, dl].filter(Boolean).join(' · ');
     }
 
+    // ── Activity: who added, changed, deleted or shared what (backend hub_activity) ──
+    const DID = { upload: 'added', folder: 'made the folder', rename: 'renamed', move: 'moved', copy: 'copied',
+        delete: 'deleted', restore: 'got back from the trash', link: 'made a link to', unlink: 'ended the link to',
+        share: 'shared', unshare: 'stopped sharing', drop: 'added' };
+    function activityRow(e) {
+        const who = e.user ? (e.user === me?.user ? 'You' : e.user) : 'Someone with a link';
+        const shown = e.names.slice(0, 3).map((n, i) => (e.new?.[i] ? `"${n}" → "${e.new[i]}"` : `"${n}"`)).join(', ');
+        const more = e.count > 3 ? ` and ${e.count - 3} more` : '';
+        const where = [e.share, ...(e.path ? e.path.split('/') : [])].join(' › ');
+        const to = e.to ? ` to ${[e.to.share, ...(e.to.path ? e.to.path.split('/') : [])].join(' › ')}` : e.action === 'drop' ? ' through an upload link' : '';
+        return `<div class="trash-row"><div><strong>${esc(who)} ${esc(DID[e.action] || e.action)} ${esc(e.action === 'share' ? `"${e.names[0]}" with ${(e.new || []).join(', ')}` : shown + more)}${esc(to)}</strong>
+            <small>${esc(where)} · ${esc(ago(e.at))}</small></div>
+            <div><button type="button" class="btn" data-go="${esc(JSON.stringify([e.share, e.path]))}">${icon('folder')}<span class="hide-phone">Open</span></button></div></div>`;
+    }
+    $('activity-nav').addEventListener('click', async () => {
+        closeSide();
+        const wrap = $('dialog');
+        wrap.hidden = false;
+        wrap.innerHTML = '<div class="dialog"><p>Loading…</p></div>';
+        let events = [];
+        let error = '';
+        try { events = (await api('activity')).events || []; } catch (err) { error = err.message; }
+        wrap.innerHTML = `<div class="dialog wide"><h2>Activity</h2><p>What was added, changed, deleted or shared lately in the folders you can open, here and from computers connected as a drive. Changes over the Windows network drive are not in it.</p>
+            <div class="trash-list">${error ? esc(error) : events.length ? events.map(activityRow).join('') : '<div class="empty" style="padding:30px 0">Nothing happened yet.</div>'}</div>
+            <div class="actions"><button type="button" class="btn primary" data-close>Done</button></div></div>`;
+        const close = () => { wrap.hidden = true; wrap.innerHTML = ''; };
+        wrap.querySelector('[data-close]').onclick = close;
+        wrap.onclick = (e) => { if (e.target === wrap) close(); };
+        wrap.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => { const [s2, p2] = JSON.parse(b.dataset.go); close(); go(s2, p2); }; });
+    });
+
     $('links-nav').addEventListener('click', async () => {
         closeSide();
         const wrap = $('dialog');

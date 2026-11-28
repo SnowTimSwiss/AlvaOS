@@ -315,6 +315,7 @@ def put(session, raw: str) -> Response:
         if problem:
             _to_trash(share, folder, target, session)
             return Response(problem + '\n', 409)
+    fs._note(session, 'upload', folder, [name])
     return Response(b'', 204 if existing else 201, {'X-OC-MTime': 'accepted'} if mtime > 0 else {})
 
 
@@ -327,6 +328,7 @@ def mkcol(session, raw: str) -> Response:
     problem = _helper(['files-mkdir', folder, name], session)
     if problem:
         return Response(problem + '\n', 405 if 'already there' in problem else 409)
+    fs._note(session, 'folder', folder, [name])
     return Response(b'', 201)
 
 
@@ -337,6 +339,8 @@ def delete(session, raw: str) -> Response:
     if _stat(os.path.join(folder, name), fs.as_user(session)) is None:
         return Response('Not found\n', 404)
     problem = _to_trash(share, folder, name, session)
+    if not problem:
+        fs._note(session, 'delete', folder, [name])
     return Response((problem + '\n') if problem else b'', 403 if problem else 204)
 
 
@@ -396,6 +400,12 @@ def move_or_copy(session, raw: str, copying: bool) -> Response:
                 problem = _helper(['files-rename', dfolder, name, dname], session)
         if problem:
             return Response(problem + '\n', 409)
+    if copying:
+        fs._note(session, 'copy', folder, [name], to=dfolder)
+    elif os.path.normpath(folder) == os.path.normpath(dfolder):
+        fs._note(session, 'rename', folder, [name], new=[dname])
+    else:
+        fs._note(session, 'move', folder, [name], to=dfolder)
     return Response(b'', 204 if existed else 201)
 
 
