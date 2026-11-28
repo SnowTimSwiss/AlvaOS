@@ -2009,6 +2009,91 @@ class BuddyBackupManager:
                 "encryption_enabled": True,
             }
 
+    # ── Sending by itself, on each buddy's schedule ───────────────────────
+    # A buddy's policy says how often (interval_minutes) and, for a day or more, at what time
+    # (send_time, the NAS's local time). A NAS that was off at that time sends when it is on
+    # again. A failed send is tried once more an hour later, then on the next schedule (each
+    # failure is a notification). While the NAS runs on its battery (UPS), nothing is sent.
+
+    def _wanted_sources(self, settings: dict, policy: dict) -> list[str]:
+        for raw in (policy.get("outgoing_sources"), settings.get("outgoing_sources")):
+            if isinstance(raw, list):
+                found = [str(p or "").strip() for p in raw if str(p or "").strip().startswith("/")]
+                if found:
+                    return found
+        return []
+
+    @staticmethod
+    def _slot(now: datetime, send_time: str) -> datetime:
+        """The latest time of day `send_time` at or before `now`."""
+        try:
+            hour, minute = (int(x) for x in str(send_time or "02:00").split(":", 1))
+        except ValueError:
+            hour, minute = 2, 0
+        slot = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        return slot if slot <= now else slot - timedelta(days=1)
+
+    def due_peers(self, now: datetime | None = None) -> list[str]:
+        """The buddies whose automatic backup is due now (local time)."""
+        now = now or datetime.now()
+        settings = self.get_settings(include_secret=False)
+        policies = settings.get("peer_policies", {}) if isinstance(settings.get("peer_policies"), dict) else {}
+        per_peer = self._load_runtime().get("per_peer", {})
+        due = []
+        for node_id in self._load_peers():
+            policy = policies.get(node_id) if isinstance(policies.get(node_id), dict) else {}
+            if policy.get("enabled") is not True or not self._wanted_sources(settings, policy):
+                continue
+            state = per_peer.get(node_id) if isinstance(per_peer.get(node_id), dict) else {}
+            try:
+                last = datetime.fromisoformat(str(state.get("auto_last_attempt") or ""))
+            except ValueError:
+                last = None
+            interval = timedelta(minutes=int(policy.get("interval_minutes") or 1440))
+            if last is not None and last > now:
+                last = None                                   # the clock was put back
+            if last is not None and int(state.get("auto_failures") or 0) == 1:
+                if now - last >= timedelta(hours=1):
+                    due.append(node_id)                       # the one retry after a failure
+                continue
+            if interval < timedelta(days=1):
+                if last is None or now - last >= interval:
+                    due.append(node_id)
+                continue
+            slot = self._slot(now, str(policy.get("send_time") or "02:00"))
+            if last is None or (last < slot and slot - last >= interval - timedelta(hours=12)):
+                due.append(node_id)
+        return due
+
+    def run_due(self, now: datetime | None = None, on_battery: bool = False) -> list[str]:
+        """Send to every buddy that is due; returns their ids."""
+        if on_battery:
+            return []
+        done = []
+        for node_id in self.due_peers(now):
+            when = (now or datetime.now()).isoformat(timespec="seconds")
+            try:
+                ok, payload = self.sync_to_peer(node_id)
+            except Exception as exc:  # noqa: BLE001 - one buddy's failure must not stop the others
+                ok, payload = False, {"error": str(exc)}
+            failed = not ok or payload.get("status") == "error"
+            per_peer = self._load_runtime().get("per_peer", {})
+            state = per_peer.get(node_id) if isinstance(per_peer.get(node_id), dict) else {}
+            failures = int(state.get("auto_failures") or 0) + 1 if failed else 0
+            self._update_runtime({"peer": {"auto_last_attempt": when, "auto_failures": failures}}, node_id=node_id)
+            done.append(node_id)
+        return done
+
+    def serve_schedule(self, on_battery: Callable[[], bool] = lambda: False, every: int = 300) -> None:
+        """The background loop of the automatic sends (a thread of the backend)."""
+        time.sleep(60)   # let the tunnel come up after a start
+        while True:
+            try:
+                self.run_due(on_battery=on_battery())
+            except Exception as exc:  # noqa: BLE001 - the schedule must keep running
+                print(f"Buddy schedule: {exc}")
+            time.sleep(every)
+
     # ── Snapshots on a buddy (vault + old stream format) ───────────────────
     def _retention_for(self, policy: dict) -> dict[str, int]:
         from buddy_vault import DEFAULT_RETENTION
