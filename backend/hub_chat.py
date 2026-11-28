@@ -31,6 +31,7 @@ from typing import Any, Callable, Iterator
 from flask import Blueprint, Response, jsonify, request
 
 import ai_assistant
+import files_manager
 import hub_apps
 import hub_data
 import web_search
@@ -49,6 +50,10 @@ IMAGE_RE = re.compile(r'^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0
 MAX_IMAGES = 4                 # in one message
 MAX_IMAGE_CHARS = 3_000_000    # one picture as a data URL (about 2 MB)
 IMAGES_IN_CONTEXT = 4          # pictures of the last messages that are sent again with a question
+# Files in a message (PDF, Office, text): their words, read on the NAS as the person (files_ops.text_of).
+MAX_FILES = 3
+MAX_FILE_CHARS = 100_000
+MAX_FILE_BYTES = 20 * 1024 ** 2
 USAGE_FILE = '/var/lib/alvaos/chat_usage.json'   # messages per person today, for the daily limit
 _usage_lock = threading.Lock()
 SYSTEM_PROMPT = ('You are a helpful assistant. Answer in the language of the question. Use Markdown where it '
@@ -69,6 +74,27 @@ def clean_images(raw: Any) -> tuple[list[str], str]:
     return out, ''
 
 
+def clean_files(raw: Any) -> tuple[list[dict[str, str]], str]:
+    """The files of a message as {name, text}, or why not."""
+    if raw in (None, []):
+        return [], ''
+    if not isinstance(raw, list) or len(raw) > MAX_FILES:
+        return [], f'Add up to {MAX_FILES} files to a message.'
+    out = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get('name'), str) or not isinstance(item.get('text'), str):
+            return [], 'A file could not be used.'
+        name = re.sub(r'[\x00-\x1f/\\]', ' ', item['name']).strip()[:120] or 'file'
+        out.append({'name': name, 'text': item['text'][:MAX_FILE_CHARS]})
+    return out, ''
+
+
+def _with_files(text: str, files: list[dict[str, str]]) -> str:
+    """The message for the model: each file's words before the question, marked as a file."""
+    parts = [f'File "{f.get("name", "")}":\n<<<\n{f.get("text", "")}\n>>>' for f in files]
+    return '\n\n'.join(parts + ([text] if text else []))
+
+
 def model_messages(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """What was said, for the model: the pictures of the last few messages go along
     (OpenAI's content parts), older ones are only named, so a long chat stays small."""
@@ -83,7 +109,9 @@ def model_messages(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for i, m in enumerate(recent):
         if m.get('role') not in ('user', 'assistant'):
             continue
-        text = str(m.get('content') or '')
+        found = m.get('files')
+        files: list = found if isinstance(found, list) else []
+        text = _with_files(str(m.get('content') or ''), [f for f in files if isinstance(f, dict)])
         images = m.get('images') if isinstance(m.get('images'), list) else []
         if images and i in with_pictures:
             parts: list[dict[str, Any]] = [{'type': 'text', 'text': text}] if text else []
@@ -553,8 +581,27 @@ def _private_history(raw: Any) -> list[dict[str, Any]]:
     out = []
     for m in (raw if isinstance(raw, list) else [])[-MAX_CONTEXT_MESSAGES:]:
         if isinstance(m, dict) and m.get('role') in ('user', 'assistant'):
-            out.append({'role': m['role'], 'content': str(m.get('content') or '')[:MAX_MESSAGE * 2]})
+            files, _ = clean_files(m.get('files'))        # a private chat keeps its files only in the page
+            out.append({'role': m['role'], 'content': str(m.get('content') or '')[:MAX_MESSAGE * 2],
+                        **({'files': files} if files else {})})
     return out
+
+
+@bp.post('/api/chat/read-file')
+def read_file():
+    """The words of a file the person adds to a message (?name=, the file as the body). Read by the
+    helper as the person, so a crafted PDF reaches no more than they can anyway."""
+    session, refused = hub_data.need_session('chat')
+    if refused:
+        return refused
+    name = str(request.args.get('name') or '')
+    if not name or len(name) > 255 or (request.content_length or 0) > MAX_FILE_BYTES:
+        return jsonify({'error': 'Choose a file of up to 20 MB.'}), 400
+    result, error = files_manager.pipe_helper(['files-text-of', name], request.stream,
+                                              user=hub_data.as_user(session))
+    if result is None:
+        return jsonify({'error': error or 'The file could not be read.'}), 400
+    return jsonify({'name': name, 'text': str(result.get('text') or ''), 'cut': bool(result.get('cut'))})
 
 
 @bp.post('/api/chat/send')
@@ -567,9 +614,10 @@ def send():
     body = request.get_json(silent=True) or {}
     text = str(body.get('message') or '').strip()
     images, problem = clean_images(body.get('images'))
-    if problem:
-        return jsonify({'error': problem}), 400
-    if not text and not images:
+    files, file_problem = clean_files(body.get('files'))
+    if problem or file_problem:
+        return jsonify({'error': problem or file_problem}), 400
+    if not text and not images and not files:
         return jsonify({'error': 'Type a message.'}), 400
     if len(text) > MAX_MESSAGE:
         return jsonify({'error': 'That message is too long.'}), 400
@@ -596,7 +644,7 @@ def send():
         return jsonify({'error': NO_PLACE}), 409
     chat_id = '' if private else str(body.get('chat') or '')
     if private:
-        chat: dict[str, Any] = {'id': '', 'title': title_for(text or 'A picture'), 'messages': _private_history(body.get('history'))}
+        chat: dict[str, Any] = {'id': '', 'title': title_for(text or (files[0]['name'] if files else 'A picture')), 'messages': _private_history(body.get('history'))}
     elif chat_id:
         if not ID_RE.match(chat_id) or place is None:
             return jsonify({'error': 'This chat is not there.'}), 404
@@ -608,14 +656,15 @@ def send():
         chat = found
     else:
         chat_id = secrets.token_urlsafe(9)
-        chat = {'id': chat_id, 'title': title_for(text or 'A picture'), 'created': _stamp(), 'messages': []}
+        chat = {'id': chat_id, 'title': title_for(text or (files[0]['name'] if files else 'A picture')), 'created': _stamp(), 'messages': []}
     limit = hub_apps.load()['apps']['chat']['daily_limit']
     if not take_message(session['user'], limit):
         return jsonify({'error': f'You have sent {limit} messages today, as many as you may. '
                                  'Chat works again tomorrow; the person who looks after the NAS can change the limit.',
                         'limit_reached': True}), 429
     chat['messages'] = [m for m in chat.get('messages') or [] if isinstance(m, dict)]
-    chat['messages'].append({'role': 'user', 'content': text, 'at': _stamp(), **({'images': images} if images else {})})
+    chat['messages'].append({'role': 'user', 'content': text, 'at': _stamp(), **({'images': images} if images else {}),
+                             **({'files': files} if files else {})})
     chat['model'], chat['updated'] = wanted, _stamp()
     if place:
         error = _save(place, chat)

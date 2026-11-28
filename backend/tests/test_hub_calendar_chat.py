@@ -450,3 +450,24 @@ def test_only_the_pictures_of_the_last_messages_are_sent_again():
     out = hub_chat.model_messages(history)
     assert [isinstance(m["content"], list) for m in out] == [False, False, True, True, True, True]
     assert out[0]["content"] == "q0 [1 picture sent earlier]"
+
+
+def test_a_file_is_read_as_the_person_and_its_words_go_to_the_model(store, monkeypatch):
+    sent = chat_ready(store, monkeypatch)
+    piped = []
+
+    def pipe(args, stream, chunk=0, user=None):
+        piped.append((args, stream.read(), user))
+        return {"text": "Invoice 42: 300 francs", "cut": False}, ""
+    monkeypatch.setattr(files_manager, "pipe_helper", pipe)
+    got = store.post("/api/chat/read-file?name=invoice.pdf", data=b"%PDF-1.4 ...", headers=H)
+    assert got.status_code == 200 and got.get_json()["text"] == "Invoice 42: 300 francs"
+    assert piped == [(["files-text-of", "invoice.pdf"], b"%PDF-1.4 ...", "anna")]
+    lines = say(store, message="How much?", model="cloud/gpt-5", files=[{"name": "invoice.pdf", "text": "Invoice 42: 300 francs"}])
+    assert lines[-1]["done"]
+    asked = sent[0][1]["messages"][-1]["content"]
+    assert asked.startswith('File "invoice.pdf":') and "300 francs" in asked and asked.endswith("How much?")
+    assert lines[0]["chat"]["title"] == "How much?"
+    too_many = [{"name": f"{i}.txt", "text": "x"} for i in range(4)]
+    assert store.post("/api/chat/send", json={"message": "?", "model": "cloud/gpt-5", "files": too_many},
+                      headers=H).status_code == 400

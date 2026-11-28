@@ -267,6 +267,38 @@ def document_text(name: str, dir_fd: int, seconds: float = 10.0) -> str | None:
         os.close(fd)
 
 
+def text_of(name: str, src: BinaryIO) -> dict[str, Any]:
+    """The words in a file given on stdin (a file added to a chat), read like the search reads
+    documents: as the person who added it, never by the Hub itself."""
+    ext = os.path.splitext(str(name or '').lower())[1]
+    if ext not in PLAIN_TYPES and ext not in OFFICE_PARTS and ext != '.pdf':
+        raise FileOpError('Only text, Office and PDF files can be read.')
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix='alvaos-text-') as folder:
+        dfd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            fd = os.open('file' + ext, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600, dir_fd=dfd)
+            with os.fdopen(fd, 'wb') as f:
+                left = TEXT_MAX_FILE + 1
+                while left > 0:
+                    piece = src.read(min(1024 * 1024, left))
+                    if not piece:
+                        break
+                    f.write(piece)
+                    left -= len(piece)
+            if left <= 0:
+                raise FileOpError('That file is too big to read (at most 20 MB).')
+            text = document_text('file' + ext, dfd, 15.0)
+        finally:
+            os.close(dfd)
+    if not text or not text.strip():
+        raise FileOpError('No text was found in that file (a scan, or protected with a password?).')
+    return {'text': _SPACE.sub(' ', text).strip()[:TEXT_FOR_CHAT], 'cut': len(text) > TEXT_FOR_CHAT}
+
+
+TEXT_FOR_CHAT = 100_000      # characters of one file that go into a chat
+
+
 def _snippet(text: str, words: list[str]) -> str:
     flat = _SPACE.sub(' ', text)
     at = flat.lower().find(words[0])

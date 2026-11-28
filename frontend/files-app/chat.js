@@ -41,6 +41,7 @@
     let problem = '';
     let keepDays = 30;
     let attached = [];       // pictures for the next message (data URLs, made smaller in shrink)
+    let attachedFiles = [];  // files for the next message: { name, text } (their words, read on the NAS)
     let limit = { per_day: 0, used: 0 };      // messages a day the admin allows (0: no limit)
     let privateMode = false;
     let canSearch = false;    // web search is on and open to this person
@@ -277,14 +278,14 @@
                     <form class="ch-box" id="ch-box">
                         <div class="ch-attached" id="ch-attached" hidden></div>
                         <textarea id="ch-input" rows="1" placeholder="Message" aria-label="Message" maxlength="32000"></textarea>
-                        <input type="file" id="ch-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+                        <input type="file" id="ch-file" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.txt,.md,.csv,.json,.docx,.xlsx,.pptx,.odt,.ods,.odp,.html,.xml,.log" multiple hidden>
                         <div class="ch-tools">
                             <button type="button" class="ch-pill" id="ch-search" aria-pressed="false" title="Search the web first (DuckDuckGo) and answer with sources" hidden>${icon('globe')}<span>Search</span></button>
                             <button type="button" class="ch-pill" id="ch-think" aria-pressed="false" title="Think first: slower, better for hard questions" hidden>${icon('bulb')}<span>Think</span></button>
                             <div class="ch-effort" id="ch-effort" role="group" aria-label="How hard it thinks" hidden>
                                 ${EFFORTS.map(([v, label, hint]) => `<button type="button" data-effort="${v}" title="${hint}">${label}</button>`).join('')}
                             </div>
-                            <button type="button" class="ch-pill" id="ch-attach" title="Add a picture (for models that can see pictures)">${icon('image')}<span>Picture</span></button>
+                            <button type="button" class="ch-pill" id="ch-attach" title="Add a picture (for models that can see) or a document (PDF, Word, Excel, text)">${icon('image')}<span>Add</span></button>
                             <span class="ch-grow"></span>
                             <button type="submit" class="ch-send" id="ch-send" aria-label="Send" title="Send (Enter)">${icon('arrow-up')}</button>
                         </div>
@@ -308,14 +309,36 @@
             const files = [...e.target.files];
             e.target.value = '';
             for (const file of files) {
-                if (attached.length >= 4) { toast('Up to 4 pictures in one message.', 'error'); break; }
-                try { attached.push(await shrink(file)); } catch (_e) { toast(`"${file.name}" could not be read as a picture.`, 'error'); }
+                if (/^image\//.test(file.type)) {
+                    if (attached.length >= 4) { toast('Up to 4 pictures in one message.', 'error'); continue; }
+                    try { attached.push(await shrink(file)); } catch (_e) { toast(`"${file.name}" could not be read as a picture.`, 'error'); }
+                    continue;
+                }
+                if (attachedFiles.length >= 3) { toast('Up to 3 files in one message.', 'error'); continue; }
+                if (file.size > 20 * 1024 * 1024) { toast(`"${file.name}" is bigger than 20 MB.`, 'error'); continue; }
+                attachedFiles.push({ name: file.name, text: '', reading: true });
+                renderAttached();
+                const slot = attachedFiles[attachedFiles.length - 1];
+                try {
+                    const res = await fetch(`/api/chat/read-file?${new URLSearchParams({ name: file.name })}`, {
+                        method: 'POST', credentials: 'same-origin', headers: { 'X-AlvaOS-Files': '1' }, body: file });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(data.error || 'The file could not be read.');
+                    slot.text = data.text;
+                    slot.reading = false;
+                    if (data.cut) toast(`Only the first part of "${file.name}" fits into the chat.`);
+                } catch (err) {
+                    attachedFiles = attachedFiles.filter((f) => f !== slot);
+                    toast(`${file.name}: ${err.message}`, 'error');
+                }
             }
             renderAttached();
             renderTools();
             $c('#ch-input').focus();
         });
         $c('#ch-attached').addEventListener('click', (e) => {
+            const f = e.target.closest('[data-unfile]');
+            if (f) { attachedFiles.splice(Number(f.dataset.unfile), 1); renderAttached(); renderTools(); return; }
             const b = e.target.closest('[data-unattach]');
             if (!b) return;
             attached.splice(Number(b.dataset.unattach), 1);
@@ -405,12 +428,13 @@
         $c('#ch-search').setAttribute('aria-pressed', canSearch && searchOn);
         root.classList.toggle('is-private', privateMode);
         root.querySelectorAll('[data-effort]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.effort === effort));
-        const empty = !$c('#ch-input').value.trim() && !attached.length;
+        const empty = !$c('#ch-input').value.trim() && !attached.length && !attachedFiles.length;
+        const reading = attachedFiles.some((f) => f.reading);
         const send = $c('#ch-send');
         send.innerHTML = icon(streaming ? 'stop' : 'arrow-up');
         send.setAttribute('aria-label', streaming ? 'Stop' : 'Send');
         send.title = streaming ? 'Stop' : 'Send (Enter)';
-        send.disabled = !streaming && (empty || !!problem);
+        send.disabled = !streaming && (empty || reading || !!problem);
         $c('#ch-input').disabled = !!problem;
     }
 
@@ -438,8 +462,9 @@
     }
     function renderAttached() {
         const el = $c('#ch-attached');
-        el.hidden = !attached.length;
-        el.innerHTML = attached.map((src, i) => `<span class="ch-att"><img src="${src}" alt=""><button type="button" data-unattach="${i}" aria-label="Remove this picture" title="Remove">×</button></span>`).join('');
+        el.hidden = !attached.length && !attachedFiles.length;
+        el.innerHTML = attached.map((src, i) => `<span class="ch-att"><img src="${src}" alt=""><button type="button" data-unattach="${i}" aria-label="Remove this picture" title="Remove">×</button></span>`).join('')
+            + attachedFiles.map((f, i) => `<span class="ch-file">${icon('bookmark')}<span>${esc(f.name)}${f.reading ? ' · reading…' : ''}</span><button type="button" data-unfile="${i}" aria-label="Remove this file" title="Remove">×</button></span>`).join('');
     }
 
     // ── The chats on the left ──────────────────────────────────────────────
@@ -646,7 +671,8 @@
         if (m.role === 'user') {
             const pics = (m.images || []).filter((src) => /^data:image\/(png|jpeg|webp|gif);base64,/.test(src))
                 .map((src) => `<img src="${esc(src)}" alt="A picture you sent">`).join('');
-            return `<div class="ch-msg user">${pics ? `<div class="ch-pics">${pics}</div>` : ''}${m.content ? `<div class="ch-bubble">${esc(m.content)}</div>` : ''}</div>`;
+            const docs = (m.files || []).map((f) => `<span class="ch-file">${icon('bookmark')}<span>${esc(f.name)}</span></span>`).join('');
+            return `<div class="ch-msg user">${pics ? `<div class="ch-pics">${pics}</div>` : ''}${docs ? `<div class="ch-pics">${docs}</div>` : ''}${m.content ? `<div class="ch-bubble">${esc(m.content)}</div>` : ''}</div>`;
         }
         cites = m.sources && m.sources.length ? m.sources : null;
         const body = m.content ? markdown(m.content) : '';
@@ -732,15 +758,17 @@
     async function send() {
         const input = $c('#ch-input');
         const text = input.value.trim();
-        if ((!text && !attached.length) || streaming || problem) return;
+        if ((!text && !attached.length && !attachedFiles.length) || streaming || problem || attachedFiles.some((f) => f.reading)) return;
         input.value = '';
         grow();
         const images = attached;
+        const files = attachedFiles.map(({ name, text: words }) => ({ name, text: words }));
         attached = [];
+        attachedFiles = [];
         renderAttached();
         if (!chat) chat = { id: '', title: '', messages: [] };
-        const history = privateMode ? chat.messages.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content })) : null;
-        chat.messages.push({ role: 'user', content: text, ...(images.length ? { images } : {}) });
+        const history = privateMode ? chat.messages.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content, ...(m.files ? { files: m.files } : {}) })) : null;
+        chat.messages.push({ role: 'user', content: text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) });
         const picked = current() || {};
         const answer = { role: 'assistant', content: '', reasoning: '', model: picked.model, service: picked.service };
         chat.messages.push(answer);
@@ -756,8 +784,8 @@
                 method: 'POST', credentials: 'same-origin', signal: controller.signal,
                 headers: { 'Content-Type': 'application/json', 'X-AlvaOS-Files': '1' },
                 body: JSON.stringify(privateMode
-                    ? { private: true, history, message: text, images, model, reasoning, effort, search: canSearch && searchOn }
-                    : { chat: chat.id || null, message: text, images, model, reasoning, effort, search: canSearch && searchOn }),
+                    ? { private: true, history, message: text, images, files, model, reasoning, effort, search: canSearch && searchOn }
+                    : { chat: chat.id || null, message: text, images, files, model, reasoning, effort, search: canSearch && searchOn }),
             });
             if (!res.ok) {
                 const data = await res.json().catch(() => ({}));

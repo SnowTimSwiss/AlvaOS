@@ -85,7 +85,7 @@ What it needs from you: Windows code signing (else SmartScreen warns at install)
 
 ### Chat
 - [x] Pictures in a chat (for models that can read them)
-- [ ] Files (PDF, text) in a chat
+- [x] Files (PDF, Office, text) in a chat
 - [ ] Making pictures (only with a graphics card or a paid service; maybe a ComfyUI app)
 - [x] A daily message limit per person
 - [ ] Token limits and a cost line for paid services

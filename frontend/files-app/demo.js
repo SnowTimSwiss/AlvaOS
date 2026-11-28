@@ -279,6 +279,7 @@
             for (let i = chats.length - 1; i >= 0; i -= 1) if (all || !(chats[i].pinned || chats[i].kept)) { delete chatFiles[chats[i].id]; chats.splice(i, 1); }
             return json({ success: true, deleted: before - chats.length, stayed: chats.length });
         }
+        if (path === 'chat/read-file') return json({ name: url.searchParams.get('name') || 'file', text: 'In the demo the words of a file are not read; on your NAS they are.', cut: false });
         if (path === 'chat/send') {
             const b = body || {};
             const m = DEMO_MODELS.find((x) => x.id === b.model) || DEMO_MODELS[0];

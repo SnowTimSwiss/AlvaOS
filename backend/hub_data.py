@@ -36,6 +36,11 @@ def need_session(app_id: str) -> Any:
     return _hooks['need_session'](app_id)
 
 
+def as_user(session: dict[str, Any]) -> str | None:
+    """The account the helper acts as for this person (None: root, for the admin)."""
+    return _hooks['as_user'](session)
+
+
 class Place(NamedTuple):
     id: str          # 'own' or 'shared:<share>'
     name: str        # what the person sees

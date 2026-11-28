@@ -524,3 +524,22 @@ def test_words_are_found_inside_a_pdf(tmp_path):
     (root / "s" / "invoice.pdf").write_bytes(_pdf("Invoice for the heating repair"))
     got = fo.search_text(str(root / "s"), "heating", root=str(root))
     assert [r["name"] for r in got["results"]] == ["invoice.pdf"]
+
+
+def test_the_words_of_a_file_added_to_a_chat_are_read_from_stdin(tmp_path):
+    got = fo.text_of("notes.md", io.BytesIO(b"# Boiler\n\nService on   Monday"))
+    assert got == {"text": "# Boiler Service on Monday", "cut": False}
+    buf = io.BytesIO()
+    _docx(buf, "Offer 1200 francs")
+    buf.seek(0)
+    assert "Offer 1200 francs" in fo.text_of("Offer.DOCX", buf)["text"]
+    with pytest.raises(fo.FileOpError, match="Only text"):
+        fo.text_of("photo.jpg", io.BytesIO(b"x"))
+    with pytest.raises(fo.FileOpError, match="No text"):
+        fo.text_of("empty.txt", io.BytesIO(b"   "))
+
+
+def test_a_file_too_big_for_a_chat_is_refused(monkeypatch):
+    monkeypatch.setattr(fo, "TEXT_MAX_FILE", 10)
+    with pytest.raises(fo.FileOpError, match="too big"):
+        fo.text_of("a.txt", io.BytesIO(b"x" * 100))

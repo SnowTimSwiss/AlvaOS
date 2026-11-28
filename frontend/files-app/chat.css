@@ -223,3 +223,7 @@
 .ch-msg.user:has(.ch-pics) { flex-direction: column; align-items: flex-end; }
 .ch-pics { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin-bottom: 6px; }
 .ch-pics img { max-width: 220px; max-height: 220px; border-radius: 12px; object-fit: cover; }
+.ch-file { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 0.85rem; }
+.ch-file svg { width: 15px; height: 15px; flex: none; }
+.ch-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-file button { border: 0; background: none; cursor: pointer; font-size: 15px; color: var(--muted, inherit); padding: 0 0 0 4px; }
