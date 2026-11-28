@@ -191,7 +191,8 @@ def test_buddies_are_neighbours_on_the_loopback_network(tmp_path):
             reader, writer = await asyncio.open_connection(alias_of_b, ports_a["api"])
             writer.write(b"GET / HTTP/1.0\r\n\r\n")
             await writer.drain()
-            body = (await asyncio.wait_for(reader.read(1000), 10)).split(b"\r\n\r\n")[1]
+            # HTTP/1.0: the answer ends when the connection closes; one read() may hold only the headers.
+            body = (await asyncio.wait_for(reader.read(), 10)).split(b"\r\n\r\n", 1)[1]
             assert json.loads(body)["you"] == alias_of_a
             writer.close()
 
