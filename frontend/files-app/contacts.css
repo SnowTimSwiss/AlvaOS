@@ -75,3 +75,7 @@
 .ct-books { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 2px 8px; }
 .ct-books button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-size: 0.82rem; cursor: pointer; }
 .ct-books button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text, #fff); }
+
+/* Contact photos */
+img.ct-avatar { object-fit: cover; background: var(--line); }
+.ct-photo-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }

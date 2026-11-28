@@ -31,7 +31,7 @@ Current version: **beta-v0.8.1**
 ### Photos
 - [x] Share an album with the household
 - [ ] Better video thumbnails and playback
-- [ ] Photos on contacts
+- [x] Photos on contacts (kept from phones, set on the page, back to phones)
 
 ### Calendar and Contacts
 - [x] Events over several days: draw them across days, grab the ends of a bar to change its days (month and week)

@@ -8,9 +8,10 @@ A contact of the Hub (hub_contacts.py) is a small dictionary:
     {"id", "first", "last", "org", "title", "nickname", "phones": [{"type", "value"}],
      "emails": [{"type", "value"}], "addresses": [{"type", "value"}], "birthday", "url", "notes"}
 
-with types "mobile", "home", "work" or "other". What the Hub does not keep is
-dropped when a phone saves a contact: photos, groups, social profiles, other
-custom fields. (The contact stays; those extras are not kept.)
+with types "mobile", "home", "work" or "other", and "photo" (a small JPEG or PNG as a data URL)
+when there is one. What the Hub does not keep is dropped when a phone saves a contact: groups,
+social profiles, other custom fields, photos given as a web address or bigger than PHOTO_MAX.
+(The contact stays; those extras are not kept.)
 
 Nothing here needs a library: vCard is a simple line format.
 """
@@ -21,6 +22,8 @@ from typing import Any
 PHONE_TYPES = ('mobile', 'home', 'work', 'other')
 EMAIL_TYPES = ('home', 'work', 'other')
 ADDRESS_TYPES = ('home', 'work', 'other')
+PHOTO_MAX = 256 * 1024                                       # bytes of one contact photo
+PHOTO_RE = re.compile(r'^data:image/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$')
 BIRTHDAY_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}|--\d{2}-\d{2})$')   # the year may be unknown: --03-09
 
 
@@ -163,12 +166,37 @@ def _card(lines: list[tuple[str, str, dict[str, list[str]], str]]) -> dict[str, 
             item['url'] = unescape(value).strip()
         elif name == 'NOTE':
             item['notes'] = unescape(value).strip()
+        elif name == 'PHOTO' and 'photo' not in item:
+            photo = _photo(params, value)
+            if photo:
+                item['photo'] = photo
     if not item['first'] and not item['last'] and full:
         first, _, last = full.rpartition(' ')
         item['first'], item['last'] = (first, last) if first else ('', last)
         if not first:
             item['first'], item['last'] = full, ''
     return item
+
+
+def _photo(params: dict[str, list[str]], value: str) -> str:
+    """A photo given inline (vCard 3: ENCODING=b; vCard 4: a data: URL) as a data URL, or ''."""
+    import base64
+    import binascii
+    value = re.sub(r'\s+', '', value)
+    if value.lower().startswith('data:'):
+        head, _, value = value.partition(',')
+        if ';base64' not in head.lower():
+            return ''
+    elif not any(e.lower() in ('b', 'base64') for e in params.get('ENCODING', [])):
+        return ''                          # a web address: not fetched
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        return ''
+    if len(raw) > PHOTO_MAX:
+        return ''
+    kind = 'jpeg' if raw[:3] == b'\xff\xd8\xff' else 'png' if raw[:8] == b'\x89PNG\r\n\x1a\n' else ''
+    return f'data:image/{kind};base64,{base64.b64encode(raw).decode()}' if kind else ''
 
 
 def _birthday(value: str) -> str:
@@ -247,5 +275,9 @@ def vcard_of(item: dict[str, Any], uid: str) -> str:
         lines.append(f"URL:{escape(item['url'])}")
     if item.get('notes'):
         lines.append(f"NOTE:{escape(item['notes'])}")
+    photo = item.get('photo')
+    if isinstance(photo, str) and PHOTO_RE.match(photo):
+        kind, data = photo[11:].split(';base64,', 1)
+        lines.append(f"PHOTO;ENCODING=b;TYPE={kind.upper()}:{data}")
     lines.append('END:VCARD')
     return '\r\n'.join(fold(line) for line in lines) + '\r\n'

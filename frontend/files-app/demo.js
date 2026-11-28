@@ -252,6 +252,7 @@
             else { calendarPlace.calendars = calendarPlace.calendars.filter((x) => x.id !== id); calendarPlace.events = calendarPlace.events.filter((x) => x.calendar !== id); }
             return json({ success: true, calendars: calendarPlace.calendars });
         }
+        if (path.startsWith('contacts/photo/')) return json({ error: 'No photo.' }, 404);
         if (path === 'contacts' && method === 'GET') {
             return json({ contacts, has_own: true, writable: true, books: [{ id: 'shared:Family', name: 'Family', writable: false, contacts: [
                 { id: 'fam1', first: 'Grandma', last: 'Keller', org: '', title: '', nickname: 'Oma', phones: [{ type: 'home', value: '+41 52 333 44 55' }], emails: [], addresses: [], favourite: false },

@@ -44,7 +44,29 @@
     const sortKey = (c) => (c.last || c.first || c.org || nameOf(c)).toLowerCase() + '\u0000' + (c.first || '').toLowerCase();
     const initial = (c) => (nameOf(c).trim()[0] || '?').toUpperCase();
     const colorOf = (c) => { let h = 0; for (const ch of nameOf(c)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return COLORS[h % COLORS.length]; };
-    const avatar = (c, big) => `<span class="ct-avatar${big ? ' big' : ''}" style="background:${colorOf(c)}" aria-hidden="true">${esc(initial(c))}</span>`;
+    let photoVersion = 0;    // bumped after a photo changed, so the browser asks for it again
+    const photoSrc = (c) => (typeof c.photo === 'string' ? c.photo
+        : `/api/contacts/photo/${encodeURIComponent(c.id)}?${new URLSearchParams({ book, v: String(photoVersion) })}`);
+    const avatar = (c, big) => (c.photo
+        ? `<img class="ct-avatar${big ? ' big' : ''}" src="${esc(photoSrc(c))}" alt="" aria-hidden="true">`
+        : `<span class="ct-avatar${big ? ' big' : ''}" style="background:${colorOf(c)}" aria-hidden="true">${esc(initial(c))}</span>`);
+    // A photo picked here: square, 256 pixels, JPEG (the NAS keeps up to 256 KB).
+    function squarePhoto(file) {
+        return new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = () => {
+                URL.revokeObjectURL(url);
+                const side = Math.min(img.naturalWidth, img.naturalHeight);
+                const canvas = document.createElement('canvas');
+                canvas.width = canvas.height = 256;
+                canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+                resolve(canvas.toDataURL('image/jpeg', 0.85));
+            };
+            img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That is not a picture.')); };
+            img.src = url;
+        });
+    }
     const label = (kinds, type) => (kinds.find((k) => k[0] === type) || [type, 'Other'])[1];
 
     function birthdayText(b) {
@@ -133,6 +155,16 @@
         });
         $c('#ct-file').addEventListener('change', importFile);
         $c('#ct-main').addEventListener('click', onMainClick);
+        $c('#ct-main').addEventListener('change', async (e) => {
+            if (e.target.name !== 'photo-file' || !draft) return;
+            const file = e.target.files[0];
+            if (!file) return;
+            try {
+                const kept = readForm();          // what was typed so far stays
+                draft = { ...kept, photo: await squarePhoto(file) };
+                render();
+            } catch (err) { toast(err.message, 'error'); }
+        });
         $c('#ct-main').addEventListener('submit', (e) => { e.preventDefault(); save(); });
         built = true;
     }
@@ -223,6 +255,10 @@
                 <h2 class="ct-title">${c.id ? 'Edit contact' : 'New contact'}</h2><span class="ct-grow"></span>
                 <button type="button" class="btn" data-act="cancel">Cancel</button><button type="submit" class="btn primary" id="ct-save">Save</button></header>
             <div class="ct-card">
+                <div class="ct-photo-row">${avatar(c, true)}
+                    <button type="button" class="btn" data-act="photo-pick">${c.photo ? 'Change photo' : 'Add a photo'}</button>
+                    ${c.photo ? '<button type="button" class="btn ghost" data-act="photo-remove">Remove</button>' : ''}
+                    <input type="file" name="photo-file" accept="image/*" hidden></div>
                 <div class="ct-grid">
                     <label>First name<input name="first" value="${esc(c.first)}" maxlength="80" autocomplete="off"></label>
                     <label>Last name<input name="last" value="${esc(c.last)}" maxlength="80" autocomplete="off"></label>
@@ -262,6 +298,7 @@
         try {
             const res = await api('contacts/item', { method: 'POST', json: { book, item } });
             const saved = res.result;
+            if (typeof item.photo === 'string') photoVersion += 1;
             const at = items.findIndex((c) => c.id === saved.id);
             if (at >= 0) items[at] = saved; else items.push(saved);
             draft = null;
@@ -276,6 +313,8 @@
 
     async function onMainClick(e) {
         const b = e.target.closest('[data-act]');
+        if (b && b.dataset.act === 'photo-pick') { $c('[name="photo-file"]').click(); return; }
+        if (b && b.dataset.act === 'photo-remove' && draft) { draft = { ...readForm(), photo: '' }; render(); return; }
         if (!b) return;
         const act = b.dataset.act;
         const c = items.find((x) => x.id === openId);
