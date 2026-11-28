@@ -70,14 +70,14 @@ update_state() {
   local status="$1"
   local message="$2"
   local percent="${3:-0}"
-  python3 - <<PY
-import json
+  python3 - "$status" "$message" "$percent" "$PACKAGE_PATH" <<'PY'
+import json, sys
 from datetime import datetime, timezone
 payload = {
-    "status": "${status}",
-    "message": "${message}",
-    "progress": {"percent": int(${percent})},
-    "details": {"package": "${PACKAGE_PATH}"},
+    "status": sys.argv[1],
+    "message": sys.argv[2],
+    "progress": {"percent": int(sys.argv[3])},
+    "details": {"package": sys.argv[4]},
     "updated_at": datetime.now(timezone.utc).isoformat()
 }
 with open("/var/lib/alvaos/update_state.json", "w") as f:
