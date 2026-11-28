@@ -159,8 +159,14 @@
         overlay.querySelector('#feedback-message')?.focus();
     }
 
+    let dismissOutsideHandler = null;
+
     function closeFabDismissMenu() {
         document.getElementById('feedback-fab-dismiss-menu')?.remove();
+        if (dismissOutsideHandler) {
+            document.removeEventListener('click', dismissOutsideHandler);
+            dismissOutsideHandler = null;
+        }
     }
 
     function openFabDismissMenu(wrap) {
@@ -190,16 +196,11 @@
         });
 
         setTimeout(() => {
-            document.addEventListener('click', function handleOutside(event) {
-                if (!menu.isConnected) {
-                    document.removeEventListener('click', handleOutside);
-                    return;
-                }
-                if (!menu.contains(event.target) && event.target.id !== 'feedback-fab-close') {
-                    closeFabDismissMenu();
-                    document.removeEventListener('click', handleOutside);
-                }
-            });
+            if (!menu.isConnected) return;
+            dismissOutsideHandler = (event) => {
+                if (!menu.contains(event.target) && event.target.id !== 'feedback-fab-close') closeFabDismissMenu();
+            };
+            document.addEventListener('click', dismissOutsideHandler);
         }, 0);
     }
 

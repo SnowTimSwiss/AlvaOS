@@ -52,7 +52,8 @@
     // A small block parser (fenced code, headings, quotes, tables, nested and
     // loose lists, task lists, maths blocks) and inline marks. Nothing the
     // model writes becomes HTML of its own; pictures stay links.
-    const LINK = (url, label) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    // url and label arrive already escaped by inline(); only quotes that could end the attribute are guarded here.
+    const LINK = (url, label) => `<a href="${String(url).replace(/"/g, '&quot;')}" target="_blank" rel="noopener noreferrer">${label}</a>`;
     function inline(text) {
         const keep = [];
         const hold = (html) => { keep.push(html); return `\u0001${keep.length - 1}\u0001`; };
