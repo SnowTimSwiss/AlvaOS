@@ -695,7 +695,3 @@ def buddy_peer_delete(stream_id):
     return jsonify({'success': True, 'deleted': payload.get('stream', {}),
                     'payload_removed': payload.get('payload_removed', False),
                     'removed_ids': payload.get('removed_ids', [])})
-
-# ============================================================================
-# APP STORE & CONTAINER MANAGEMENT API
-# ============================================================================

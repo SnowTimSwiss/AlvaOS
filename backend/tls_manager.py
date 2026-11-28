@@ -32,10 +32,12 @@ _lock = threading.Lock()
 # What the authority may sign for at all (X.509 name constraints, enforced by
 # browsers): this NAS's own name, home-network domains and private addresses.
 # A stolen authority key can then not be used to impersonate other websites.
-RECHECK_SECONDS = 3600   # addresses and the end date are looked at hourly
 PERMITTED_DOMAINS = ('local', 'lan', 'home', 'home.arpa', 'internal', 'localhost')
 PERMITTED_NETWORKS = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '100.64.0.0/10',
                       '169.254.0.0/16')
+
+# How often the certificate's addresses and end date are checked.
+RECHECK_SECONDS = 3600
 
 
 def paths(tls_dir: str | None = None) -> dict[str, str]:
