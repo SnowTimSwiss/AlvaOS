@@ -1279,6 +1279,54 @@ def thumbnail():
     return _thumb_response(path, as_user(session), str(request.args.get('v') or ''))
 
 
+def _shared_picture(album_id: str, ref: str):
+    """(absolute path, owner account, name, error) of a picture in an album someone shared with
+    the household, read as the person who shared it; only pictures and videos that are in it."""
+    session, refused = need_session('photos')
+    if refused:
+        return None, None, '', refused
+    album, owner = hub_albums.shared_album(album_id, session)
+    if not album or not owner or ref not in hub_albums._items(album):
+        return None, None, '', (jsonify({'error': 'This picture is not in an album shared with you.'}), 404)
+    share_name, _, rel = ref.partition('/')
+    if not rel.lower().endswith(THUMB_TYPES + ('.heic', '.heif')):
+        return None, None, '', (jsonify({'error': 'Only pictures and videos are shared in an album.'}), 404)
+    share = shares_for(owner).get(share_name)
+    if not share:
+        return None, None, '', (jsonify({'error': 'This picture is not there any more.'}), 404)
+    path, rel, error = files_manager.resolve({'s': share}, share_name, rel)
+    if error or path is None:
+        return None, None, '', (jsonify({'error': 'This picture is not there any more.'}), 404)
+    return path, as_user(owner), os.path.basename(rel), None
+
+
+@app.get('/api/photos/shared/<album_id>/thumb')
+def shared_thumb(album_id):
+    path, owner, name, bad = _shared_picture(album_id, str(request.args.get('ref') or ''))
+    if bad:
+        return bad
+    if not name.lower().endswith(THUMB_TYPES):
+        return jsonify({'error': 'No preview for this file.'}), 404
+    return _thumb_response(path, owner, str(request.args.get('v') or ''), large=request.args.get('large') == '1')
+
+
+@app.post('/api/photos/shared/<album_id>/link')
+def shared_link(album_id):
+    """A 10-minute link to look at or download one picture of a shared album."""
+    data = request.get_json(silent=True) or {}
+    path, owner, name, bad = _shared_picture(album_id, str(data.get('ref') or ''))
+    if bad:
+        return bad
+    token = secrets.token_urlsafe(32)
+    with _lock:
+        now = time.time()
+        for t in [t for t, v in _links.items() if v['expires'] < now]:
+            del _links[t]
+        _links[token] = {'path': path, 'name': name, 'user': owner, 'inline': bool(data.get('inline')),
+                         'expires': now + LINK_TTL_SECONDS}
+    return jsonify({'url': f'/api/get/{token}', 'expires_in': LINK_TTL_SECONDS})
+
+
 def _thumb_dir() -> str:
     """Thumbnails go to the Hub cache place the admin chose (a pool), else
     the system disk as before. A pool that is gone falls back too."""

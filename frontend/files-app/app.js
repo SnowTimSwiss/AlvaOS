@@ -28,6 +28,7 @@
         check: '<path d="M20 6 9 17l-5-5"/>',
         plus: '<path d="M5 12h14M12 5v14"/>',
         upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+        users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
         'user-plus': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
         'folder-up': '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6M9 13l3-3 3 3"/>',
         'folder-plus': '<path d="M12 10v6M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
@@ -562,7 +563,7 @@
                 month = label;
                 const k = kindOf(e);
                 const thumb = THUMB.test(e.name)
-                    ? `<img loading="lazy" decoding="async" alt="${esc(e.name)}" src="/api/thumb?share=${encodeURIComponent(sh(e))}&path=${encodeURIComponent(rel(e))}&v=${encodeURIComponent(e.modified_at || '')}" data-fallback="${k}">`
+                    ? `<img loading="lazy" decoding="async" alt="${esc(e.name)}" src="${thumbSrc(e)}" data-fallback="${k}">`
                     : `<span class="pvideo">${icon(k)}</span>`;
                 const heart = favs.has(refOf(e)) ? `<span class="heart">${icon('heart-fill')}</span>` : '';
                 return `${head}<div class="ptile${k === 'video' ? ' vid' : ''}" data-i="${i}" title="${esc(rel(e))}">${thumb}${heart}</div>`;
@@ -576,7 +577,7 @@
             items.innerHTML = shown.map((e, i) => {
                 const k = kindOf(e);
                 const thumb = THUMB.test(e.name)
-                    ? `<div class="thumb${k === 'video' ? ' vid' : ''}"><img loading="lazy" decoding="async" alt="" src="/api/thumb?share=${encodeURIComponent(sh(e))}&path=${encodeURIComponent(rel(e))}&v=${encodeURIComponent(e.modified_at || '')}" data-fallback="${k}"></div>`
+                    ? `<div class="thumb${k === 'video' ? ' vid' : ''}"><img loading="lazy" decoding="async" alt="" src="${thumbSrc(e)}" data-fallback="${k}"></div>`
                     : `<div class="thumb icon kind-${k}">${icon(k === 'folder' ? 'folder-fill' : k)}</div>`;
                 return `<div class="tile" data-i="${i}" title="${esc(found ? rel(e) : e.name)}" draggable="${access() === 'write'}">${thumb}<div class="name">${esc(e.name)}</div>${found ? `<div class="where">${esc(searchAll ? where(e) : where(e).split(' › ').pop())}</div>` : ''}
                     <button type="button" class="more" data-more="${i}" aria-label="More for ${esc(e.name)}">${icon('more')}</button></div>`;
@@ -587,7 +588,7 @@
             items.innerHTML = `<div class="head"><span></span>${heads}<span></span></div>` + shown.map((e, i) => {
                 const k = kindOf(e);
                 const lead = THUMB.test(e.name)
-                    ? `<img class="rthumb" loading="lazy" alt="" src="/api/thumb?share=${encodeURIComponent(sh(e))}&path=${encodeURIComponent(rel(e))}&v=${encodeURIComponent(e.modified_at || '')}" data-fallback="${k}">`
+                    ? `<img class="rthumb" loading="lazy" alt="" src="${thumbSrc(e)}" data-fallback="${k}">`
                     : `<span class="ricon kind-${k}">${icon(k === 'folder' ? 'folder-fill' : k)}</span>`;
                 const size = e.type === 'folder' ? '' : bytes(e.size_bytes);
                 return `<div class="row" data-i="${i}" draggable="${access() === 'write'}">${lead}<div class="rtext"><div class="rname">${esc(e.name)}</div>${found ? `<div class="rsub rwhere" style="display:block">${esc(where(e))}</div>` : `<div class="rsub">${esc([size, when(e.modified_at)].filter(Boolean).join(' · '))}</div>`}</div>
@@ -616,15 +617,17 @@
             const v = foundInfo.photos ? foundInfo.view : null;
             const albumNow = currentAlbum();
             const phoneNow = v?.type === 'phone' ? foundInfo.albums[v.i] : null;
+            const sharedNow = v?.type === 'shared' ? (foundInfo.shared || []).find((a) => a.id === v.id) : null;
             const what = !v ? '' : v.type === 'fav' ? `${found.length} favourite${found.length === 1 ? '' : 's'}`
                 : albumNow ? `${found.length} picture${found.length === 1 ? '' : 's'} in "${esc(albumNow.name)}"`
                     : phoneNow ? `${found.length} from ${esc(phoneNow.phone)} · ${esc(phoneNow.name)}`
+                    : sharedNow ? `${found.length} picture${found.length === 1 ? '' : 's'} in "${esc(sharedNow.name)}", shared by ${esc(sharedNow.owner)}`
                         : `${found.length}${foundInfo.complete ? '' : '+'} photos and videos, newest first`;
             head.innerHTML = foundInfo.list
                 ? `${icon(foundInfo.list === 'recent' ? 'clock' : 'star').replace('<svg', '<svg width="16" height="16"')}<span>${foundInfo.list === 'recent' ? 'Recently opened' : 'Starred'} · ${found.length} ${found.length === 1 ? 'item' : 'items'}</span>`
                 : foundInfo.photos
                 ? `${icon(v.type === 'fav' ? 'heart' : 'image').replace('<svg', '<svg width="16" height="16"')}<span>${what}</span><span class="space inline" data-hub-space hidden></span>
-                <span class="head-actions">${albumNow && foundInfo.lib.writable ? `<button type="button" class="link" id="album-rename">Rename</button><button type="button" class="link" id="album-delete">Delete album</button>` : ''}
+                <span class="head-actions">${albumNow && foundInfo.lib.writable ? `<button type="button" class="link" id="album-household">${albumNow.household ? 'Stop sharing' : 'Share with everyone here'}</button><button type="button" class="link" id="album-rename">Rename</button><button type="button" class="link" id="album-delete">Delete album</button>` : ''}
                 ${(foundInfo.sources || []).some((src) => src.own && src.writable !== false) ? `<button type="button" class="btn" id="photos-upload" title="Add pictures and videos from this device">${icon('upload')}<span class="hide-phone">Upload</span></button>` : ''}
                 <button type="button" class="btn${foundInfo.selecting ? ' primary' : ''}" id="photos-select" aria-pressed="${!!foundInfo.selecting}">${foundInfo.selecting ? 'Done' : 'Select'}</button></span>
                 <button type="button" class="link" id="results-close">Back to the folder</button>`
@@ -643,13 +646,14 @@
                 strip.innerHTML = chip('all', on('all'), 'All', `${foundInfo.all.length}${foundInfo.complete ? '' : '+'} items`)
                     + chip('fav', on('fav'), `${icon('heart').replace('<svg', '<svg width="13" height="13"')} Favourites`, `${[...favs].filter((r) => here.has(r)).length} pictures`)
                     + foundInfo.lib.albums.map((a) => chip(`album:${a.id}`, on('album', ['id', a.id]), esc(a.name), `${a.items.filter((r) => here.has(r)).length} pictures`)).join('')
+                    + (foundInfo.shared || []).map((a) => chip(`shared:${a.id}`, on('shared', ['id', a.id]), `${icon('users').replace('<svg', '<svg width="13" height="13"')} ${esc(a.name)}`, `from ${a.owner}`, ` title="${esc(`Shared by ${a.owner}`)}"`)).join('')
                     + foundInfo.albums.map((a, i) => chip(`phone:${i}`, on('phone', ['i', i]), esc(a.name), a.phone, ` title="${esc(`${a.phone} › ${a.name}`)}"`)).join('')
                     + (foundInfo.lib.writable ? `<button type="button" class="chip-new" data-v="new">${icon('plus').replace('<svg', '<svg width="14" height="14"')}New album</button>` : '');
                 head.after(strip);
                 strip.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => {
                     const [type, arg] = b.dataset.v.split(':');
                     if (type === 'new') newAlbum([]);
-                    else if (type === 'album') setPhotoView({ type, id: arg });
+                    else if (type === 'album' || type === 'shared') setPhotoView({ type, id: arg });
                     else if (type === 'phone') setPhotoView({ type, i: Number(arg) });
                     else setPhotoView({ type });
                 }));
@@ -682,6 +686,7 @@
             head.querySelector('#photos-upload')?.addEventListener('click', () => $('photo-input').click());
             head.querySelector('#photos-select')?.addEventListener('click', () => { foundInfo.selecting = !foundInfo.selecting; if (!foundInfo.selecting) selected = new Set(); render(); });
             head.querySelector('#album-rename')?.addEventListener('click', renameAlbum);
+            head.querySelector('#album-household')?.addEventListener('click', shareAlbum);
             head.querySelector('#album-delete')?.addEventListener('click', deleteAlbum);
             head.querySelectorAll('[data-scope]').forEach((b) => b.addEventListener('click', () => {
                 searchAll = b.dataset.scope === 'all';
@@ -695,6 +700,10 @@
     const rel = (e) => (e.folder !== undefined ? (e.folder ? `${e.folder}/${e.name}` : e.name) : (path ? `${path}/${e.name}` : e.name));
     const sh = (e) => e.share || share;
     const where = (e) => [sh(e), ...(e.folder ? e.folder.split('/') : [])].join(' › ');
+    // A picture of an album someone shared with the household comes through that album (hub_albums).
+    const thumbSrc = (e, large) => (e.shared
+        ? `/api/photos/shared/${encodeURIComponent(e.shared)}/thumb?${new URLSearchParams({ ref: refOf(e), ...(large ? { large: '1' } : {}) })}`
+        : `/api/thumb?share=${encodeURIComponent(sh(e))}&path=${encodeURIComponent(rel(e))}&v=${encodeURIComponent(e.modified_at || '')}`);
 
     function paintSelection() {
         $('items').querySelectorAll('[data-i]').forEach((el) => el.classList.toggle('selected', selected.has(shown[Number(el.dataset.i)]?.name)));
@@ -708,9 +717,10 @@
             const sel = shown.filter((e) => selected.has(e.name));
             const size = sel.filter((e) => e.type === 'file').reduce((s, e) => s + (e.size_bytes || 0), 0);
             $('sel-count').textContent = `${n} selected${size ? ` · ${bytes(size)}` : ''}`;
-            const canWrite = access() === 'write';
+            const others = !!(found && foundInfo.photos && foundInfo.view?.type === 'shared');   // someone else's album
+            const canWrite = access() === 'write' && !others;
             const photos = !!(found && foundInfo.photos);
-            const mine = photos && foundInfo.lib?.writable;
+            const mine = photos && foundInfo.lib?.writable && !others;
             $('sel-rename').hidden = photos || !canWrite || (n > 1 && !!found);
             $('sel-delete').hidden = !canWrite;
             $('sel-fav').hidden = !mine;
@@ -952,6 +962,7 @@
     }
 
     async function link(entry, inline) {
+        if (entry.shared) return (await api(`photos/shared/${encodeURIComponent(entry.shared)}/link`, { method: 'POST', json: { ref: refOf(entry), inline: !!inline } })).url;
         return (await api('link', { method: 'POST', json: { share: sh(entry), path: rel(entry), inline: !!inline } })).url;
     }
 
@@ -1105,7 +1116,9 @@
         if (canWrite && sel.length) rows.push('<hr>', `<button type="button" class="danger" data-ctx="delete">${icon('trash')}Delete</button>`);
         if (!sel.length && canWrite) rows.push(`<button type="button" data-ctx="upload">${icon('upload')}Upload files</button>`, `<button type="button" data-ctx="upload-folder">${icon('folder-up')}Upload a folder</button>`, `<button type="button" data-ctx="folder">${icon('folder-plus')}New folder</button>`);
         if (!rows.length) return;
-        menu.innerHTML = rows.join('');
+        // Someone else's shared album: look and download only.
+        const keep = sel.some((e) => e.shared) ? rows.filter((r) => /data-ctx="(open|download)"/.test(r)) : rows;
+        menu.innerHTML = keep.join('');
         menu.hidden = false;
         const w = menu.offsetWidth;
         const h = menu.offsetHeight;
@@ -1401,6 +1414,19 @@
         };
         paint();
         $('rn-find').focus();
+    }
+
+    async function shareAlbum() {
+        const album = currentAlbum();
+        if (!album) return;
+        const on = !album.household;
+        if (on && !await ask({ title: `Share "${album.name}" with everyone here?`, text: 'Everyone who uses Photos on this NAS sees this album under its name and can look at and download its pictures. They cannot change it. New pictures you add are shared too.', okLabel: 'Share' })) return;
+        try {
+            await api(`photos/albums/${encodeURIComponent(album.id)}`, { method: 'PATCH', json: { household: on } });
+            album.household = on;
+            toast(on ? `"${album.name}" is shared with everyone here.` : `"${album.name}" is only yours again.`);
+            render();
+        } catch (err) { toast(err.message, 'error'); }
     }
 
     async function newFolder() {
@@ -1766,6 +1792,7 @@
             // Own photos and the photo libraries (chosen on the admin's Hub page), together.
             const { sources } = await api('photos/sources');
             const library = api('photos/library').catch(() => null);        // albums and hearts (not for a read-only place)
+            const sharedAlbums = api('photos/shared').catch(() => ({ albums: [] }));   // the others' albums for the household
             const [parts, phones] = await Promise.all([
                 Promise.all(sources.map((src) => api(`media?${new URLSearchParams({ share: src.share, path: src.path })}`)
                     .catch(() => ({ results: [], complete: true })))),   // e.g. a Photos folder not made yet
@@ -1782,7 +1809,8 @@
             })));
             found = all;
             const lib = libraryOf(await library);
-            foundInfo = { q: '', complete: parts.every((p) => p.complete), photos: true, sources, all, albums, lib, view: { type: 'all' }, selecting: false };
+            foundInfo = { q: '', complete: parts.every((p) => p.complete), photos: true, sources, all, albums, lib, view: { type: 'all' }, selecting: false,
+                shared: (await sharedAlbums).albums || [] };
             favs = new Set(lib.favourites);
             selected = new Set();
             render();
@@ -1836,6 +1864,13 @@
             const album = foundInfo.lib.albums.find((a) => a.id === v.id);
             const set = new Set(album?.items || []);
             return all.filter((e) => set.has(refOf(e)));
+        }
+        if (v.type === 'shared') {
+            const album = (foundInfo.shared || []).find((a) => a.id === v.id);
+            return (album?.items || []).map((ref) => {
+                const [shareName, ...parts] = ref.split('/');
+                return { name: parts[parts.length - 1], type: 'file', share: shareName, folder: parts.slice(0, -1).join('/'), shared: album.id };
+            });
         }
         if (v.type === 'phone') {
             const a = foundInfo.albums[v.i];
@@ -2415,7 +2450,9 @@
         try {
             const url = await link(entry, true);
             if (shown[viewing] !== entry) return;
-            if (kind === 'image' && PREVIEW_IMAGE.test(entry.name)) {
+            if (entry.shared && kind === 'image' && PREVIEW_IMAGE.test(entry.name)) $('viewer-body').innerHTML = `<img src="${esc(thumbSrc(entry, true))}" alt="${esc(entry.name)}">`;
+            else if (entry.shared && kind === 'video') $('viewer-body').innerHTML = `<video src="${esc(url)}" controls autoplay playsinline preload="metadata"></video>`;
+            else if (kind === 'image' && PREVIEW_IMAGE.test(entry.name)) {
                 // HEIC from a phone, TIFF: the NAS makes a JPEG of it.
                 $('viewer-body').innerHTML = `<img src="/api/preview?${new URLSearchParams({ share: sh(entry), path: rel(entry), v: entry.modified_at || '' })}" alt="${esc(entry.name)}">`;
                 $('viewer-body').querySelector('img').addEventListener('error', () => {

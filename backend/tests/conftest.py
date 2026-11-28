@@ -27,7 +27,10 @@ def _private_sessions_file(tmp_path, monkeypatch):
     """Never write test sessions to /var/lib/alvaos/sessions.json on a
     developer machine (or a NAS someone runs the tests on)."""
     import hub_activity
+    import hub_albums
     import hub_lists
+    monkeypatch.setattr(hub_albums, "SHARED_FILE", str(tmp_path / "shared_albums.json"))
+    hub_albums._shared_cache.clear()
     monkeypatch.setattr(hub_activity, "ACTIVITY_FILE", str(tmp_path / "files_activity.jsonl"))
     monkeypatch.setattr(hub_lists, "LISTS_FILE", str(tmp_path / "hub_lists.json"))
     try:
