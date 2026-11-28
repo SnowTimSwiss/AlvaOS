@@ -23,6 +23,7 @@ Layout inside a vault:
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -400,7 +401,9 @@ class VaultReplicator:
         try:
             yield str(result.get("mountpoint") or "")
         finally:
-            self.helper(["vault-close", name], b"")
+            closed, close_result = self.helper(["vault-close", name], b"")
+            if not closed:
+                logging.getLogger(__name__).warning("Could not close the backup vault %s: %s", name, close_result)
 
     # Vault contents -------------------------------------------------------
 

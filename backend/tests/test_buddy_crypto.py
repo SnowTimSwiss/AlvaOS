@@ -271,3 +271,10 @@ def test_vault_key_opens_with_material_or_password(material):
     tampered = blob[:-2] + ("A" if blob[-2] != "A" else "B") + blob[-1]
     with pytest.raises(bc.BuddyCryptoError):
         bc.open_vault_key(tampered, material=material)
+
+
+def test_key_derivation_refuses_more_than_alvaos_writes():
+    with pytest.raises(bc.BuddyCryptoError):
+        bc.derive_master_key("pw", b"s" * 16, log2_n=bc.DEFAULT_LOG2_N + 1)
+    with pytest.raises(bc.BuddyCryptoError):
+        bc.derive_master_key("pw", b"s" * 16, r=bc.DEFAULT_R + 1)
