@@ -117,6 +117,23 @@ def vms_action(vm_id):
     return jsonify({**_state(), 'message': message})
 
 
+@bp.route('/api/v1/vms/<vm_id>/snapshots', methods=['GET', 'POST'])
+@require_auth(require_admin=True)
+def vms_snapshots(vm_id):
+    """GET: the snapshots; POST {action: take | apply | delete, name}: while the machine is off."""
+    from app_services import vms
+    if request.method == 'POST':
+        data = request.get_json(silent=True)
+        data = data if isinstance(data, dict) else {}
+        ok, message = vms.snapshot(vm_id, str(data.get('action') or ''), str(data.get('name') or ''))
+        if not ok:
+            return jsonify({'error': message}), 409
+    snaps, error = vms.snapshots(vm_id)
+    if snaps is None:
+        return jsonify({'error': error}), 409
+    return jsonify({'snapshots': snaps, **({'message': message} if request.method == 'POST' else {})})
+
+
 @bp.route('/api/v1/vms/<vm_id>/console', methods=['POST'])
 @require_auth(require_admin=True)
 def vms_console(vm_id):

@@ -7,7 +7,7 @@ their descriptions (`/var/lib/alvaos/vms/ID.json`), says what the NAS can do
 (processor, memory, packages), sets virtual machines up on request and starts,
 stops and removes machines. Everything that needs root goes through the
 privilege helper: systemctl for a machine's unit, and `vm-prepare`,
-`vm-delete`, `vm-isos`, `vm-setup`, `vm-grow` for its files.
+`vm-delete`, `vm-isos`, `vm-setup`, `vm-grow`, `vm-snapshots`, `vm-snapshot` for its files.
 
 Setting up installs the packages (QEMU, UEFI firmware, a TPM for Windows 11)
 the first time and makes the "VMs" shared folder where the disks live, so
@@ -397,6 +397,31 @@ class VmManager:
         self.run([CMD['SYSTEMCTL'], 'disable', _unit(vm_id)], timeout=30)
         self._remove_config(vm_id)
         return True, f'"{cfg["name"]}" and its disk are deleted.'
+
+    def snapshots(self, vm_id: str) -> tuple[list[dict[str, Any]] | None, str]:
+        if not self._find(vm_id):
+            return None, 'That virtual machine is not there.'
+        result, error = self.helper(['vm-snapshots', vm_id], 60)
+        if error or result is None:
+            return None, error or 'The snapshots could not be read.'
+        return list(result.get('snapshots') or []), ''
+
+    def snapshot(self, vm_id: str, what: str, name: str = '') -> tuple[bool, str]:
+        """take, apply NAME (the disks go back to it) or delete NAME, while the machine is off."""
+        cfg = self._find(vm_id)
+        if not cfg:
+            return False, 'That virtual machine is not there.'
+        if what not in ('take', 'apply', 'delete'):
+            return False, 'Take, apply or delete a snapshot.'
+        if STATES.get(self.unit_state(vm_id), 'stopped') != 'stopped':
+            return False, 'Shut it down first: a snapshot is taken and used while the machine is off.'
+        args = ['vm-snapshot', vm_id, what] + ([name] if what != 'take' else [])
+        result, error = self.helper(args, 900)
+        if error or result is None:
+            return False, error or 'That did not work.'
+        return True, {'take': f'Snapshot of "{cfg["name"]}" taken.',
+                      'apply': f'"{cfg["name"]}" is back as it was then.',
+                      'delete': 'The snapshot is deleted.'}[what]
 
     def action(self, vm_id: str, what: str) -> tuple[bool, str]:
         cfg = self._find(vm_id)

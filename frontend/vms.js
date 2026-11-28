@@ -112,6 +112,7 @@
                 stopping: '<button type="button" class="btn-secondary" disabled>Shutting down…</button><button type="button" class="btn-danger-quiet" data-act="force">Switch off</button>',
             }[vm.state] || `<button type="button" class="btn-primary" data-act="start">Start</button>
                     <button type="button" class="btn-secondary" data-act="settings">Settings</button>
+                    <button type="button" class="btn-secondary btn-quiet" data-act="snapshots">Snapshots</button>
                     <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>`;
             const meta = [`${vm.os_name}`, `${vm.cpus} core${vm.cpus === 1 ? '' : 's'}`, `${gb(vm.memory_mb)} GB memory`,
                 `${vm.disk_gb} GB disk${vm.disk_used_bytes !== null ? ` (${bytes(vm.disk_used_bytes)} used)` : ''}`];
@@ -137,6 +138,7 @@
         const act = btn.dataset.act;
         if (act === 'screen') return openScreen(vm);
         if (act === 'settings') return settingsDialog(vm);
+        if (act === 'snapshots') return snapshotsDialog(vm);
         if (act === 'eject') return change(vm, { iso: '' }, 'Installer ejected.');
         if (act === 'delete') {
             return window.confirmModal(`Delete "${vm.name}"?\nThe machine and its whole disk are removed for good. Restore points of the VMs folder may still hold an older copy.`,
@@ -172,6 +174,43 @@
         const d = openDialog({ title: esc(title), body: bodyHtml, actions: actionsHtml || ' ',
             className: 'vm-dialog', onClose: () => { dialogs -= 1; } });
         return { el: d.dialog, close: () => d.close() };
+    }
+
+    // Snapshots: the disks as they were, kept inside the disk files; taken and used while the machine is off.
+    async function snapshotsDialog(vm) {
+        const d = dialog(`Snapshots of "${vm.name}"`, '<p class="vm-meta">Loading…</p>',
+            '<button type="button" class="btn-secondary" data-close>Close</button><button type="button" class="btn-primary" data-take>Take a snapshot now</button>');
+        const body = d.el.querySelector('.modal-body') || d.el;
+        const when = (sec) => new Date(sec * 1000).toLocaleString();
+        const paint = (snaps, error) => {
+            body.innerHTML = error ? `<p class="vm-meta">${esc(error)}</p>`
+                : `<p class="vm-meta">A snapshot keeps the machine's disks as they are now; going back to one undoes everything done in the machine since. It is taken while the machine is off and uses space on the pool as the machine changes. The UEFI settings and the TPM are not part of it.</p>
+                ${snaps.length ? `<ul class="vm-snaps">${snaps.slice().reverse().map((x) => `<li data-at="${Number(x.at) || 0}"><span>${esc(when(x.at))}</span>
+                    <span><button type="button" class="btn-secondary btn-quiet" data-apply="${esc(x.name)}">Go back to this</button>
+                    <button type="button" class="btn-danger-quiet" data-del="${esc(x.name)}">Delete</button></span></li>`).join('')}</ul>`
+        : '<p class="vm-meta">No snapshots yet.</p>'}`;
+        };
+        const act = async (body2, done) => {
+            d.el.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+            try {
+                const got = await post(`/${vm.id}/snapshots`, body2);
+                paint(got.snapshots || []);
+                toast(got.message || done);
+            } catch (e) { toast(e.message, 'error'); }
+            d.el.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+        };
+        d.el.querySelector('[data-take]')?.addEventListener('click', () => act({ action: 'take' }, 'Snapshot taken.'));
+        body.addEventListener('click', (e) => {
+            const back = e.target.closest('[data-apply]');
+            const del = e.target.closest('[data-del]');
+            if (back) {
+                window.confirmModal(`Go back to the snapshot of ${when(Number(back.closest('li').dataset.at))}?\nEverything done in "${vm.name}" since is lost. Take a snapshot first to keep it.`,
+                    { danger: true, confirmLabel: 'Go back', onConfirm: () => act({ action: 'apply', name: back.dataset.apply }) });
+            } else if (del) {
+                act({ action: 'delete', name: del.dataset.del });
+            }
+        });
+        try { paint((await call(`/${vm.id}/snapshots`)).snapshots || []); } catch (e) { paint([], e.message); }
     }
 
     async function loadIsos() {

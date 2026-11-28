@@ -773,7 +773,91 @@ def list_isos(state_file: str = STATE_FILE, root: str = DATA_ROOT, limit: int = 
     return {'isos': found}
 
 
-HELPER_OPS = {'vm-prepare', 'vm-grow', 'vm-delete', 'vm-isos', 'vm-setup'}
+# ── Snapshots: the disks as they were, inside the qcow2 files (qemu-img snapshot) ──
+# Only while the machine is off. The UEFI variables and the TPM are not part of it.
+
+SNAP_RE = re.compile(r'^alvaos-\d{8}-\d{6}$')
+MAX_SNAPSHOTS = 20
+
+
+def _disks(base: str) -> list[str]:
+    out = []
+    for name in ('disk.qcow2', 'data.qcow2'):
+        disk = os.path.join(base, name)
+        if os.path.islink(disk):
+            raise VmError('A disk of this virtual machine is a link, not a file.')
+        if os.path.isfile(disk):
+            out.append(disk)
+    if not out:
+        raise VmError('The disk of this virtual machine is not there.')
+    return out
+
+
+def _img(args: list[str], what: str, timeout: int = 600) -> str:
+    res = subprocess.run([QEMU_IMG] + args, capture_output=True, text=True, timeout=timeout, env={'LC_ALL': 'C'})
+    if res.returncode != 0:
+        raise VmError(f'{what}: {(res.stderr or res.stdout).strip()[:200]}')
+    return res.stdout
+
+
+def _snapshots_of(disk: str) -> list[dict[str, Any]]:
+    try:
+        info = json.loads(_img(['info', '--force-share', '--output=json', '-f', 'qcow2', disk],
+                               'The disk could not be read', 60))
+    except ValueError:
+        raise VmError('The disk could not be read.') from None
+    found = info.get('snapshots') if isinstance(info, dict) else None
+    return [x for x in found if isinstance(x, dict)] if isinstance(found, list) else []
+
+
+def snapshots(vm_id: str, state_file: str = STATE_FILE, config_dir: str = CONFIG_DIR,
+              root: str = DATA_ROOT) -> dict[str, Any]:
+    """The snapshots of the machine's first disk, oldest first: [{name, at}]."""
+    load_config(vm_id, config_dir, root, state_file)
+    disk = _disks(vm_dir(read_store(state_file, root), vm_id))[0]
+    out = [{'name': str(s.get('name')), 'at': int(s.get('date-sec') or 0)}
+           for s in _snapshots_of(disk) if SNAP_RE.match(str(s.get('name') or ''))]
+    return {'snapshots': sorted(out, key=lambda s: s['at'])}
+
+
+def snapshot(vm_id: str, action: str, name: str = '', state_file: str = STATE_FILE, config_dir: str = CONFIG_DIR,
+             root: str = DATA_ROOT, is_active: Callable[[str], bool] | None = None,
+             now: Callable[[], float] = time.time) -> dict[str, Any]:
+    """take | apply NAME | delete NAME, on every disk of a stopped machine."""
+    load_config(vm_id, config_dir, root, state_file)
+    if (is_active or _unit_active)(vm_id):
+        raise VmError('Shut the virtual machine down first.')
+    disks = _disks(vm_dir(read_store(state_file, root), vm_id))
+    if action == 'take':
+        if len(snapshots(vm_id, state_file, config_dir, root)['snapshots']) >= MAX_SNAPSHOTS:
+            raise VmError(f'This machine has {MAX_SNAPSHOTS} snapshots. Delete an old one first.')
+        name = 'alvaos-' + time.strftime('%Y%m%d-%H%M%S', time.localtime(now()))
+        done = []
+        try:
+            for disk in disks:
+                _img(['snapshot', '-c', name, disk], 'The snapshot could not be made')
+                done.append(disk)
+        except VmError:
+            for disk in done:        # all disks or none
+                subprocess.run([QEMU_IMG, 'snapshot', '-d', name, disk], capture_output=True, timeout=300)
+            raise
+        return {'name': name}
+    if not SNAP_RE.match(name):
+        raise VmError('That snapshot is not there.')
+    flag, what = {'apply': ('-a', 'The machine could not go back to the snapshot'),
+                  'delete': ('-d', 'The snapshot could not be deleted')}.get(action, ('', ''))
+    if not flag:
+        raise VmError('Take, apply or delete a snapshot.')
+    for disk in disks:
+        if not any(s.get('name') == name for s in _snapshots_of(disk)):
+            if disk == disks[0]:
+                raise VmError('That snapshot is not there.')
+            continue        # a second disk added after the snapshot keeps what it has
+        _img(['snapshot', flag, name, disk], what)
+    return {'name': name}
+
+
+HELPER_OPS = {'vm-prepare', 'vm-grow', 'vm-delete', 'vm-isos', 'vm-setup', 'vm-snapshots', 'vm-snapshot'}
 
 
 def helper_main(argv: list[str]) -> int:
@@ -789,8 +873,15 @@ def helper_main(argv: list[str]) -> int:
             result = grow(argv[1])
         elif argv[:1] == ['vm-delete'] and len(argv) == 2:
             result = delete(argv[1])
+        elif argv[:1] == ['vm-snapshots'] and len(argv) == 2:
+            result = snapshots(argv[1])
+        elif argv[:1] == ['vm-snapshot'] and len(argv) == 3 and argv[2] == 'take':
+            result = snapshot(argv[1], 'take')
+        elif argv[:1] == ['vm-snapshot'] and len(argv) == 4 and argv[2] in ('apply', 'delete'):
+            result = snapshot(argv[1], argv[2], argv[3])
         else:
-            raise VmError('usage: vm-setup | vm-prepare ID | vm-grow ID | vm-delete ID | vm-isos')
+            raise VmError('usage: vm-setup | vm-prepare ID | vm-grow ID | vm-delete ID | vm-isos | vm-snapshots ID | '
+                          'vm-snapshot ID take | vm-snapshot ID apply|delete NAME')
     except (VmError, OSError) as exc:
         print(f'alvaos-priv: {exc}', file=sys.stderr)
         return 1

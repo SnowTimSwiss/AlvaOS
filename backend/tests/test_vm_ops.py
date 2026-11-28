@@ -280,3 +280,30 @@ def test_chown_tree_changes_a_single_file(tmp_path, monkeypatch):
     disk.write_bytes(b"")
     vm._chown_tree(str(disk))
     assert changed == [(str(disk), 7, 8)]
+
+
+@pytest.mark.skipif(not __import__("shutil").which("qemu-img"), reason="qemu-img (qemu-utils) is not installed")
+def test_snapshots_of_a_stopped_machine_on_real_disk_files(pool, monkeypatch):
+    root, store, state, configs, _ = pool
+    monkeypatch.undo()                     # the real qemu-img, not the pool's stand-in
+    monkeypatch.setattr(vm, "QEMU_IMG", __import__("shutil").which("qemu-img"))
+    base = store / "0a1b2c3d"
+    base.mkdir()
+    vm._make_disk(str(base / "disk.qcow2"), 1)
+    vm._make_disk(str(base / "data.qcow2"), 1)
+    off = {"is_active": lambda i: False}
+    with pytest.raises(vm.VmError, match="Shut"):
+        vm.snapshot("0a1b2c3d", "take", state_file=state, config_dir=configs, root=str(root), is_active=lambda i: True)
+    first = vm.snapshot("0a1b2c3d", "take", state_file=state, config_dir=configs, root=str(root),
+                        now=lambda: 1_700_000_000, **off)["name"]
+    second = vm.snapshot("0a1b2c3d", "take", state_file=state, config_dir=configs, root=str(root),
+                         now=lambda: 1_700_000_060, **off)["name"]
+    listed = vm.snapshots("0a1b2c3d", state, configs, str(root))["snapshots"]
+    assert [s["name"] for s in listed] == [first, second]
+    vm.snapshot("0a1b2c3d", "apply", first, state, configs, str(root), **off)
+    vm.snapshot("0a1b2c3d", "delete", second, state, configs, str(root), **off)
+    assert [s["name"] for s in vm.snapshots("0a1b2c3d", state, configs, str(root))["snapshots"]] == [first]
+    with pytest.raises(vm.VmError, match="not there"):
+        vm.snapshot("0a1b2c3d", "apply", "alvaos-20000101-000000", state, configs, str(root), **off)
+    with pytest.raises(vm.VmError, match="not there"):
+        vm.snapshot("0a1b2c3d", "delete", "-d; rm", state, configs, str(root), **off)

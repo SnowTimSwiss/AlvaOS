@@ -303,3 +303,17 @@ def test_a_second_disk_grows_only_and_a_graphics_card_goes_to_one_machine(box, m
     box.units[vm["id"]] = "active"
     ok, message = box.manager.action(other["id"], "start")
     assert not ok and "Windows 11" in message and "graphics card" in message
+
+
+def test_snapshots_are_taken_and_used_only_while_the_machine_is_off(box):
+    box.set_up()
+    vm, _ = box.manager.create(NEW)
+    ok, message = box.manager.snapshot(vm["id"], "take")
+    assert ok and "taken" in message and box.helped[-1] == ["vm-snapshot", vm["id"], "take"]
+    assert box.manager.snapshot(vm["id"], "apply", "alvaos-20261128-010000")[0]
+    assert box.helped[-1] == ["vm-snapshot", vm["id"], "apply", "alvaos-20261128-010000"]
+    assert box.manager.snapshot(vm["id"], "format")[0] is False
+    assert box.manager.snapshot("nothere", "take") == (False, "That virtual machine is not there.")
+    box.manager.unit_state = lambda vm_id: "active"
+    ok, message = box.manager.snapshot(vm["id"], "take")
+    assert not ok and "Shut it down" in message
