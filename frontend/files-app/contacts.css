@@ -70,3 +70,8 @@
 }
 
 .ct-new { justify-content: center; }
+
+/* Shared address books: one chip each */
+.ct-books { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 2px 8px; }
+.ct-books button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-size: 0.82rem; cursor: pointer; }
+.ct-books button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text, #fff); }

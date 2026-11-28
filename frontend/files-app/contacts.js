@@ -31,6 +31,9 @@
     let hasOwn = true;
     let writable = true;
     let problem = '';
+    let book = 'own';        // 'own' or 'shared:<folder>': the address book shown (hub_contacts.py)
+    let books = [];          // shared address books: [{id, name, writable, contacts}]
+    let own = { contacts: [], hasOwn: true, writable: true };
     let query = '';
     let openId = '';
     let draft = null;        // the contact being edited (a copy), or null
@@ -55,9 +58,11 @@
     async function refresh() {
         try {
             const data = await api('contacts');
-            items = data.contacts || [];
-            hasOwn = data.has_own !== false;
-            writable = data.writable !== false;
+            own = { contacts: data.contacts || [], hasOwn: data.has_own !== false, writable: data.writable !== false };
+            books = data.books || [];
+            if (book !== 'own' && !books.some((b) => b.id === book)) book = 'own';
+            if (book === 'own' && !own.hasOwn && books.length) book = books[0].id;
+            pick();
             problem = '';
         } catch (err) {
             problem = err.message;
@@ -65,6 +70,20 @@
         loaded = true;
         if (!items.some((c) => c.id === openId)) openId = '';
         render();
+    }
+
+    function pick() {
+        const b = books.find((x) => x.id === book);
+        items = b ? b.contacts : own.contacts;
+        hasOwn = b ? true : own.hasOwn;
+        writable = b ? b.writable : own.writable;
+    }
+    function renderBooks() {
+        const el = $c('#ct-books');
+        el.hidden = !books.length;
+        if (!books.length) return;
+        el.innerHTML = [...(own.hasOwn ? [{ id: 'own', name: 'Mine' }] : []), ...books].map((b) =>
+            `<button type="button" data-book="${esc(b.id)}" aria-pressed="${b.id === book}">${esc(b.name)}</button>`).join('');
     }
 
     // ── Drawing ────────────────────────────────────────────────────────────
@@ -81,6 +100,7 @@
                         <button type="button" data-do="sync">${icon('phone')}Sync with your phone…</button>
                     </div>
                 </div>
+                <div class="ct-books" id="ct-books" role="group" aria-label="Address books" hidden></div>
                 <button type="button" class="ct-new" id="ct-new">${icon('plus')}<span>New contact</span></button>
                 <nav class="ct-list" id="ct-list" aria-label="Contacts"></nav>
                 ${H.foot()}
@@ -89,6 +109,15 @@
             <input type="file" id="ct-file" accept=".vcf,text/vcard,text/x-vcard" hidden>`;
         $c('#ct-q').addEventListener('input', (e) => { query = e.target.value.trim().toLowerCase(); renderList(); });
         $c('#ct-new').addEventListener('click', () => startEdit(null));
+        $c('#ct-books').addEventListener('click', (e) => {
+            const b = e.target.closest('[data-book]');
+            if (!b || b.dataset.book === book) return;
+            book = b.dataset.book;
+            openId = '';
+            draft = null;
+            pick();
+            render();
+        });
         $c('#ct-list').addEventListener('click', (e) => {
             const b = e.target.closest('[data-id]');
             if (b) show(b.dataset.id);
@@ -99,7 +128,7 @@
             const b = e.target.closest('[data-do]');
             if (!b) return;
             if (b.dataset.do === 'import') $c('#ct-file').click();
-            if (b.dataset.do === 'export') window.location.href = '/api/contacts/export';
+            if (b.dataset.do === 'export') window.location.href = `/api/contacts/export?${new URLSearchParams({ book })}`;
             if (b.dataset.do === 'sync') syncHelp();
         });
         $c('#ct-file').addEventListener('change', importFile);
@@ -112,6 +141,7 @@
         if (!built) return;
         root.classList.toggle('open', !!openId || !!draft);
         $c('#ct-new').hidden = !writable || !hasOwn;
+        renderBooks();
         renderList();
         renderMain();
     }
@@ -230,7 +260,7 @@
         const btn = $c('#ct-save');
         btn.disabled = true;
         try {
-            const res = await api('contacts/item', { method: 'POST', json: { item } });
+            const res = await api('contacts/item', { method: 'POST', json: { book, item } });
             const saved = res.result;
             const at = items.findIndex((c) => c.id === saved.id);
             if (at >= 0) items[at] = saved; else items.push(saved);
@@ -253,11 +283,11 @@
         else if (act === 'cancel') { draft = null; render(); }
         else if (act === 'edit' && c) startEdit(c);
         else if (act === 'fav' && c) {
-            try { const res = await api('contacts/item', { method: 'POST', json: { item: { ...c, favourite: !c.favourite } } }); Object.assign(c, res.result); render(); } catch (err) { toast(err.message, 'error'); }
+            try { const res = await api('contacts/item', { method: 'POST', json: { book, item: { ...c, favourite: !c.favourite } } }); Object.assign(c, res.result); render(); } catch (err) { toast(err.message, 'error'); }
         } else if (act === 'delete' && c) {
             if (!confirmDelete) { confirmDelete = true; render(); setTimeout(() => { if (confirmDelete) { confirmDelete = false; if (built) renderMain(); } }, 4000); return; }
             confirmDelete = false;
-            try { await api('contacts/delete', { method: 'POST', json: { ids: [c.id] } }); items = items.filter((x) => x.id !== c.id); openId = ''; render(); toast('Contact deleted.'); } catch (err) { toast(err.message, 'error'); }
+            try { await api('contacts/delete', { method: 'POST', json: { book, ids: [c.id] } }); items = items.filter((x) => x.id !== c.id); openId = ''; render(); toast('Contact deleted.'); } catch (err) { toast(err.message, 'error'); }
         } else if (act === 'add') {
             draft = readForm();
             draft[b.dataset.key].push({ type: b.dataset.key === 'phones' ? 'mobile' : 'home', value: '' });
@@ -290,7 +320,7 @@
         if (!file) return;
         try {
             const text = await file.text();
-            const res = (await api('contacts/import', { method: 'POST', json: { text } })).result;
+            const res = (await api('contacts/import', { method: 'POST', json: { book, text } })).result;
             toast(`${res.added} added${res.skipped ? `, ${res.skipped} were there already` : ''}.`);
             await refresh();
         } catch (err) { toast(err.message, 'error'); }

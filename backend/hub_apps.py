@@ -43,8 +43,9 @@ APPS: list[dict[str, Any]] = [
      'description': 'Everyone\'s own calendars and tasks, and family calendars in shared folders.',
      'needs': [], 'personal': '.alvaos/calendar', 'libraries': True},
     {'id': 'contacts', 'name': 'Contacts', 'icon': 'contact',
-     'description': 'Everyone\'s address book. Phones and computers sync it by themselves (CardDAV).',
-     'needs': [], 'personal': '.alvaos/contacts', 'libraries': False},
+     'description': 'Everyone\'s address book, and shared ones for the household. Phones and computers sync them '
+                    'by themselves (CardDAV).',
+     'needs': [], 'personal': '.alvaos/contacts', 'libraries': True},
     {'id': 'chat', 'name': 'Chat', 'icon': 'message-circle',
      'description': 'Chat with an AI model, like ChatGPT. It cannot see or change anything on the NAS.',
      'needs': [], 'personal': '.alvaos/chat', 'libraries': False, 'models': True, 'off_at_first': True},

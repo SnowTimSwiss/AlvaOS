@@ -76,8 +76,23 @@ def clean(data: dict[str, Any]) -> dict[str, Any]:
             if isinstance(contacts, list) else []}
 
 
-def _place(session: dict[str, Any]) -> hub_data.Place | None:
-    return hub_data.own_place('contacts', session, hub_apps.load())
+def _place(session: dict[str, Any], book: str = 'own') -> hub_data.Place | None:
+    """The person's own address book ('own'), or a shared one ('shared:<folder>') the admin chose
+    on the Hub page and this person can open."""
+    settings = hub_apps.load()
+    if book == 'own':
+        return hub_data.own_place('contacts', session, settings)
+    return next((p for p in hub_data.shared_places('contacts', session, settings) if p.id == book), None)
+
+
+def shared_books(session: dict[str, Any]) -> list[hub_data.Place]:
+    return hub_data.shared_places('contacts', session, hub_apps.load())
+
+
+def _book() -> str:
+    data = request.get_json(silent=True) if request.method != 'GET' else None
+    raw = (data.get('book') if isinstance(data, dict) else None) or request.args.get('book') or 'own'
+    return str(raw)[:200]
 
 
 def _stamp() -> str:
@@ -104,23 +119,32 @@ def everything():
     session, refused = hub_data.need_session('contacts')
     if refused:
         return refused
+    books = []
+    for place in shared_books(session):
+        data, _ = hub_data.read(place, FILE)
+        books.append({'id': place.id, 'name': place.name, 'writable': place.writable,
+                      'contacts': [{k: v for k, v in c.items() if k not in ('uid', 'href')}
+                                   for c in clean(data or {})['contacts']]})
     place = _place(session)
     if not place:
-        return jsonify({'contacts': [], 'has_own': False, 'writable': False})
+        return jsonify({'contacts': [], 'has_own': False, 'writable': False, 'books': books})
     data, error = hub_data.read(place, FILE)
     if data is None:
         return jsonify({'error': error}), 409
     contacts = [{k: v for k, v in c.items() if k not in ('uid', 'href')} for c in clean(data)['contacts']]
-    return jsonify({'contacts': contacts, 'has_own': True, 'writable': place.writable})
+    return jsonify({'contacts': contacts, 'has_own': True, 'writable': place.writable, 'books': books})
 
 
 def change(session: dict[str, Any], work: Callable[[dict[str, Any]], tuple[Any, str]]):
-    place = _place(session)
+    book = _book()
+    place = _place(session, book)
     if not place:
+        if book != 'own':
+            return jsonify({'error': 'That address book is not there for you (any more).'}), 404
         return jsonify({'error': 'You have no place for contacts yet. Ask whoever runs this NAS for a '
                                  'personal folder.'}), 409
     if not place.writable:
-        return jsonify({'error': 'You can only look at your contacts, not change them.'}), 403
+        return jsonify({'error': 'You can only look at these contacts, not change them.'}), 403
     with hub_data.lock(place, FILE):
         data, error = hub_data.read(place, FILE)
         if data is None:
@@ -220,7 +244,7 @@ def export_cards():
     session, refused = hub_data.need_session('contacts')
     if refused:
         return refused
-    place = _place(session)
+    place = _place(session, _book())
     data, error = hub_data.read(place, FILE) if place else ({}, '')
     if data is None:
         return jsonify({'error': error}), 409

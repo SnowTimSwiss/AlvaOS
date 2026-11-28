@@ -36,7 +36,7 @@ Current version: **beta-v0.8.1**
 ### Calendar and Contacts
 - [x] Events over several days: draw them across days, grab the ends of a bar to change its days (month and week)
 - [ ] Reminders (needs a way to reach the person: the Android app's notifications first)
-- [ ] Shared address books
+- [x] Shared address books (a shared folder per book, chosen on the Hub page; also over CardDAV)
 - [ ] Sync that works away from home for other apps than ours
 
 ### Apps for phones and computers

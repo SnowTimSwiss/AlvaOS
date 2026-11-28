@@ -252,7 +252,12 @@
             else { calendarPlace.calendars = calendarPlace.calendars.filter((x) => x.id !== id); calendarPlace.events = calendarPlace.events.filter((x) => x.calendar !== id); }
             return json({ success: true, calendars: calendarPlace.calendars });
         }
-        if (path === 'contacts' && method === 'GET') return json({ contacts, has_own: true, writable: true });
+        if (path === 'contacts' && method === 'GET') {
+            return json({ contacts, has_own: true, writable: true, books: [{ id: 'shared:Family', name: 'Family', writable: false, contacts: [
+                { id: 'fam1', first: 'Grandma', last: 'Keller', org: '', title: '', nickname: 'Oma', phones: [{ type: 'home', value: '+41 52 333 44 55' }], emails: [], addresses: [], favourite: false },
+                { id: 'fam2', first: 'Dr.', last: 'Hofmann', org: 'Family doctor', title: '', nickname: '', phones: [{ type: 'work', value: '+41 44 666 77 88' }], emails: [], addresses: [], favourite: false },
+            ] }] });
+        }
         if (path === 'contacts/item') {
             const item = { ...(body || {}).item };
             item.id = item.id || newId();

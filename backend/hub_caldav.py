@@ -486,9 +486,12 @@ def propfind(session: dict[str, Any], parts: list[str]) -> Response:
                         for c in collections(session)]
             if _allowed('contacts', session):
                 import hub_carddav
-                place, items = hub_carddav.load(session)
-                out.append(_response(hub_carddav.collection_href(user),
-                                     hub_carddav.collection_props(user, place, items), wanted))
+                for name, _place, title in hub_carddav.books(session):
+                    place, items = hub_carddav.load(session, name)
+                    if place is None and name != hub_carddav.NAME:
+                        continue
+                    out.append(_response(hub_carddav.collection_href(user, name),
+                                         hub_carddav.collection_props(user, place, items, title), wanted))
         return _multistatus(out)
     if not _allowed('calendar', session):
         return Response('Calendar is not turned on for you.\n', 403)
@@ -722,7 +725,7 @@ def dav(rest: str):
         return Response(b'', 200, {'DAV': '1, 2, 3, calendar-access, addressbook', 'Allow': ', '.join(METHODS)})
     import files_dav
     parts = [unquote(p) for p in rest.split('/') if p]
-    book = len(parts) >= 2 and parts[1] == 'contacts'
+    book = len(parts) >= 2 and (parts[1] == 'contacts' or parts[1].startswith('contacts.shared-'))
     session, refused = files_dav.signed_in('contacts' if book else 'calendar')
     if session is None and refused is not None and refused.status_code == 403 and len(parts) <= 1:
         session, refused = files_dav.signed_in('contacts')      # Calendar is off for her, Contacts may not be

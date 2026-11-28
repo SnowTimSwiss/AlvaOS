@@ -400,10 +400,11 @@
         return apps.map((app) => {
             const chosen = app.libraries || [];
             const what = { photos: ['the pictures of these folders', 'Only everyone\'s own photos are shown.', 'photo libraries'],
-                calendar: ['a family calendar for each of these folders', 'Only everyone\'s own calendars.', 'family calendars'] }[app.id]
+                calendar: ['a family calendar for each of these folders', 'Only everyone\'s own calendars.', 'family calendars'],
+                contacts: ['an address book for each of these folders', 'Only everyone\'s own contacts.', 'address books'] }[app.id]
                 || [`these folders in ${app.name}`, 'None yet.', `folders in ${app.name}`];
             const body = all.length ? `
-                <p class="hub-st-note">Everyone sees ${esc(what[0])} in ${esc(app.name)}, if they may open the folder${app.id === 'calendar' ? ', and changes it if they may change the folder' : ''}.</p>
+                <p class="hub-st-note">Everyone sees ${esc(what[0])} in ${esc(app.name)}, if they may open the folder${app.id === 'calendar' || app.id === 'contacts' ? ', and changes it if they may change the folder' : ''}.</p>
                 <div class="hub-people" role="group" aria-label="${esc(app.name)} libraries">${all.map((n) => `
                     <label><input type="checkbox" data-library="${esc(app.id)}" value="${esc(n)}"${chosen.includes(n) ? ' checked' : ''}> ${esc(n)}</label>`).join('')}</div>`
                 : '<p class="hub-st-note">There are no shared folders yet: Storage › Shared folders.</p>';
