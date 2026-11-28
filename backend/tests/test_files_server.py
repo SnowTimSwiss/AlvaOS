@@ -812,3 +812,34 @@ def test_end_all_my_links_removes_only_my_own(client):
     assert client.post("/api/links/end-all", headers=H).get_json()["removed"] == 2
     visitor = fs.app.test_client()
     assert visitor.get(f"/api/public/{bens['url'].split('/')[-1]}").status_code == 200
+
+
+def test_many_items_are_renamed_at_once_and_can_swap_names(client, monkeypatch):
+    folder = {"a.jpg", "b.jpg", "c.jpg", "keep.txt"}
+
+    def helper(args, timeout=600, user=None):
+        op, _path, old, new = args
+        assert op == "files-rename" and user == "anna"
+        if old not in folder or new in folder:
+            return None, f'"{new}" is already there.'
+        folder.discard(old)
+        folder.add(new)
+        return {}, ""
+
+    monkeypatch.setattr(files_manager, "run_helper", helper)
+    monkeypatch.setattr(files_manager, "list_entries", lambda path, user=None: ([{"name": n} for n in folder], ""))
+    sign_in(client, "anna", "anna-pass")
+
+    def ask(names):
+        return client.post("/api/rename-many", json={"share": "Family", "path": "", "names": names}, headers=H)
+
+    got = ask([["a.jpg", "b.jpg"], ["b.jpg", "a.jpg"], ["c.jpg", "Trip 3.jpg"]])
+    assert got.status_code == 200 and got.get_json()["failed"] == []
+    assert folder == {"a.jpg", "b.jpg", "Trip 3.jpg", "keep.txt"}
+    assert ask([["a.jpg", "keep.txt"]]).status_code == 409                    # never over an item that stays
+    assert ask([["a.jpg", "x"], ["b.jpg", "x"]]).status_code == 400           # two would get one name
+    assert ask([["a.jpg", "../x"]]).status_code == 400
+    assert ask([["gone.jpg", "x"]]).status_code == 409
+    assert client.post("/api/rename-many", json={"share": "Family", "path": "", "names": [["a.jpg", "z"]]}).status_code == 403
+    sign_in(client, "ben", "ben-pass")                                         # ben may only look at Family
+    assert ask([["a.jpg", "z.jpg"]]).status_code == 403

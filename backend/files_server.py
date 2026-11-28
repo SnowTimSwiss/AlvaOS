@@ -1589,6 +1589,76 @@ def rename():
         ['files-rename', path, str(data.get('old') or ''), str(data.get('new') or '')], user=as_user(session)))
 
 
+RENAME_MANY_MAX = 1000
+
+
+@app.post('/api/rename-many')
+def rename_many():
+    """Rename several items of one folder: {"share", "path", "names": [[old, new], ...]}.
+    New names may swap with old ones of the same batch (a.jpg <-> b.jpg): those go through
+    a hidden name first. Nothing is renamed over an item that stays."""
+    session, refused = need_session()
+    if refused:
+        return refused
+    data = request.get_json(silent=True) or {}
+    _, path, _, bad = target(session, data, write=True)
+    if bad:
+        return bad
+    pairs = data.get('names')
+    if not isinstance(pairs, list) or not pairs or len(pairs) > RENAME_MANY_MAX \
+            or any(not isinstance(p, list) or len(p) != 2 or not all(isinstance(x, str) for x in p) for p in pairs):
+        return jsonify({'error': 'Choose what to rename.'}), 400
+    pairs = [(old, new.strip()) for old, new in pairs if old != new.strip()]
+    olds = [old for old, _ in pairs]
+    news = [new for _, new in pairs]
+    if len(set(olds)) != len(olds):
+        return jsonify({'error': 'An item is in the list twice.'}), 400
+    if len(set(news)) != len(news):
+        twice = next(n for n in news if news.count(n) > 1)
+        return jsonify({'error': f'Two items would both be called "{twice}".'}), 400
+    if any(not n or n in ('.', '..') or '/' in n or '\x00' in n for n in news):
+        return jsonify({'error': 'A new name is empty or has a "/" in it.'}), 400
+    user = as_user(session)
+    entries, error = files_manager.list_entries(path, user=user)
+    if entries is None:
+        return jsonify({'error': error}), 404
+    there = {str(e.get('name')) for e in entries}
+    missing = [o for o in olds if o not in there]
+    if missing:
+        return jsonify({'error': f'"{missing[0]}" is not there any more.'}), 409
+    staying = there - set(olds)
+    taken = [n for n in news if n in staying]
+    if taken:
+        return jsonify({'error': f'"{taken[0]}" is already there.'}), 409
+
+    renamed, failed = [], []
+    moving = set(olds)
+    parked = []                         # (hidden name, new name, old name)
+    for old, new in pairs:
+        if new in moving:               # the name is still used by another item of the batch
+            hidden = f'.alvaos-rename-{secrets.token_hex(6)}'
+            result, error = files_manager.run_helper(['files-rename', path, old, hidden], user=user)
+            if result is None:
+                failed.append(f'{old}: {error}')
+            else:
+                parked.append((hidden, new, old))
+            continue
+        result, error = files_manager.run_helper(['files-rename', path, old, new], user=user)
+        if result is None:
+            failed.append(f'{old}: {error}')
+        else:
+            renamed.append(new)
+            moving.discard(old)
+    for hidden, new, old in parked:
+        result, error = files_manager.run_helper(['files-rename', path, hidden, new], user=user)
+        if result is None:
+            back, _ = files_manager.run_helper(['files-rename', path, hidden, old], user=user)
+            failed.append(f'{old}: {error}' if back is not None else f'{old}: {error} It is called "{hidden}" now.')
+        else:
+            renamed.append(new)
+    return jsonify({'success': not failed, 'renamed': renamed, 'failed': failed})
+
+
 @app.post('/api/copy')
 def copy_items():
     """Copy items into a folder of the same share."""

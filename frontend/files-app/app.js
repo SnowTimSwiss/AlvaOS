@@ -711,7 +711,7 @@
             const canWrite = access() === 'write';
             const photos = !!(found && foundInfo.photos);
             const mine = photos && foundInfo.lib?.writable;
-            $('sel-rename').hidden = photos || !canWrite || n !== 1;
+            $('sel-rename').hidden = photos || !canWrite || (n > 1 && !!found);
             $('sel-delete').hidden = !canWrite;
             $('sel-fav').hidden = !mine;
             $('sel-album').hidden = !mine;
@@ -1094,6 +1094,7 @@
         if (one && one.type === 'folder') rows.push(`<button type="button" data-ctx="size">${icon('info')}How big is it?</button>`);
         if (!sel.length && !found) rows.push(`<button type="button" data-ctx="zip-here">${icon('archive')}Download this folder as ZIP</button>`);
         if (canWrite && one) rows.push(`<button type="button" data-ctx="rename">${icon('pen')}Rename</button>`);
+        if (canWrite && sel.length > 1 && !found) rows.push(`<button type="button" data-ctx="rename">${icon('pen')}Rename ${sel.length} items…</button>`);
         if (one && one.type === 'folder' && !shareOf(sh(one))?.from) rows.push(`<button type="button" data-ctx="people">${icon('user-plus')}Share with people…</button>`);
         if (one && !shareOf(sh(one))?.from) rows.push(`<button type="button" data-ctx="share">${icon('link')}Share link…</button>`);
         if (one && one.type === 'folder' && !found) rows.push(`<button type="button" data-ctx="pin">${icon('pin')}${isPinned(sh(one), rel(one)) ? 'Unpin from side bar' : 'Pin to side bar'}</button>`);
@@ -1145,6 +1146,7 @@
         if (name === 'unzip' && sel.length === 1) unpack(sel[0]);
         if (name === 'size' && sel.length === 1) sizeOf(sel[0]);
         if (name === 'rename' && sel.length === 1) rename(sel[0]);
+        if (name === 'rename' && sel.length > 1 && !found) renameMany(sel);
         if (name === 'delete' && sel.length) remove(sel);
         if (name === 'move' && sel.length) moveDialog(sel);
         if (name === 'copy' && sel.length) moveDialog(sel, true);
@@ -1324,6 +1326,81 @@
             selected = new Set([name]);
             load();
         } catch (err) { toast(err.message, 'error'); }
+    }
+
+    // Many at once: replace text in the names, or one name with a number for each.
+    function newNames(list, how) {
+        const split = (n, isFile) => { const dot = isFile ? n.lastIndexOf('.') : -1; return dot > 0 ? [n.slice(0, dot), n.slice(dot)] : [n, '']; };
+        if (how.mode === 'number') {
+            const width = String(how.start + list.length - 1).length;
+            return list.map((e, i) => {
+                const [, ext] = split(e.name, e.type === 'file');
+                const num = String(how.start + i).padStart(how.pad ? width : 1, '0');
+                return `${how.base}${how.base ? ' ' : ''}${num}${ext}`;
+            });
+        }
+        if (!how.find) return list.map((e) => e.name);
+        return list.map((e) => {
+            const [stem, ext] = split(e.name, e.type === 'file');
+            return stem.split(how.find).join(how.replace) + ext;
+        });
+    }
+
+    function renameMany(list) {
+        const wrap = $('dialog');
+        const ordered = [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        wrap.innerHTML = `<form class="dialog wide" novalidate><h2>Rename ${ordered.length} items</h2>
+            <label class="field">How<select id="rn-mode" class="sel"><option value="replace">Replace text in the names</option>
+                <option value="number">One name with a number for each</option></select></label>
+            <div id="rn-replace"><label class="field">Find<input id="rn-find" autocomplete="off" spellcheck="false"></label>
+                <label class="field">Replace with<input id="rn-with" autocomplete="off" spellcheck="false" placeholder="Leave empty to remove the text"></label></div>
+            <div id="rn-number" hidden><label class="field">Name<input id="rn-base" autocomplete="off" spellcheck="false" value="${esc(path.split('/').pop() || share)}"></label>
+                <label class="field">First number<input id="rn-start" type="number" min="0" value="1"></label>
+                <label class="check"><input type="checkbox" id="rn-pad" checked> Same length (01, 02, … 10)</label></div>
+            <p class="muted">File endings (.jpg, .pdf) stay as they are. Sorted by name.</p>
+            <div class="trash-list" id="rn-preview"></div>
+            <div class="notice" id="rn-error"></div>
+            <div class="actions"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Rename</button></div></form>`;
+        wrap.hidden = false;
+        const close = () => { wrap.hidden = true; wrap.innerHTML = ''; };
+        wrap.querySelector('[data-cancel]').onclick = close;
+        const how = () => ({ mode: $('rn-mode').value, find: $('rn-find').value, replace: $('rn-with').value,
+            base: $('rn-base').value.trim(), start: Math.max(0, Number($('rn-start').value) || 0), pad: $('rn-pad').checked });
+        const others = new Set(shown.map((e) => e.name).filter((n) => !ordered.some((e) => e.name === n)));
+        let names = [];
+        const paint = () => {
+            $('rn-replace').hidden = $('rn-mode').value !== 'replace';
+            $('rn-number').hidden = $('rn-mode').value !== 'number';
+            names = newNames(ordered, how());
+            const count = {};
+            names.forEach((n) => { count[n] = (count[n] || 0) + 1; });
+            const problem = (n) => (!n.trim() || n.includes('/') ? 'not a name' : count[n] > 1 ? 'twice' : others.has(n) ? 'already there' : '');
+            $('rn-preview').innerHTML = ordered.slice(0, 200).map((e, i) => {
+                const why = problem(names[i]);
+                return `<div class="trash-row"><div><small>${esc(e.name)}</small><strong${why ? ' class="bad"' : ''}>${esc(names[i])}${why ? ` · ${why}` : ''}</strong></div></div>`;
+            }).join('') + (ordered.length > 200 ? `<div class="muted">and ${ordered.length - 200} more</div>` : '');
+            const bad = names.find((n) => problem(n));
+            $('rn-error').textContent = bad !== undefined ? 'Some new names cannot be used; see the list.' : '';
+            wrap.querySelector('[type=submit]').disabled = bad !== undefined || names.every((n, i) => n === ordered[i].name);
+        };
+        wrap.querySelectorAll('input, select').forEach((el) => el.addEventListener('input', paint));
+        wrap.querySelector('form').onsubmit = async (e) => {
+            e.preventDefault();
+            const pairs = ordered.map((x, i) => [x.name, names[i]]).filter(([a, b]) => a !== b);
+            wrap.querySelector('[type=submit]').disabled = true;
+            try {
+                const res = await api('rename-many', { method: 'POST', json: { share, path, names: pairs } });
+                close();
+                toast(res.failed?.length ? `Some items were not renamed: ${res.failed[0]}` : `Renamed ${res.renamed.length} items.`, res.failed?.length ? 'error' : '');
+                selected = new Set(res.renamed);
+                load();
+            } catch (err) {
+                $('rn-error').textContent = err.message;
+                wrap.querySelector('[type=submit]').disabled = false;
+            }
+        };
+        paint();
+        $('rn-find').focus();
     }
 
     async function newFolder() {
