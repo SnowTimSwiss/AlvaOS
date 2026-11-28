@@ -436,6 +436,9 @@ def test_assistant_proposals_run_only_on_the_persons_click(backend, monkeypatch,
     pid = answer["proposals"][0]["id"]
     done = client.post(f"/api/v1/ai/actions/{pid}", json={"decision": "run"}, headers=headers).get_json()
     assert done["done"] is True and ran == [1]
+    import alerts_manager
+    audit = [n for n in alerts_manager._load_notifications_raw() if n["source"] == "assistant"]
+    assert audit[0]["title"] == "Assistant: Check services" and "root confirmed it" in audit[0]["message"]
     assert client.post(f"/api/v1/ai/actions/{pid}", json={"decision": "run"}, headers=headers).status_code == 404
     api_ai._proposals.clear()
 

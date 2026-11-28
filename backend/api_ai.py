@@ -9,6 +9,8 @@ from typing import Any
 from flask import Blueprint, Response, current_app, jsonify, request, stream_with_context
 
 import ai_assistant
+import alerts_manager
+import auth_manager
 from auth_manager import require_auth
 
 bp = Blueprint('ai', __name__)
@@ -137,10 +139,22 @@ def ai_action(proposal_id):
         action['path'], method=action['method'], json=action['body'],
         headers={'Authorization': token, 'X-CSRF-Token': request.headers.get('X-CSRF-Token', '')})
     data = res.get_json(silent=True) or {}
+    who = str((auth_manager.SESSIONS.get(token) or {}).get('username') or 'An admin')
     if res.status_code >= 400:
-        return jsonify({'error': str(data.get('error') or f'That did not work ({res.status_code}).')}), 409
-    return jsonify({'success': True, 'done': True,
-                    'message': str(data.get('message') or f'Done: {action["title"]}.')})
+        error = str(data.get('error') or f'That did not work ({res.status_code}).')
+        _audit('warning', f'Assistant: {action["title"]} did not work', f'{who} confirmed it. {error}')
+        return jsonify({'error': error}), 409
+    message = str(data.get('message') or f'Done: {action["title"]}.')
+    _audit('info', f'Assistant: {action["title"]}', f'{who} confirmed it. {action["detail"]} {message}')
+    return jsonify({'success': True, 'done': True, 'message': message})
+
+
+def _audit(severity: str, title: str, message: str) -> None:
+    """Every change the assistant made leaves a line in the notifications."""
+    try:
+        alerts_manager.push_notification(severity, title, message, source='assistant')
+    except OSError:
+        pass
 
 
 def _draft(payload: dict[str, Any], settings: dict[str, Any]) -> dict[str, Any]:
