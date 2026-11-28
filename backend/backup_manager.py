@@ -8,6 +8,7 @@ import copy
 import os
 import platform
 import re
+import secrets
 import shutil
 import threading
 from datetime import datetime, timedelta, UTC
@@ -1224,7 +1225,7 @@ class BackupManager:
                 return False, {"error": err or "Failed to create snapshot"}
 
         entry = {
-            "id": f"{snapshot_time.strftime('%Y%m%d%H%M%S')}-{abs(hash(snapshot_path)) % 100000}",
+            "id": f"{snapshot_time.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3)}",
             "source_path": source,
             "snapshot_name": name,
             "snapshot_path": snapshot_path,
@@ -1287,7 +1288,7 @@ class BackupManager:
                 return False, {"error": err or "Failed to create full system snapshot"}
 
         entry = {
-            "id": f"sys-{snapshot_time.strftime('%Y%m%d%H%M%S')}-{abs(hash(snapshot_path)) % 100000}",
+            "id": f"sys-{snapshot_time.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3)}",
             "source_path": "/",
             "snapshot_name": name,
             "snapshot_path": snapshot_path,
@@ -1334,8 +1335,9 @@ class BackupManager:
         for item in all_entries:
             snap_path = self._normalize_path(item.get("snapshot_path"))
             if snap_path in remove_paths:
-                self._delete_snapshot_path(snap_path)
-                continue
+                # Keep the entry when the delete failed so the next run retries it.
+                if self._delete_snapshot_path(snap_path) or not self._path_exists_or_is_subvolume(snap_path):
+                    continue
             filtered.append(item)
         self._save_snapshots(filtered)
 
@@ -1531,6 +1533,10 @@ class BackupManager:
         item = next((e for e in then or [] if e["name"] == name), None)
         if item is None:
             return False, {"error": f'"{name}" is not in this restore point.'}
+        real_source = os.path.realpath(source)
+        real_target = os.path.realpath(target_dir)
+        if real_target != real_source and not real_target.startswith(real_source.rstrip(os.sep) + os.sep):
+            return False, {"error": "That folder points somewhere outside the shared folder, so nothing was restored."}
         current, _ = self._list_dir(target_dir)
         if current is None:
             folder = parent_rel or os.path.basename(source)
@@ -1676,6 +1682,12 @@ class BackupManager:
 
         if not self._path_exists_or_is_subvolume(snapshot):
             return False, {"error": f"Snapshot not found: {snapshot}"}
+
+        known_system = {
+            self._normalize_path(item.get("snapshot_path")) for item in self.list_system_snapshots()
+        }
+        if snapshot not in known_system:
+            return False, {"error": "Only a system snapshot from the restore point list can be used for rollback."}
 
         if not self._same_filesystem("/", snapshot):
             return False, {

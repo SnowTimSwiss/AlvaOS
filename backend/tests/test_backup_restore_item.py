@@ -118,3 +118,13 @@ def test_names_and_listing_parser():
     entries = bm.parse_find_listing(record("f", "x\ty.txt") + "garbage\0" + record("d", "z"))
     assert [e["name"] for e in entries] == ["z", "x\ty.txt"]
     assert bm.FIND_LIST_FORMAT == p.FIND_LIST_FORMAT
+
+
+def test_a_symlinked_folder_leaving_the_share_is_refused(setup, monkeypatch):
+    manager, files = setup
+    real = os.path.realpath
+    monkeypatch.setattr(bm.os.path, "realpath",
+                        lambda path: "/elsewhere" if str(path) == f"{SOURCE}/Holidays" else real(path))
+    ok, result = manager.restore_item(SNAP, "Holidays/beach.jpg")
+    assert not ok and "outside the shared folder" in result["error"]
+    assert not any(os.path.basename(c[0]) == "cp" for c in files.calls)
