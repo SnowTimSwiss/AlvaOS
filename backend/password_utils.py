@@ -78,11 +78,15 @@ def verify_password(password, auth_data):
             )
         except (ValueError, TypeError):
             return False, False
+        if not isinstance(stored, str) or not stored.isascii():
+            return False, False
         is_valid = hmac.compare_digest(derived.hex(), stored)
         needs_rehash = is_valid and iterations < PBKDF2_ITERATIONS
         return is_valid, needs_rehash
 
     # Legacy format: a single SHA-256 over (password + salt).
+    if not isinstance(stored, str) or not stored.isascii():
+        return False, False
     legacy = hashlib.sha256((password + salt).encode("utf-8")).hexdigest()
     is_valid = hmac.compare_digest(legacy, stored)
     # A valid legacy password should be upgraded to PBKDF2.

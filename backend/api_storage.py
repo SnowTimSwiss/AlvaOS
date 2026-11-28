@@ -20,7 +20,6 @@ from common import (
     CMD, run_sudo_command, build_privileged_cmd, format_bytes_gib,
 )
 from auth_manager import (
-    _get_current_session,
     require_auth, require_csrf_token,
 )
 from shares_manager import load_shares_state
@@ -36,6 +35,8 @@ from storage_manager import (
 
 
 bp = Blueprint('storage', __name__)
+
+DISK_NAME_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
 
 # Names for new pools (the create dialog checks the same rule).
 POOL_NAME_RE = re.compile(r'^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$')
@@ -115,7 +116,7 @@ def _smart_summary(name):
 @require_auth
 def get_disk_smart(disk_name):
     """Get detailed SMART health attributes for a specific disk"""
-    if not disk_name.isalnum() and not all(c in '._-' for c in disk_name if not c.isalnum()):
+    if not DISK_NAME_RE.fullmatch(disk_name):
         return jsonify({'error': 'Invalid disk name'}), 400
 
     try:
@@ -147,7 +148,7 @@ def get_disk_smart(disk_name):
 @require_csrf_token
 def wipe_disk(disk_name):
     """Wipe disk signatures and partition table to make it available for pools"""
-    if not disk_name.isalnum() and not all(c in '._-' for c in disk_name if not c.isalnum()):
+    if not DISK_NAME_RE.fullmatch(disk_name):
         return jsonify({'error': 'Invalid disk name'}), 400
 
     if platform.system() != 'Linux':
@@ -370,19 +371,13 @@ def manage_pools():
             STORAGE_CACHE['pools'] = {'data': pools, 'expires': current_time + CACHE_TTL}
         return jsonify({'pools': _mark_backup_disk(pools)})
 
-    # CSRF required for state-changing operations
-    session = _get_current_session()
-    csrf_token = request.headers.get('X-CSRF-Token', '').strip()
-    if not csrf_token or csrf_token != (session or {}).get('csrf_token', ''):
-        return jsonify({'error': 'CSRF token missing or invalid'}), 403
+    if request.method == 'POST':
+        data = request.get_json(silent=True)
 
-    elif request.method == 'POST':
-        data = request.get_json()
-
-        if not data:
+        if not isinstance(data, dict) or not data:
             return jsonify({'error': 'No data provided'}), 400
 
-        pool_name = data.get('name', '').strip()
+        pool_name = str(data.get('name') or '').strip()
         devices = data.get('devices', [])
         raid_level = data.get('raid_level', 'single')
 
@@ -623,6 +618,9 @@ def import_pool():
         safe_name = sanitize_pool_name(pool_name, pool_id)
 
         mount_point = requested_mount or existing.get('mount_point') or f'/mnt/alvaos/{safe_name}'
+        if requested_mount and (not os.path.normpath(mount_point).startswith('/mnt/alvaos/')
+                                or '..' in mount_point.split('/')):
+            return jsonify({'error': 'The mount point must be a folder below /mnt/alvaos.'}), 400
         used_mounts = {
             (item.get('mount_point') or '').strip()
             for item in pools_state.values()
@@ -683,6 +681,8 @@ def manage_subvolumes(pool_id):
 
     pool_info = pools_state[pool_id]
     mount_point = pool_info.get('mount_point')
+    if mount_point == '/':
+        return jsonify({'error': 'This is not available for the system pool.'}), 400
 
     if request.method == 'GET':
         # List subvolumes
@@ -690,7 +690,6 @@ def manage_subvolumes(pool_id):
 
         try:
             if platform.system() == 'Linux' and mount_point:
-                # Use run_sudo_command instead of direct subprocess.run with 'sudo -n' string
                 res, err = run_sudo_command([CMD['BTRFS'], 'subvolume', 'list', mount_point], timeout=5)
 
                 if res and res.returncode == 0:
@@ -715,11 +714,13 @@ def manage_subvolumes(pool_id):
         return jsonify({'subvolumes': subvolumes})
 
     elif request.method == 'POST':
-        data = request.get_json()
-        subvol_name = data.get('name', '').strip()
+        data = request.get_json(silent=True)
+        subvol_name = str(data.get('name') or '').strip() if isinstance(data, dict) else ''
 
         if not subvol_name:
             return jsonify({'error': 'Subvolume name is required'}), 400
+        if subvol_name.startswith('/') or '..' in subvol_name.split('/'):
+            return jsonify({'error': 'A subvolume name cannot start with / or contain ..'}), 400
 
         try:
             if platform.system() == 'Linux' and mount_point:
@@ -742,11 +743,13 @@ def manage_subvolumes(pool_id):
             return jsonify({'error': f'Failed to create subvolume: {str(e)}'}), 500
 
     elif request.method == 'DELETE':
-        data = request.get_json()
-        subvol_name = data.get('name', '').strip()
+        data = request.get_json(silent=True)
+        subvol_name = str(data.get('name') or '').strip() if isinstance(data, dict) else ''
 
         if not subvol_name:
             return jsonify({'error': 'Subvolume name is required'}), 400
+        if subvol_name.startswith('/') or '..' in subvol_name.split('/'):
+            return jsonify({'error': 'A subvolume name cannot start with / or contain ..'}), 400
 
         try:
             if platform.system() == 'Linux' and mount_point:
@@ -830,7 +833,9 @@ def manage_subvolumes(pool_id):
 @require_auth(require_admin=True)
 def expand_pool(pool_id):
     """Add new devices to an existing pool"""
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'No devices provided'}), 400
     devices = data.get('devices', [])
     target_raid_level = str(data.get('raid_level') or '').strip().lower()
 
@@ -903,18 +908,26 @@ def expand_pool(pool_id):
                     f'-dconvert={balance_level}', f'-mconvert={balance_level}',
                     mount_point
                 ]
-                pool_info['raid_level'] = balance_level
             else:
                 balance_cmd = [CMD['BTRFS'], 'balance', 'start', mount_point]
 
             # Start the balance in the background to redistribute/convert data without
             # blocking the request.
-            _start_background(balance_cmd)
+            balance_err = _start_background(balance_cmd)
+            if balance_level and not balance_err:
+                pool_info['raid_level'] = balance_level
 
+            # The disks are part of the filesystem by now, so they are recorded either way.
             pool_info['devices'].extend(devices)
             pools_state[pool_id] = pool_info
             save_pools_state(pools_state)
             invalidate_storage_cache('pools', 'disks')
+
+            if balance_err:
+                return jsonify({
+                    'error': f'The disks were added to pool "{pool_info["name"]}", but the data '
+                             f'could not be spread over them: {balance_err}'
+                }), 500
 
             return jsonify({
                 'success': True,
@@ -1281,7 +1294,6 @@ def replace_pool_disk(pool_id):
                     'message': f'Replacing {old} with {target}. The pool stays usable; this can take hours.'})
 
 
-# ============================================================================
 @bp.route('/api/v1/storage/available-paths', methods=['GET'])
 @require_auth
 def get_available_paths():

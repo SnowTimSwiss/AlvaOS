@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """App store and container management."""
 
-# ── Standard library ──────────────────────────────────────────────────────────
-
 # ── Third-party ───────────────────────────────────────────────────────────────
 from flask import Blueprint, jsonify, request
 
@@ -11,7 +9,7 @@ from auth_manager import (
     require_auth,
 )
 
-from app_store import normalize_port_mappings, validate_install_paths
+from app_store import check_parent_subvolume, normalize_port_mappings, validate_install_paths
 from app_services import (
     docker_manager, app_store,
 )
@@ -59,7 +57,8 @@ def install_app():
         return jsonify({'error': port_error}), 400
 
     from storage_manager import load_pools_state
-    problem = validate_install_paths(pool_path, volume_mappings, port_mappings, load_pools_state())
+    problem = (validate_install_paths(pool_path, volume_mappings, port_mappings, load_pools_state())
+               or check_parent_subvolume(parent_subvolume))
     if problem:
         return jsonify({'error': problem}), 400
 
@@ -96,6 +95,11 @@ def install_compose_app():
         return jsonify({'error': 'pool_path is required'}), 400
     if parent_subvolume is not None and not isinstance(parent_subvolume, str):
         return jsonify({'error': 'parent_subvolume must be a string when provided'}), 400
+    from storage_manager import load_pools_state
+    problem = (validate_install_paths(pool_path, None, None, load_pools_state())
+               or check_parent_subvolume(parent_subvolume))
+    if problem:
+        return jsonify({'error': problem}), 400
 
     compose_config = None
     if compose_object is not None:

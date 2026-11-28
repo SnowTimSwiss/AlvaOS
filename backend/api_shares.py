@@ -208,8 +208,8 @@ def manage_shares():
         return jsonify(payload), status
 
     elif request.method == 'DELETE':
-        data = request.get_json()
-        share_id = data.get('share_id')
+        data = request.get_json(silent=True)
+        share_id = data.get('share_id') if isinstance(data, dict) else None
 
         if not share_id:
             return jsonify({'error': 'Share ID is required'}), 400
@@ -306,8 +306,9 @@ def manage_shares():
 @require_auth(require_admin=True)
 def update_share_permissions():
     """Update SMB permissions for a share"""
-    data = request.get_json() or {}
-    share_id = data.get('share_id', '').strip()
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    share_id = str(data.get('share_id') or '').strip()
     if not share_id:
         return jsonify({'error': 'Share ID is required'}), 400
 

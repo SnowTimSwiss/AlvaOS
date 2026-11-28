@@ -7,7 +7,7 @@ their descriptions (`/var/lib/alvaos/vms/ID.json`), says what the NAS can do
 (processor, memory, packages), sets virtual machines up on request and starts,
 stops and removes machines. Everything that needs root goes through the
 privilege helper: systemctl for a machine's unit, and `vm-prepare`,
-`vm-delete`, `vm-isos`, `vm-setup` for its files.
+`vm-delete`, `vm-isos`, `vm-setup`, `vm-grow` for its files.
 
 Setting up installs the packages (QEMU, UEFI firmware, a TPM for Windows 11)
 the first time and makes the "VMs" shared folder where the disks live, so
@@ -224,22 +224,27 @@ class VmManager:
             return False, host['reason']
         if not self.account():
             return False, 'The account for virtual machines is missing. Update AlvaOS and try again.'
-        with _lock:
+        with _lock:   # claimed before the slow steps, so a second request cannot start another install
             if _job['running']:
                 return False, 'Virtual machines are being set up already.'
+            _job.update({'running': True, 'started_at': _now(), 'finished_at': '', 'error': ''})
+
+        def stop(ok: bool, message: str) -> tuple[bool, str]:
+            with _lock:
+                _job.update({'running': False, 'started_at': ''})
+            return ok, message
+
         if not self.store():
             path, error = make_store()
             if error:
-                return False, error
+                return stop(False, error)
             self._write_state(path)
         _result, error = self.helper(['vm-setup'], 60)
         if error:
-            return False, error
+            return stop(False, error)
         missing = [p for p in PACKAGES if not self.installed(PACKAGES).get(p)]
         if not missing:
-            return True, 'Virtual machines are ready.'
-        with _lock:
-            _job.update({'running': True, 'started_at': _now(), 'finished_at': '', 'error': ''})
+            return stop(True, 'Virtual machines are ready.')
         threading.Thread(target=self._install, args=(missing,), name='vm-setup', daemon=True).start()
         return True, 'Installing what virtual machines need. This takes a few minutes.'
 

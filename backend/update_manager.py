@@ -600,7 +600,7 @@ class UpdateManager:
             })
             return result
 
-        if error and not rate_limit_hit:
+        if error:
             self.set_update_state("error", "Update check failed", {"error": error})
 
         # 3. Save to cache if successful
@@ -883,7 +883,7 @@ class UpdateManager:
         # Read-only query; avoid sudo dependency for the check itself.
         res, err = self.run_command([CMD['APT'], "list", "--upgradable"], timeout=60, use_sudo=False)
         if err or not res or res.returncode != 0:
-            self.set_update_state("error", "Debian update check failed", {"error": err or res.stderr})
+            self.set_update_state("error", "Debian update check failed", {"error": err or (res.stderr if res else "apt failed")})
             return {"error": err or (res.stderr if res else "apt failed")}
 
         updates = []
@@ -927,7 +927,7 @@ class UpdateManager:
                 if not pkg:
                     continue
                 # Accept package names and optional package=version pin format.
-                if not re.match(r"^[a-zA-Z0-9.+:-]+(?:=\S+)?$", pkg):
+                if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.+:-]*(?:=[^\s-]\S*)?", pkg):
                     return {"success": False, "error": f"Invalid package name: {pkg}"}
                 if pkg not in seen:
                     seen.add(pkg)
@@ -1162,6 +1162,8 @@ class UpdateManager:
             for name in filenames:
                 if name.endswith(".deb"):
                     full_path = os.path.join(dirpath, name)
+                    if os.path.islink(full_path):
+                        continue   # a link would make the copy read a file from the NAS itself
                     try:
                         packages.append({
                             "path": full_path,
@@ -1204,7 +1206,7 @@ class UpdateManager:
         return packages
 
     def _cache_offline_package(self, src_path):
-        if not src_path or not os.path.exists(src_path):
+        if not src_path or not os.path.exists(src_path) or os.path.islink(src_path):
             return None
         self.ensure_dirs()
         offline_dir = os.path.join(self.cache_dir, "offline")
@@ -1228,5 +1230,3 @@ class UpdateManager:
             print(f"Failed to cache offline package {src_path}: {e}")
             return None
 
-    def validate_offline_package(self, usb_path):
-        return self.validate_deb(usb_path)

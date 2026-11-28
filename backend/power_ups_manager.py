@@ -57,8 +57,7 @@ class PowerUpsManager:
         defaults = self._settings_defaults()
         if not isinstance(payload, dict):
             payload = {}
-        merged = defaults.copy()
-        merged.update(payload)
+        merged = {key: payload.get(key, value) for key, value in defaults.items()}
         merged["enabled"] = bool(merged.get("enabled", defaults["enabled"]))
         merged["charge_limit_percent"] = self._clamp_int(merged.get("charge_limit_percent"), 50, 100, defaults["charge_limit_percent"])
         merged["shutdown_percent"] = self._clamp_int(merged.get("shutdown_percent"), 5, 80, defaults["shutdown_percent"])

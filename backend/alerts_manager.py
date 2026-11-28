@@ -4,7 +4,6 @@ AlvaOS Alerts Manager
 System alert collection, Telegram notifications, and alert state management.
 """
 
-import hashlib
 import json
 import os
 import secrets
@@ -73,37 +72,49 @@ def _build_default_alerts_state():
     return json.loads(json.dumps(DEFAULT_ALERTS_STATE))
 
 
+_probe_errors_seen: set[tuple[str, str]] = set()
+
+
+def _probe_failed(error):
+    """A check that raised is logged once per kind of error, so the log shows why an alert is missing
+    without filling up on every poll."""
+    key = (type(error).__name__, str(error))
+    if key not in _probe_errors_seen:
+        _probe_errors_seen.add(key)
+        print(f"Alert check failed: {key[0]}: {key[1]}")
+
+
 def _normalize_alerts_state(payload):
     defaults = _build_default_alerts_state()
     if not isinstance(payload, dict):
         return defaults
 
-    merged = defaults
+    state = defaults
     telegram = payload.get('telegram')
     if isinstance(telegram, dict):
-        merged['telegram'].update(telegram)
+        state['telegram'].update(telegram)
     pairing = payload.get('pairing')
     if isinstance(pairing, dict):
-        merged['pairing'].update(pairing)
+        state['pairing'].update(pairing)
     delivery = payload.get('delivery')
     if isinstance(delivery, dict):
-        merged['delivery'].update(delivery)
+        state['delivery'].update(delivery)
 
-    merged['telegram']['enabled'] = bool(merged['telegram'].get('enabled', False))
-    merged['telegram']['bot_token'] = str(merged['telegram'].get('bot_token', '')).strip()
-    merged['telegram']['paired_chat_id'] = str(merged['telegram'].get('paired_chat_id', '')).strip()
-    merged['telegram']['paired_chat_label'] = str(merged['telegram'].get('paired_chat_label', '')).strip()
-    merged['telegram']['paired_at'] = str(merged['telegram'].get('paired_at', '')).strip()
-    merged['telegram']['last_update_id'] = _safe_int(merged['telegram'].get('last_update_id', 0), 0)
+    state['telegram']['enabled'] = bool(state['telegram'].get('enabled', False))
+    state['telegram']['bot_token'] = str(state['telegram'].get('bot_token', '')).strip()
+    state['telegram']['paired_chat_id'] = str(state['telegram'].get('paired_chat_id', '')).strip()
+    state['telegram']['paired_chat_label'] = str(state['telegram'].get('paired_chat_label', '')).strip()
+    state['telegram']['paired_at'] = str(state['telegram'].get('paired_at', '')).strip()
+    state['telegram']['last_update_id'] = _safe_int(state['telegram'].get('last_update_id', 0), 0)
 
-    merged['pairing']['code'] = str(merged['pairing'].get('code', '')).strip().upper()
-    merged['pairing']['started_at'] = str(merged['pairing'].get('started_at', '')).strip()
-    merged['pairing']['expires_at'] = str(merged['pairing'].get('expires_at', '')).strip()
+    state['pairing']['code'] = str(state['pairing'].get('code', '')).strip().upper()
+    state['pairing']['started_at'] = str(state['pairing'].get('started_at', '')).strip()
+    state['pairing']['expires_at'] = str(state['pairing'].get('expires_at', '')).strip()
 
-    merged['delivery']['last_critical_fingerprint'] = str(merged['delivery'].get('last_critical_fingerprint', '')).strip()
-    merged['delivery']['last_critical_sent_at'] = str(merged['delivery'].get('last_critical_sent_at', '')).strip()
+    state['delivery']['last_critical_fingerprint'] = str(state['delivery'].get('last_critical_fingerprint', '')).strip()
+    state['delivery']['last_critical_sent_at'] = str(state['delivery'].get('last_critical_sent_at', '')).strip()
 
-    return merged
+    return state
 
 
 def load_alerts_state():
@@ -261,8 +272,8 @@ def _collect_system_alerts():
                 route='index.html',
                 action_label='Open Dashboard'
             ))
-    except Exception:  # noqa: BLE001 - one failing probe must not hide the other alerts
-        pass
+    except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
+        _probe_failed(e)
 
     try:
         from app_services import ups
@@ -271,8 +282,8 @@ def _collect_system_alerts():
             alerts.append(_build_alert_item(alert_id=item['id'], severity=item['severity'], title=item['title'],
                                             message=item['message'], route='system.html#power',
                                             action_label='Open Power'))
-    except Exception:  # noqa: BLE001 - one failing probe must not hide the other alerts
-        pass
+    except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
+        _probe_failed(e)
 
     cpu_temp_c = _read_cpu_temperature_c()
     if isinstance(cpu_temp_c, (int, float)):
@@ -315,8 +326,8 @@ def _collect_system_alerts():
                 route='index.html',
                 action_label='Open Dashboard'
             ))
-    except Exception:  # noqa: BLE001 - one failing probe must not hide the other alerts
-        pass
+    except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
+        _probe_failed(e)
 
     try:
         root_disk_percent = float(psutil.disk_usage('/').percent)
@@ -338,8 +349,8 @@ def _collect_system_alerts():
                 route='storage.html',
                 action_label='Open Storage'
             ))
-    except Exception:  # noqa: BLE001 - one failing probe must not hide the other alerts
-        pass
+    except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
+        _probe_failed(e)
 
     try:
         live_pools, _ = detect_btrfs_pools()
@@ -367,8 +378,8 @@ def _collect_system_alerts():
                 link='storage.html',
                 fingerprint=f'pool-degraded-{pool_id}',
             )
-    except Exception:  # noqa: BLE001 - one failing probe must not hide the other alerts
-        pass
+    except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
+        _probe_failed(e)
 
     try:
         pools_state = load_pools_state()
@@ -412,16 +423,17 @@ def _collect_system_alerts():
                             route='storage.html',
                             action_label='Open Storage'
                         ))
-                except Exception:  # noqa: BLE001 - one failing probe must not hide the other alerts
-                    pass
-    except Exception:  # noqa: BLE001 - one failing probe must not hide the other alerts
-        pass
+                except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
+                    _probe_failed(e)
+    except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
+        _probe_failed(e)
 
     # Results of the last data check per pool (recorded by health_checks; no
     # btrfs call here, so the alert poll stays cheap).
     try:
         import health_checks
-        pools_state = load_pools_state() if isinstance(load_pools_state(), dict) else {}
+        pools_state = load_pools_state()
+        pools_state = pools_state if isinstance(pools_state, dict) else {}
         for pool_id, result in health_checks.last_results().items():
             if pool_id not in pools_state or not isinstance(result, dict):
                 continue
@@ -448,8 +460,8 @@ def _collect_system_alerts():
                     route=f'storage.html#pool={pool_id}',
                     action_label='Open pool'
                 ))
-    except Exception:  # noqa: BLE001 - one failing probe must not hide the other alerts
-        pass
+    except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
+        _probe_failed(e)
 
     # What the disks themselves report (recorded at night by the self-test
     # scheduler, so no disk is woken up here).
@@ -468,8 +480,8 @@ def _collect_system_alerts():
                 route='storage.html#disks',
                 action_label='Open disks'
             ))
-    except Exception:  # noqa: BLE001 - one failing probe must not hide the other alerts
-        pass
+    except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
+        _probe_failed(e)
 
     # The backup disk has not had a copy for a week (it was not connected).
     try:
@@ -482,8 +494,8 @@ def _collect_system_alerts():
                 message=(f'"{copy.get("pool_name")}" has not had a copy of your restore points for a week. '
                          'Connect it; the copy starts on its own.'),
                 route='backup.html', action_label='Open Backup'))
-    except Exception:  # noqa: BLE001 - one failing probe must not hide the other alerts
-        pass
+    except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
+        _probe_failed(e)
 
     # Shares (personal folders) close to their space limit.
     try:
@@ -497,8 +509,8 @@ def _collect_system_alerts():
                     lambda path: share_quota.read_usage(path, run_sudo_command, CMD['BTRFS'])):
                 alerts.append(_build_alert_item(alert_id=alert_id, severity=severity, title=title,
                                                 message=message, route=route, action_label='Open shares'))
-    except Exception:  # noqa: BLE001 - one failing probe must not hide the other alerts
-        pass
+    except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
+        _probe_failed(e)
 
     alerts.sort(key=lambda item: (
         ALERT_SEVERITY_PRIORITY.get(str(item.get('severity', 'info')).lower(), 9),
@@ -516,18 +528,6 @@ def _build_alert_summary(alerts):
         summary[sev] += 1
         summary['total'] += 1
     return summary
-
-
-def _critical_fingerprint(alerts):
-    critical = [
-        f"{item.get('id', '')}:{item.get('message', '')}"
-        for item in alerts
-        if str(item.get('severity', '')).lower() == 'critical'
-    ]
-    if not critical:
-        return ''
-    digest_input = '|'.join(sorted(critical))
-    return hashlib.sha256(digest_input.encode('utf-8')).hexdigest()
 
 
 # ── Notification feed ──────────────────────────────────────────────────────────
