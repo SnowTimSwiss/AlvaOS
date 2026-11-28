@@ -897,14 +897,19 @@
         }, 400);
     }
     // Lists from before they were kept on the NAS go up once, from the first browser that has them.
-    function adoptLocalLists() {
+    async function adoptLocalLists() {
         if (!me?.lists) return;
         const done = listKey('adopted');
-        try { if (localStorage.getItem(done)) return; localStorage.setItem(done, '1'); } catch (_e) { return; }
-        for (const name of ['recent', 'starred', 'pins']) {
-            const local = localList(name);
-            if (!(me.lists[name] || []).length && local.length) writeList(name, local);
-        }
+        try { if (localStorage.getItem(done)) return; } catch (_e) { return; }
+        try {
+            for (const name of ['recent', 'starred', 'pins']) {
+                const local = localList(name);
+                if ((me.lists[name] || []).length || !local.length) continue;
+                me.lists[name] = (await api(`lists/${name}`, { method: 'PUT', json: { items: local } })).items;
+            }
+            localStorage.setItem(done, '1');      // only once they are on the NAS; else next time again
+            renderSide();
+        } catch (_e) { /* the NAS could not take them now: tried again on the next start */ }
     }
     const itemId = (e) => `${sh(e)}/${rel(e)}`;
     const slim = (e) => ({ name: e.name, type: e.type, share: sh(e), folder: rel(e).includes('/') ? rel(e).split('/').slice(0, -1).join('/') : '',

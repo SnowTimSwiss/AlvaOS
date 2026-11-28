@@ -547,11 +547,6 @@ def send():
     place = None if private else _own(session)
     if not private and not place:
         return jsonify({'error': NO_PLACE}), 409
-    limit = hub_apps.load()['apps']['chat']['daily_limit']
-    if not take_message(session['user'], limit):
-        return jsonify({'error': f'You have sent {limit} messages today, as many as you may. '
-                                 'Chat works again tomorrow; the person who looks after the NAS can change the limit.',
-                        'limit_reached': True}), 429
     chat_id = '' if private else str(body.get('chat') or '')
     if private:
         chat: dict[str, Any] = {'id': '', 'title': title_for(text), 'messages': _private_history(body.get('history'))}
@@ -567,6 +562,11 @@ def send():
     else:
         chat_id = secrets.token_urlsafe(9)
         chat = {'id': chat_id, 'title': title_for(text), 'created': _stamp(), 'messages': []}
+    limit = hub_apps.load()['apps']['chat']['daily_limit']
+    if not take_message(session['user'], limit):
+        return jsonify({'error': f'You have sent {limit} messages today, as many as you may. '
+                                 'Chat works again tomorrow; the person who looks after the NAS can change the limit.',
+                        'limit_reached': True}), 429
     chat['messages'] = [m for m in chat.get('messages') or [] if isinstance(m, dict)]
     chat['messages'].append({'role': 'user', 'content': text, 'at': _stamp()})
     chat['model'], chat['updated'] = wanted, _stamp()

@@ -903,6 +903,9 @@ def _post_model(settings: dict[str, Any], messages: list[dict[str, Any]], post: 
     if post is None:
         import requests
         post = requests.post
+    problem = key_problem(settings)          # also for settings saved before this check existed
+    if problem:
+        raise RuntimeError(problem)
     headers = {'Content-Type': 'application/json'}
     if settings.get('api_key'):
         headers['Authorization'] = f"Bearer {settings['api_key']}"
@@ -978,7 +981,8 @@ def stream_model(settings: dict[str, Any], messages: list[dict[str, Any]], post:
             for piece in delta.get('tool_calls') or []:
                 if not isinstance(piece, dict):
                     continue
-                call = calls.setdefault(int(piece.get('index') or 0),
+                index = piece.get('index')
+                call = calls.setdefault(index if isinstance(index, int) and 0 <= index < 64 else 0,
                                         {'id': '', 'type': 'function', 'function': {'name': '', 'arguments': ''}})
                 call['id'] = piece.get('id') or call['id']
                 function = piece.get('function') or {}

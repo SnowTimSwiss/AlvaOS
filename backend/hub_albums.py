@@ -34,7 +34,7 @@ from flask import Blueprint, jsonify, request
 import files_manager
 import hub_apps
 import hub_data
-from common import StateFileError, read_json_state, write_json_atomic
+from common import StateFileError, read_json_state, set_aside_broken, write_json_atomic
 
 bp = Blueprint('hub_albums', __name__)
 
@@ -269,11 +269,15 @@ def _registry() -> dict[str, dict[str, Any]]:
 def _set_shared(album_id: str, session: dict[str, Any] | None) -> None:
     """Mark an album as shared by `session`'s person, or (None) not shared any more."""
     with _shared_lock:
+        try:
+            read_json_state(SHARED_FILE, {})
+        except StateFileError:
+            set_aside_broken(SHARED_FILE)        # kept for a person to look at, not written over
         data = _registry()
         if session is None:
             data.pop(album_id, None)
         else:
-            data[album_id] = {'owner': session['user'], 'role': session.get('role', 'user'), 'since': _now()}
+            data[album_id] = {'owner': session['user'], 'since': _now()}
         os.makedirs(os.path.dirname(SHARED_FILE), exist_ok=True)
         write_json_atomic(SHARED_FILE, data, mode=0o600)
         _shared_cache.pop(album_id, None)
@@ -285,7 +289,8 @@ def shared_album(album_id: str, viewer: dict[str, Any]) -> tuple[dict[str, Any] 
     entry = _registry().get(album_id) if ALBUM_ID_RE.match(album_id or '') else None
     if not entry or entry.get('owner') == viewer['user']:
         return None, None
-    owner = {'user': str(entry['owner']), 'role': str(entry.get('role') or 'user')}
+    # The role as now, like a folder shared with people (files_server._granted): only "admin" is the admin.
+    owner = {'user': str(entry['owner']), 'role': 'admin' if entry['owner'] == 'admin' else 'user'}
     settings = hub_apps.load()
     if not hub_apps.allowed('photos', owner['user'], owner['role'], settings):
         return None, None

@@ -93,7 +93,8 @@ def _read(path: str) -> list[dict[str, Any]]:
             event = json.loads(line)
         except ValueError:
             continue          # a line cut off by a power cut
-        if isinstance(event, dict) and event.get('action') in ACTIONS:
+        if isinstance(event, dict) and event.get('action') in ACTIONS and isinstance(event.get('at'), str) \
+                and isinstance(event.get('folder'), str) and isinstance(event.get('names'), list):
             events.append(event)
     return events
 

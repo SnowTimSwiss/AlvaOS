@@ -595,7 +595,7 @@ def set_list(kind):
     session, refused = need_session()
     if refused:
         return refused
-    data = request.get_json(silent=True) or {}
+    data = _json_object()
     try:
         items = hub_lists.save(session['user'], kind, data.get('items'))
     except ValueError as exc:
@@ -867,6 +867,12 @@ def _helper_answer(result, error, status=200, **extra):
     if result is None:
         return jsonify({'error': error}), 409
     return jsonify({'success': True, **result, **extra}), status
+
+
+def _json_object() -> dict[str, Any]:
+    """The request's JSON when it is an object, else {} (a list or a number is no request)."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
 
 
 def _note(session: dict[str, Any] | None, action: str, folder: str, names: list[str], **extra: Any) -> None:
@@ -1314,7 +1320,7 @@ def shared_thumb(album_id):
 @app.post('/api/photos/shared/<album_id>/link')
 def shared_link(album_id):
     """A 10-minute link to look at or download one picture of a shared album."""
-    data = request.get_json(silent=True) or {}
+    data = _json_object()
     path, owner, name, bad = _shared_picture(album_id, str(data.get('ref') or ''))
     if bad:
         return bad
@@ -1676,7 +1682,7 @@ def rename_many():
     session, refused = need_session()
     if refused:
         return refused
-    data = request.get_json(silent=True) or {}
+    data = _json_object()
     _, path, _, bad = target(session, data, write=True)
     if bad:
         return bad
@@ -1736,6 +1742,8 @@ def rename_many():
             renamed_from.append(old)
     if renamed:
         _note(session, 'rename', path, renamed_from, new=renamed)
+    if not renamed:
+        return jsonify({'error': '; '.join(failed) or 'Nothing was renamed.', 'failed': failed}), 409
     return jsonify({'success': not failed, 'renamed': renamed, 'failed': failed})
 
 
