@@ -96,9 +96,17 @@ resize`, only larger); the person then extends the partition in the guest.
   NAS's own work (shares, backups) comes first. Cores and memory stay the
   hard limits.
 
+## Snapshots
+
+"Snapshots" on a machine that is off: take one, go back to one, delete one. They are
+kept inside the disk files (`qemu-img snapshot`, through the helper's `vm-snapshot`),
+for every disk of the machine at once, at most 20. Going back undoes everything done
+in the machine since. The UEFI variables (`OVMF_VARS.fd`) and the TPM are not part of
+a snapshot; a second disk added later keeps what it has. Restore points of the VMs
+folder (Backup) are the other way back, also for a machine that was deleted.
+
 ## Not yet / next
 
-- Snapshots in the page.
 - QEMU's own sandbox (`-sandbox`) once tested on real machines; CPU and IO
   limits with cgroups beyond the priority.
 - Home Assistant OS and other ready-made images as a one-click choice.

@@ -19,7 +19,7 @@ Current version: **beta-v0.8.1**
 ### Files
 - [x] "You use 42 of 100 GB" everywhere (Files, Photos, Calendar, Contacts and Chat)
 - [x] Recent and Starred kept on the NAS, so every device sees the same
-- [ ] Search inside documents (text in PDFs and office files)
+- [x] Search inside documents (text in PDFs and office files)
 - [x] Activity: who changed, deleted or shared what (Hub, computer drive and links; not SMB)
 - [x] Links: download limit, how often opened, "end all my links"
 - [x] Unpack ZIP files, download several files as one ZIP, folder sizes
@@ -77,7 +77,7 @@ What it needs from you: Windows code signing (else SmartScreen warns at install)
 
 ### Virtual machines
 - [ ] Home Assistant OS and other ready images in one click
-- [ ] Snapshots in the page
+- [x] Snapshots in the page (while the machine is off; the disks only)
 
 ### Apps and graphics cards
 - [ ] More catalog apps that can use a graphics card (Plex, Frigate, Stable Diffusion)

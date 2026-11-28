@@ -322,6 +322,8 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
 6. Hub page (admin) › Chat › "Each person may send 20 messages a day": Chat shows "You can send 20 more messages today"; after the 20th the next message says the limit is reached. Another person has their own 20.
 7. Assistant (admin pages): ask "How full are my disks?": the answer appears word by word; while it looks at something it says "Looking at storage pools". At the "ask" level confirm a proposed change: Notifications has a line "Assistant: …" with who confirmed it.
 8. Windows desktop app: Files as a drive still connects (now through the Windows API instead of `net use`); while it connects, Task Manager › Details › command line of `net.exe` no longer shows the token (there is no `net.exe` at all).
+10. Virtual machines: a machine that is off › Snapshots › Take a snapshot now; start it, change something in it, shut it down; Snapshots › Go back to this: the change is gone. While it runs, Snapshots says to shut it down first.
+11. Files › search › Inside documents: a word from a PDF, a Word file and a text file finds all three, with the words around it (list view); on an existing NAS PDFs are found only after `apt install poppler-utils` (new installs have it).
 9. Backup disk with a folder whose name has a space ("Family Photos"): after the update the next copy is small (it goes on in the folder of before), not a full copy again.
 
 ## 12zzk. Security fixes: sign-in file, two-factor codes, web files
