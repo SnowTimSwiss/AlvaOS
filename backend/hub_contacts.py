@@ -202,7 +202,7 @@ def save_item():
 
     def work(data: dict[str, Any]) -> tuple[Any, str]:
         if raw.get('photo') is True:          # the page only knows there is a photo: keep it
-            old = next((c for c in data['contacts'] if c.get('id') == raw.get('id')), {})
+            old: dict[str, Any] = next((c for c in data['contacts'] if c.get('id') == raw.get('id')), {})
             raw['photo'] = old.get('photo') or ''
         item, problem = check_contact(raw)
         if item is None:
