@@ -78,7 +78,8 @@ What it needs from you: Windows code signing (else SmartScreen warns at install)
 - [x] Tell the buddy when the power is out (UPS), so it can hold off a backup (the sender asks before an automatic send)
 
 ### Virtual machines
-- [ ] Home Assistant OS and other ready images in one click
+- [x] Home Assistant OS in one click
+- [ ] Other ready images in one click
 - [x] Snapshots in the page (while the machine is off; the disks only)
 
 ### Apps and graphics cards

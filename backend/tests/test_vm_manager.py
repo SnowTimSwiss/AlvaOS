@@ -317,3 +317,53 @@ def test_snapshots_are_taken_and_used_only_while_the_machine_is_off(box):
     box.manager.unit_state = lambda vm_id: "active"
     ok, message = box.manager.snapshot(vm["id"], "take")
     assert not ok and "Shut it down" in message
+
+
+class FakeDownload:
+    """GitHub as the image download sees it: the release list, then the file in pieces."""
+
+    def __init__(self, url="https://github.com/home-assistant/operating-system/releases/download/16.3/haos_ova-16.3.qcow2.xz"):
+        self.url, self.asked, self.status_code = url, [], 200
+
+    def __call__(self, url, **kw):
+        self.asked.append(url)
+        if "api.github.com" in url:
+            return type("R", (), {"json": lambda s: {"assets": [{"name": "haos_ova-16.3.qcow2.xz", "size": 6,
+                                                                   "browser_download_url": self.url}]}})()
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def iter_content(self, n):
+        yield b"abc"
+        yield b"def"
+
+
+def test_home_assistant_os_is_downloaded_and_put_in_as_the_disk(box, monkeypatch, tmp_path):
+    box.set_up()
+    fake = FakeDownload()
+    box.manager.get, box.manager.image_dir = fake, str(tmp_path / "images")
+    monkeypatch.setattr(vmm.threading, "Thread", lambda target, args, name, daemon: type(
+        "T", (), {"start": lambda self: target(*args)})())
+    vm, error = box.manager.create({"name": "Home Assistant", "os": "haos", "cpus": 2, "memory_mb": 2048, "disk_gb": 32})
+    assert error == "" and box.helped[-1] == ["vm-image", vm["id"], str(tmp_path / "images" / "haos_ova-16.3.qcow2.xz")]
+    assert (tmp_path / "images" / "haos_ova-16.3.qcow2.xz").read_bytes() == b"abcdef"
+    assert vmm._images.get(vm["id"]) is None
+
+
+def test_an_image_from_elsewhere_or_a_failed_install_can_be_tried_again(box, monkeypatch, tmp_path):
+    box.set_up()
+    box.manager.get = FakeDownload(url="https://evil.example.org/haos_ova-16.3.qcow2.xz")
+    box.manager.image_dir = str(tmp_path / "images")
+    monkeypatch.setattr(vmm.threading, "Thread", lambda target, args, name, daemon: type(
+        "T", (), {"start": lambda self: target(*args)})())
+    vm, _ = box.manager.create({"name": "HA", "os": "haos", "cpus": 2, "memory_mb": 2048, "disk_gb": 32})
+    assert vmm._images[vm["id"]]["state"] == "failed" and not any(a[0] == "vm-image" for a in box.helped)
+    ok, message = box.manager.action(vm["id"], "start")
+    assert not ok and "Try again" in message
+    box.manager.get = FakeDownload()
+    assert box.manager.action(vm["id"], "fetch")[0] and vm["id"] not in vmm._images

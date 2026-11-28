@@ -330,6 +330,7 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
 15. Chat › Add › a PDF invoice and a Word file: they show as chips ("reading…" for a moment); ask "How much is the invoice?": the answer uses the file. A scanned PDF without text says "No text was found".
 16. Calendar › an event in 20 minutes with "15 minutes before": a phone that syncs the calendar (DAVx5 with Etar, or an iPhone) reminds 15 minutes before. Set a reminder on the phone: the Hub's editor shows it.
 17. Settings › AlvaOS Link › Own relay: an `iroh-relay` on a VPS (https://relay.example.org): after Save, "In use now" shows it; the phone on mobile data still reaches the Hub. Empty and Save: the public relay is back.
+18. Virtual machines › New › Home Assistant OS: the card shows "Downloading …%", then Start works; the screen shows Home Assistant's address; http://<address>:8123 opens the onboarding. Pull the network during the download: "Try again" appears and finishes it.
 9. Backup disk with a folder whose name has a space ("Family Photos"): after the update the next copy is small (it goes on in the folder of before), not a full copy again.
 
 ## 12zzk. Security fixes: sign-in file, two-factor codes, web files

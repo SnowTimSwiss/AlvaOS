@@ -6,8 +6,8 @@
     const esc = window.escapeHtml || ((v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
     const svg = (name) => (window.alvaIcon ? window.alvaIcon(name, '', 'aria-hidden="true"') : '');
     const toast = (text, kind) => window.showToast && window.showToast(text, kind || 'success');
-    const OS_ICON = { windows11: 'monitor', windows10: 'monitor', linux: 'terminal', other: 'cpu' };
-    const OS_PRESET = { windows11: [4, 8192, 80], windows10: [2, 4096, 64], linux: [2, 2048, 32], other: [1, 1024, 16] };
+    const OS_ICON = { windows11: 'monitor', windows10: 'monitor', linux: 'terminal', other: 'cpu', haos: 'house' };
+    const OS_PRESET = { windows11: [4, 8192, 80], windows10: [2, 4096, 64], linux: [2, 2048, 32], other: [1, 1024, 16], haos: [2, 2048, 32] };
     const STATE_TEXT = { running: 'Running', starting: 'Starting…', stopping: 'Shutting down…', failed: 'Stopped with a problem', stopped: 'Off' };
     let state = null;
     let isos = null;
@@ -110,7 +110,11 @@
                     <button type="button" class="btn-danger-quiet" data-act="force">Switch off</button>`,
                 starting: '<button type="button" class="btn-secondary" disabled>Starting…</button>',
                 stopping: '<button type="button" class="btn-secondary" disabled>Shutting down…</button><button type="button" class="btn-danger-quiet" data-act="force">Switch off</button>',
-            }[vm.state] || `<button type="button" class="btn-primary" data-act="start">Start</button>
+            }[vm.state] || (vm.image && vm.image.state !== 'failed'
+                ? `<button type="button" class="btn-secondary" disabled>${vm.image.state === 'installing' ? 'Putting in the disk…' : `Downloading ${Number(vm.image.percent) || 0}%`}</button>
+                    <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>`
+                : vm.image ? `<button type="button" class="btn-primary" data-act="fetch">Try again</button>
+                    <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>` : '') || `<button type="button" class="btn-primary" data-act="start">Start</button>
                     <button type="button" class="btn-secondary" data-act="settings">Settings</button>
                     <button type="button" class="btn-secondary btn-quiet" data-act="snapshots">Snapshots</button>
                     <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>`;
@@ -125,6 +129,7 @@
                         <div class="vm-meta">${esc(meta.join(' · '))}</div>
                         ${vm.iso_name ? `<div class="vm-meta">Installer attached: ${esc(vm.iso_name)}${vm.state === 'stopped' ? ' <button type="button" class="vm-link" data-act="eject">Eject</button>' : ''}</div>` : ''}
                         ${vm.problem ? `<div class="vm-problem">${esc(vm.problem)}</div>` : ''}
+                        ${vm.image && vm.image.state === 'failed' ? `<div class="vm-problem">${esc(vm.image.error || 'The image did not arrive.')}</div>` : ''}
                     </div>
                     <div class="vm-actions" aria-busy="${busy}">${buttons}</div>
                 </article>`;
@@ -266,7 +271,8 @@
             <div class="vm-field"><span>What will run in it?</span>
                 <div class="vm-os" role="radiogroup">${types.map((t) => `
                     <label><input type="radio" name="vm-os" value="${esc(t.id)}"${t.id === os ? ' checked' : ''}>${svg(OS_ICON[t.id] || 'cpu')}${esc(t.name)}</label>`).join('')}</div></div>
-            <label class="vm-field">Installer<select id="vm-iso">${isoOptions('')}</select>${isoHelp}</label>
+            <label class="vm-field" id="vm-iso-field">Installer<select id="vm-iso">${isoOptions('')}</select>${isoHelp}</label>
+            <p class="vm-meta" id="vm-image-note" hidden>Nothing to install: the NAS downloads Home Assistant OS (about 400 MB) and starts it as it comes. Open it afterwards at the address it shows on its screen, port 8123.</p>
             <div class="vm-summary"><span id="vm-sum"></span></div>
             <details class="vm-more modal-details"><summary>More options</summary>
                 <div class="modal-disclosure-panel">
@@ -288,12 +294,19 @@
             q('#vm-disk').value = disk;
             q('#vm-sum').textContent = `${cpus} core${cpus === 1 ? '' : 's'} · ${gb(mem)} GB memory · ${disk} GB disk`;
         };
+        const imageOs = () => !!(types.find((t) => t.id === os) || {}).image;
+        const paintKind = () => {
+            q('#vm-iso-field').hidden = imageOs();
+            q('#vm-image-note').hidden = !imageOs();
+        };
         paint();
+        paintKind();
         d.el.addEventListener('change', (e) => {
             if (e.target.name === 'vm-os') {
                 os = e.target.value;
                 [cpus, mem, disk] = clamp(os);
                 paint();
+                paintKind();
             } else if (e.target.id === 'vm-cpus') { cpus = Math.max(1, Number(e.target.value) || 1); paint(); }
             else if (e.target.id === 'vm-mem') { mem = Math.max(256, Math.round((Number(e.target.value) || 1) * 1024)); paint(); }
             else if (e.target.id === 'vm-disk') { disk = Math.max(1, Number(e.target.value) || 1); paint(); }
@@ -306,10 +319,10 @@
             btn.textContent = 'Creating…';
             q('#vm-err').textContent = '';
             try {
-                state = await post('', { name: q('#vm-name').value, os, cpus, memory_mb: mem, disk_gb: disk, iso: q('#vm-iso').value,
+                state = await post('', { name: q('#vm-name').value, os, cpus, memory_mb: mem, disk_gb: disk, iso: imageOs() ? '' : q('#vm-iso').value,
                     autostart: q('#vm-auto').checked, ports: readPorts(d.el) });
                 d.close();
-                toast(`"${state.vm.name}" is made. Press Start.`);
+                toast(imageOs() ? `"${state.vm.name}" is made. Its disk is being downloaded.` : `"${state.vm.name}" is made. Press Start.`);
                 render();
             } catch (e) {
                 q('#vm-err').textContent = e.message;

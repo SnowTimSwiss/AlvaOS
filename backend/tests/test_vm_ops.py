@@ -307,3 +307,49 @@ def test_snapshots_of_a_stopped_machine_on_real_disk_files(pool, monkeypatch):
         vm.snapshot("0a1b2c3d", "apply", "alvaos-20000101-000000", state, configs, str(root), **off)
     with pytest.raises(vm.VmError, match="not there"):
         vm.snapshot("0a1b2c3d", "delete", "-d; rm", state, configs, str(root), **off)
+
+
+@pytest.mark.skipif(not __import__("shutil").which("qemu-img"), reason="qemu-img (qemu-utils) is not installed")
+def test_a_downloaded_image_becomes_the_disk_only_when_it_is_a_plain_qcow2(pool, monkeypatch, tmp_path):
+    import lzma
+    import shutil
+    import subprocess
+    root, store, state, configs, _ = pool
+    monkeypatch.undo()                     # the real qemu-img
+    monkeypatch.setattr(vm, "QEMU_IMG", shutil.which("qemu-img"))
+    with open(f"{configs}/0a1b2c3d.json", "w") as f:
+        json.dump({**GOOD, "iso": "", "os": "haos", "disk_gb": 2}, f)
+    base = store / "0a1b2c3d"
+    base.mkdir()
+    vm._make_disk(str(base / "disk.qcow2"), 1)
+    images = tmp_path / "images"
+    images.mkdir()
+
+    def packed(name, qcow2_args):
+        raw = tmp_path / "raw.qcow2"
+        raw.unlink(missing_ok=True)
+        subprocess.run([shutil.which("qemu-img"), "create", "-q", "-f", "qcow2", *qcow2_args, str(raw), "1G"], check=True)
+        (images / name).write_bytes(lzma.compress(raw.read_bytes()))
+        return str(images / name)
+
+    def put(path):
+        return vm.install_image("0a1b2c3d", path, state, configs, str(root), image_dir=str(images),
+                                is_active=lambda i: False, chown=lambda p: None)
+
+    assert put(packed("haos_ova-16.3.qcow2.xz", [])) == {"disk_gb": 2}
+    assert vm.disk_size(str(base / "disk.qcow2")) == 2 * 2**30               # grown to the machine's size
+    other = tmp_path / "secret.qcow2"
+    subprocess.run([shutil.which("qemu-img"), "create", "-q", "-f", "qcow2", str(other), "1G"], check=True)
+    with pytest.raises(vm.VmError, match="plain qcow2"):
+        put(packed("haos_ova-16.4.qcow2.xz", ["-b", str(other), "-F", "qcow2"]))
+    (images / "haos_ova-16.5.qcow2.xz").write_bytes(lzma.compress(b"not a disk" * 100))
+    with pytest.raises(vm.VmError, match="not a qcow2"):
+        put(str(images / "haos_ova-16.5.qcow2.xz"))
+    with pytest.raises(vm.VmError, match="not a downloaded image"):
+        put(str(tmp_path / "haos_ova-16.3.qcow2.xz"))                         # not in the images folder
+    with pytest.raises(vm.VmError, match="not a downloaded image"):
+        put(str(images / "evil.qcow2.xz"))
+    (images / "haos_ova-9.9.qcow2.xz").symlink_to(images / "haos_ova-16.3.qcow2.xz")
+    with pytest.raises(vm.VmError, match="not a downloaded image"):
+        put(str(images / "haos_ova-9.9.qcow2.xz"))
+    assert not list(base.glob("*.new"))
