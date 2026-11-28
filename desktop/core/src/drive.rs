@@ -4,7 +4,7 @@
 //!
 //! - Linux: GNOME's `gio` (Files, and every app that uses GIO, see it under Other Locations).
 //! - macOS: Finder (`mount volume`).
-//! - Windows: a network drive (`net use Z:`). Windows' WebDAV client only signs in over HTTPS
+//! - Windows: a network drive (Z:, through WNetAddConnection2). Windows' WebDAV client only signs in over HTTPS
 //!   with a certificate it trusts, so the app answers HTTPS on a port of its own with a
 //!   certificate made for `127.0.0.1` (tls.rs) and asks Windows once to trust that one
 //!   certificate for this user. Windows limits files it opens through WebDAV to 50 MB (a
@@ -167,25 +167,55 @@ fn free_letter() -> Option<char> {
     ('D'..='Z').rev().find(|c| !Path::new(&format!("{c}:\\")).exists())
 }
 
+/// A drive letter for a network share, signed in with this user name and password. Not kept
+/// after signing out of Windows. Returns the Windows error code, 0 when it worked.
+#[cfg(windows)]
+fn connect_drive(letter: char, remote: &str, user: &str, password: &str) -> u32 {
+    use windows_sys::Win32::NetworkManagement::WNet::{WNetAddConnection2W, NETRESOURCEW, RESOURCETYPE_DISK};
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+    let mut local = wide(&format!("{letter}:"));
+    let mut remote = wide(remote);
+    let password = wide(password);
+    let user = wide(user);
+    let resource = NETRESOURCEW {
+        dwScope: 0,
+        dwType: RESOURCETYPE_DISK,
+        dwDisplayType: 0,
+        dwUsage: 0,
+        lpLocalName: local.as_mut_ptr(),
+        lpRemoteName: remote.as_mut_ptr(),
+        lpComment: std::ptr::null_mut(),
+        lpProvider: std::ptr::null_mut(),
+    };
+    // SAFETY: every pointer is to a NUL-terminated UTF-16 buffer that lives until the call
+    // returns; Windows only reads them. Flags 0: the connection is not remembered.
+    unsafe { WNetAddConnection2W(&resource, password.as_ptr(), user.as_ptr(), 0) }
+}
+
+#[cfg(not(windows))]
+fn connect_drive(_letter: char, _remote: &str, _user: &str, _password: &str) -> u32 {
+    50 // ERROR_NOT_SUPPORTED
+}
+
 async fn mount_windows(user: &str, token: &str, tls_port: u16, cert: &Path) -> Result<String> {
     if let Some(letter) = windows_letter(tls_port).await {
         return Ok(format!("{letter}:"));
     }
     trust(cert).await?;
     let letter = free_letter().ok_or_else(|| anyhow!("There is no free drive letter."))?;
-    let out = Command::new("net")
-        .args(["use", &format!("{letter}:"), &windows_share(tls_port), token, &format!("/user:{user}"), "/persistent:no"])
-        .output()
-        .await
-        .context("net is missing")?;
-    if !out.status.success() {
-        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        let hint = if said.contains("67") || said.contains("1222") {
+    // Through the Windows API, not `net use`: a password on a command line can be read by
+    // every program of this user while it runs.
+    let (share, user, token) = (windows_share(tls_port), user.to_string(), token.to_string());
+    let code = tokio::task::spawn_blocking(move || connect_drive(letter, &share, &user, &token)).await?;
+    if code != 0 {
+        let hint = if code == 67 || code == 1222 {
             " Windows' \"WebClient\" service may be off: start it in Services, then try again."
         } else {
             ""
         };
-        bail!("The drive could not be added: {}{hint}", said.trim());
+        bail!("The drive could not be added (Windows error {code}).{hint}");
     }
     Ok(format!("{letter}:"))
 }
