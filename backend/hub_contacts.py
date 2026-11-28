@@ -125,9 +125,10 @@ def everything():
         books.append({'id': place.id, 'name': place.name, 'writable': place.writable,
                       'contacts': [{k: v for k, v in c.items() if k not in ('uid', 'href')}
                                    for c in clean(data or {})['contacts']]})
-    place = _place(session)
-    if not place:
+    own = _place(session)
+    if not own:
         return jsonify({'contacts': [], 'has_own': False, 'writable': False, 'books': books})
+    place = own
     data, error = hub_data.read(place, FILE)
     if data is None:
         return jsonify({'error': error}), 409

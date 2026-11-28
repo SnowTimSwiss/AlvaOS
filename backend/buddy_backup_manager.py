@@ -2041,10 +2041,12 @@ class BuddyBackupManager:
         per_peer = self._load_runtime().get("per_peer", {})
         due = []
         for node_id in self._load_peers():
-            policy = policies.get(node_id) if isinstance(policies.get(node_id), dict) else {}
+            found = policies.get(node_id)
+            policy: dict = found if isinstance(found, dict) else {}
             if policy.get("enabled") is not True or not self._wanted_sources(settings, policy):
                 continue
-            state = per_peer.get(node_id) if isinstance(per_peer.get(node_id), dict) else {}
+            found_state = per_peer.get(node_id)
+            state: dict = found_state if isinstance(found_state, dict) else {}
             try:
                 last = datetime.fromisoformat(str(state.get("auto_last_attempt") or ""))
             except ValueError:

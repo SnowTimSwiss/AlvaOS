@@ -1614,8 +1614,9 @@ def upload_finish():
             ['files-trash', share.get('root', share['path']), path, str(data.get('name') or '')], user=as_user(session))
         if trashed is None:
             return jsonify({'error': error}), 409
-    return _helper_answer(*_noted(files_manager.run_helper(_finish_args(path, data, size), user=as_user(session)),
-                                  session, 'upload', path, [str(data.get('name') or '')]), 201)
+    result, error = _noted(files_manager.run_helper(_finish_args(path, data, size), user=as_user(session)),
+                           session, 'upload', path, [str(data.get('name') or '')])
+    return _helper_answer(result, error, 201)
 
 
 def _finish_args(path: str, data: dict[str, Any], size: str) -> list[str]:
@@ -2135,7 +2136,7 @@ def end_all_links():
 def _note_unlink(session: dict[str, Any], gone: list[dict[str, Any]]) -> None:
     shares = shares_for({'user': session['user'], 'role': session['role']})
     for link in gone:
-        share = shares.get(link.get('share'))
+        share = shares.get(str(link.get('share') or ''))
         if share:
             folder = os.path.dirname(os.path.join(share['path'], str(link.get('path') or '')).rstrip('/'))
             _note(session, 'unlink', folder, [str(link.get('name') or '')])
@@ -2143,7 +2144,7 @@ def _note_unlink(session: dict[str, Any], gone: list[dict[str, Any]]) -> None:
 
 def _used_up(link: dict[str, Any]) -> bool:
     limit = link.get('max_downloads')
-    return bool(limit) and int(link.get('downloads') or 0) >= int(limit)
+    return bool(limit) and int(link.get('downloads') or 0) >= int(limit or 0)
 
 
 def _take_download(token: str) -> bool:

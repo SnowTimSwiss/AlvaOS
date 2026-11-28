@@ -166,8 +166,8 @@ def _draft(payload: dict[str, Any], settings: dict[str, Any]) -> dict[str, Any]:
     provider = str(raw.get('provider') or (saved or {}).get('provider') or 'other')
     provider = provider if provider in ai_assistant.PROVIDERS else 'other'
     base_url = str(raw.get('base_url') or (saved or {}).get('base_url') or '').strip()
-    same_address = bool(saved) and base_url.rstrip('/') == str(saved.get('base_url') or '').rstrip('/')
-    saved_key = saved.get('api_key', '') if saved and same_address else ''
+    same_address = bool(saved) and base_url.rstrip('/') == str((saved or {}).get('base_url') or '').rstrip('/')
+    saved_key = (saved or {}).get('api_key', '') if same_address else ''
     return {'id': str(raw.get('id') or ''), 'name': str(raw.get('name') or ''), 'provider': provider,
             'base_url': base_url,
             'api_key': str(raw.get('api_key') or '').strip() or saved_key}

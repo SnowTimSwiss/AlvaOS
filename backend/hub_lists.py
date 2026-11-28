@@ -117,7 +117,8 @@ def save(user: str, kind: str, items: Any, path: str | None = None) -> list[dict
             data = {}
         if not isinstance(data, dict):
             data = {}
-        entry = data.get(user) if isinstance(data.get(user), dict) else {}
+        found = data.get(user)
+        entry: dict[str, Any] = found if isinstance(found, dict) else {}
         entry[kind] = cleaned
         data[user] = entry
         os.makedirs(os.path.dirname(path), exist_ok=True)

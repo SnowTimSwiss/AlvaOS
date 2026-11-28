@@ -14,7 +14,7 @@ import math
 import os
 import re
 from urllib.parse import urlsplit
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from typing import Any, Callable
 
 from common import ensure_directories, is_private_host
@@ -916,7 +916,8 @@ def _post_model(settings: dict[str, Any], messages: list[dict[str, Any]], post: 
         body['stream'] = True
     url = settings['base_url'].rstrip('/') + '/chat/completions'
     try:
-        res = post(url, headers=headers, json=body, timeout=180, **({'stream': True} if stream else {}))
+        extra: dict[str, Any] = {'stream': True} if stream else {}
+        res = post(url, headers=headers, json=body, timeout=180, **extra)
     except Exception as e:  # noqa: BLE001 - requests raises many kinds
         kind = type(e).__name__
         if 'Timeout' in kind:
@@ -951,7 +952,7 @@ def call_model(settings: dict[str, Any], messages: list[dict[str, Any]], post: C
 
 
 def stream_model(settings: dict[str, Any], messages: list[dict[str, Any]], post: Callable | None = None,
-                 use_tools: bool = True) -> Iterator[str]:
+                 use_tools: bool = True) -> Generator[str, None, dict[str, Any]]:
     """One chat completion, streamed: yields the text as it comes and returns (StopIteration.value)
     the whole assistant message, tool calls put together from their pieces."""
     res = _post_model(settings, messages, post, use_tools, stream=True)
@@ -999,7 +1000,7 @@ def stream_model(settings: dict[str, Any], messages: list[dict[str, Any]], post:
 
 
 def _whole(settings: dict[str, Any], messages: list[dict[str, Any]], post: Callable | None = None,
-           use_tools: bool = True) -> Iterator[str]:
+           use_tools: bool = True) -> Generator[str, None, dict[str, Any]]:
     """call_model in the shape of stream_model: nothing streamed, the message returned."""
     message = call_model(settings, messages, post, use_tools)
     yield from ()
@@ -1197,7 +1198,7 @@ def chat_events(settings: dict[str, Any], history: Any, read: Callable[[str], tu
     yield {'done': answer(message)}
 
 
-def _texts(pieces: Iterator[str]) -> Iterator[dict[str, Any]]:
+def _texts(pieces: Generator[str, None, dict[str, Any]]) -> Generator[dict[str, Any], None, dict[str, Any]]:
     """Pass a model's text on as {'t': ...} events and hand back its message."""
     while True:
         try:
