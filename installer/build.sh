@@ -262,7 +262,8 @@ cat > config/includes.chroot/etc/motd << 'EOF'
 
 SSH:
   ssh installer@<ip>
-  password: alvaos
+  password: random per boot; read it on this
+  machine's console with: cat /etc/motd.installer
 
 Local:
   Installer starts automatically
