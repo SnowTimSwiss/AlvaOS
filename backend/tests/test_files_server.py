@@ -765,3 +765,18 @@ def test_new_documents_are_made_next_to_nothing_that_is_there(office, monkeypatc
     assert office.post("/api/office/new", json={"share": "Anna", "path": "", "kind": "exe"}, headers=H).status_code == 400
     sign_in(office, "ben", "ben-pass")
     assert office.post("/api/office/new", json={"share": "Family", "path": "", "kind": "docx"}, headers=H).status_code == 403
+
+
+def test_recent_and_starred_follow_the_person_to_every_device(client, monkeypatch, tmp_path):
+    import hub_lists
+    monkeypatch.setattr(hub_lists, "LISTS_FILE", str(tmp_path / "lists.json"))
+    sign_in(client, "anna", "anna-pass")
+    assert client.get("/api/me").get_json()["lists"] == {"recent": [], "starred": [], "pins": []}
+    item = {"name": "a.pdf", "type": "file", "share": "Family", "folder": "", "size_bytes": 3}
+    assert client.put("/api/lists/starred", json={"items": [item]}).status_code == 403     # needs the page's header
+    got = client.put("/api/lists/starred", json={"items": [item]}, headers=H)
+    assert got.status_code == 200 and got.get_json()["items"] == [item]
+    assert client.get("/api/me").get_json()["lists"]["starred"] == [item]
+    assert client.put("/api/lists/other", json={"items": []}, headers=H).status_code == 400
+    sign_in(client, "ben", "ben-pass")
+    assert client.get("/api/me").get_json()["lists"]["starred"] == []

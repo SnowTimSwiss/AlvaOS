@@ -39,6 +39,7 @@ import hub_video
 import hub_chat
 import hub_contacts
 import hub_data
+import hub_lists
 import hub_prefs
 import hub_office
 import embed_proxy
@@ -576,6 +577,20 @@ def set_prefs():
     return jsonify({'success': True, **saved})
 
 
+@app.put('/api/lists/<kind>')
+def set_list(kind):
+    """This person's Recent, Starred or pinned folders in Files: {"items": [...]} replaces the list."""
+    session, refused = need_session()
+    if refused:
+        return refused
+    data = request.get_json(silent=True) or {}
+    try:
+        items = hub_lists.save(session['user'], kind, data.get('items'))
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    return jsonify({'success': True, 'items': items})
+
+
 @app.post('/api/logout')
 def logout():
     token = request.cookies.get(COOKIE, '')
@@ -607,6 +622,7 @@ def me():
                     'new_uploads': _new_uploads(session['user']),
                     'nas_name': nas, 'hub': {'name': hub_apps.NAME, 'apps': apps, 'store': store},
                     'prefs': hub_prefs.get(session['user']),
+                    'lists': hub_lists.get(session['user'], {s['name'] for s in shares}) if files_on else None,
                     'office': _office_for(session, settings),
                     'features': hub_video.features()})
 

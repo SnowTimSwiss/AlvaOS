@@ -860,12 +860,36 @@
     function selectedEntries() { return shown.filter((e) => selected.has(e.name)); }
 
 
-    // ── Recent and starred: kept in this browser, shown like search results ─────
+    // ── Recent, starred and pinned: kept on the NAS (every device shows the same),
+    // with a copy in this browser for when the NAS cannot be asked ─────────────
     const listKey = (name) => `alvaos_files_${name}_${me?.user || ''}`;
-    function readList(name) {
+    function localList(name) {
         try { const v = JSON.parse(localStorage.getItem(listKey(name)) || '[]'); return Array.isArray(v) ? v : []; } catch (_e) { return []; }
     }
-    function writeList(name, items) { try { localStorage.setItem(listKey(name), JSON.stringify(items)); } catch (_e) { /* off */ } }
+    function readList(name) {
+        const kept = me?.lists?.[name];
+        return Array.isArray(kept) ? kept : localList(name);
+    }
+    const listSaves = {};
+    function writeList(name, items) {
+        try { localStorage.setItem(listKey(name), JSON.stringify(items)); } catch (_e) { /* off */ }
+        if (!me?.lists) return;
+        me.lists[name] = items;
+        clearTimeout(listSaves[name]);
+        listSaves[name] = setTimeout(() => {
+            api(`lists/${name}`, { method: 'PUT', json: { items } }).catch((err) => toast(err.message, 'error'));
+        }, 400);
+    }
+    // Lists from before they were kept on the NAS go up once, from the first browser that has them.
+    function adoptLocalLists() {
+        if (!me?.lists) return;
+        const done = listKey('adopted');
+        try { if (localStorage.getItem(done)) return; localStorage.setItem(done, '1'); } catch (_e) { return; }
+        for (const name of ['recent', 'starred', 'pins']) {
+            const local = localList(name);
+            if (!(me.lists[name] || []).length && local.length) writeList(name, local);
+        }
+    }
     const itemId = (e) => `${sh(e)}/${rel(e)}`;
     const slim = (e) => ({ name: e.name, type: e.type, share: sh(e), folder: rel(e).includes('/') ? rel(e).split('/').slice(0, -1).join('/') : '',
         size_bytes: e.size_bytes, modified_at: e.modified_at });
@@ -884,7 +908,7 @@
         toast(every ? 'Removed from Starred.' : list.length === 1 ? `"${list[0].name}" is in Starred now.` : `${list.length} items are in Starred now.`);
         if (found && foundInfo.list === 'starred') showList('starred');
     }
-    // Pinned folders: shortcuts in the side bar, kept in this browser like Starred.
+    // Pinned folders: shortcuts in the side bar, kept like Starred.
     const pinId = (x) => `${x.share}/${x.path || ''}`;
     const readPins = () => readList('pins').filter((x) => (me?.shares || []).some((s) => s.name === x.share));
     const isPinned = (shareName, folder) => readPins().some((x) => pinId(x) === `${shareName}/${folder || ''}`);
@@ -2666,6 +2690,7 @@
         $('signin').hidden = true;
         $('app').hidden = false;
         $('me-name').textContent = me.user;
+        adoptLocalLists();
         showNewUploads(me.new_uploads || 0);
         $('me-avatar').textContent = (me.user || '?').slice(0, 1).toUpperCase();
         $('nas-name').textContent = me.nas_name || '';
