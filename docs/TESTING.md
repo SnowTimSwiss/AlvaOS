@@ -329,6 +329,7 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
 14. Chat with a model that can see (llava, gpt-4o, Gemma 3, Qwen-VL): Picture › a phone photo: it shows small in the box; ask what is on it: the answer describes it; the chat reopens later with the picture. A model that cannot see answers with an error, nothing breaks.
 15. Chat › Add › a PDF invoice and a Word file: they show as chips ("reading…" for a moment); ask "How much is the invoice?": the answer uses the file. A scanned PDF without text says "No text was found".
 16. Calendar › an event in 20 minutes with "15 minutes before": a phone that syncs the calendar (DAVx5 with Etar, or an iPhone) reminds 15 minutes before. Set a reminder on the phone: the Hub's editor shows it.
+17. Settings › AlvaOS Link › Own relay: an `iroh-relay` on a VPS (https://relay.example.org): after Save, "In use now" shows it; the phone on mobile data still reaches the Hub. Empty and Save: the public relay is back.
 9. Backup disk with a folder whose name has a space ("Family Photos"): after the update the next copy is small (it goes on in the folder of before), not a full copy again.
 
 ## 12zzk. Security fixes: sign-in file, two-factor codes, web files

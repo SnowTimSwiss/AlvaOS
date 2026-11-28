@@ -69,7 +69,7 @@ Steps:
 What it needs from you: Windows code signing (else SmartScreen warns at install).
 
 ### AlvaOS Link
-- [ ] An own relay as a setting
+- [x] An own relay as a setting
 - [ ] arm64, if AlvaOS ever ships for ARM (needs the aarch64 build of iroh and an arm64 package)
 
 ### Buddy Backup and not being without the NAS

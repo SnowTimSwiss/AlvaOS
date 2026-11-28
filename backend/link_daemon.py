@@ -88,6 +88,16 @@ def _now() -> float:
 
 # ── State ──────────────────────────────────────────────────────────────────────
 
+RELAY_RE = re.compile(r'^https://[A-Za-z0-9.-]{1,253}(:\d{1,5})?/?$')
+
+
+def relay_problem(url: str) -> str:
+    """'' for an own relay's address that may be used (or '' for none), else why not."""
+    if url and not RELAY_RE.match(url):
+        return 'Give the relay as an https:// address, like https://relay.example.org.'
+    return ''
+
+
 class State:
     """The allowed peers and the settings, in two small files."""
 
@@ -229,8 +239,13 @@ class Link:
         import iroh
         self.iroh = iroh
         preset = iroh.preset_n0_disable_relay() if self.direct_only else iroh.preset_n0()
+        own = str(self.state.config.get('relay') or '')
+        extra: dict[str, Any] = {}
+        if own and not self.direct_only and not relay_problem(own):
+            # An own relay instead of the default ones; devices learn it through discovery.
+            extra['relay_mode'] = iroh.RelayMode.custom_from_urls([own])
         options = iroh.EndpointOptions(preset=preset, secret_key=self.state.secret_key(), alpns=[ALPN],
-                                       bind_addr='127.0.0.1:0' if self.direct_only else None)
+                                       bind_addr='127.0.0.1:0' if self.direct_only else None, **extra)
         self.endpoint = await iroh.Endpoint.bind(options)
         self.tasks.append(asyncio.create_task(self._accept_loop()))
         self.started = True
@@ -534,7 +549,7 @@ class Link:
                           'connected': peer_id in self.connections, 'last_seen': self.seen.get(peer_id)})
         return {'enabled': bool(self.state.config.get('enabled', True)), 'running': self.started,
                 'node_id': self.node_id, 'relay': (addr.relay_url() if addr else None) or '',
-                'peers': peers}
+                'own_relay': str(self.state.config.get('relay') or ''), 'peers': peers}
 
 
 def _http_post(host: str, port: int, path: str, source: str, body: dict[str, Any],
@@ -654,6 +669,16 @@ def control_server(link: Link, loop: asyncio.AbstractEventLoop, token: str,
                                     user=str(body.get('user') or ''))
                 self._send(200, {'ok': True})
             elif self.path == '/config':
+                if isinstance(body, dict) and 'relay' in body:
+                    relay = str(body.get('relay') or '').strip()
+                    problem = relay_problem(relay)
+                    if problem:
+                        self._send(400, {'error': problem})
+                        return
+                    link.state.config['relay'] = relay
+                    link.state.save()
+                    if link.started:                # takes effect with a fresh endpoint
+                        self._run(_restart(link))
                 if isinstance(body, dict) and 'enabled' in body:
                     link.state.config['enabled'] = bool(body['enabled'])
                     link.state.save()
@@ -670,6 +695,11 @@ def control_server(link: Link, loop: asyncio.AbstractEventLoop, token: str,
 
 async def _nothing() -> None:
     return None
+
+
+async def _restart(link: 'Link') -> None:
+    await link.stop()
+    await link.start()
 
 
 async def run() -> None:
