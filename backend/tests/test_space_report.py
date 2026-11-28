@@ -90,3 +90,18 @@ def test_du_is_limited_to_data_directories():
         except p.PolicyError:
             continue
         raise AssertionError(argv)
+
+
+def test_a_thread_that_cannot_start_does_not_block_later_scans(monkeypatch):
+    scanner = sr.SpaceScanner(Runner(), list)
+
+    class Broken:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(sr.threading, "Thread", Broken)
+    assert scanner.start("u1", MOUNT)[0] is False
+    assert scanner._running is None

@@ -109,15 +109,6 @@ def _existing_probe_path(path):
     if not _is_safe_path(target):
         return '/'
     probe = os.path.realpath(target)
-    # Security: verify realpath is still under allowed roots
-    allowed_roots = ['/mnt/', '/var/lib/alvaos/', '/tmp/', '/home/', '/']
-    probe_allowed = False
-    for root in allowed_roots:
-        if probe.startswith(root) or probe == root.rstrip('/'):
-            probe_allowed = True
-            break
-    if not probe_allowed:
-        return '/'
     while probe != '/' and not os.path.exists(probe):
         next_probe = os.path.dirname(probe)
         if next_probe == probe:

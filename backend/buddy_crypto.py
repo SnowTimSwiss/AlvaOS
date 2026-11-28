@@ -12,7 +12,7 @@ Goals:
   Chunk order and the end of the stream are authenticated, so reordering,
   dropping or truncating chunks is detected.
 
-Header (72 bytes, also the associated data of every chunk):
+Header (71 bytes, also the associated data of every chunk):
 
     magic         8   b"ALVAENC2"
     kdf           1   1 = scrypt
@@ -96,7 +96,9 @@ def derive_master_key(passphrase: str, kdf_salt: bytes, log2_n: int = DEFAULT_LO
 
     if not passphrase:
         raise BuddyCryptoError("Encryption password is empty")
-    if not (10 <= log2_n <= 22 and 1 <= r <= 32 and 1 <= p <= 16):
+    # Parameters come from untrusted stream headers: never allow more than
+    # AlvaOS itself writes, or a crafted header could demand gigabytes.
+    if not (10 <= log2_n <= DEFAULT_LOG2_N and 1 <= r <= DEFAULT_R and 1 <= p <= DEFAULT_P):
         raise BuddyCryptoError("Unsupported key derivation parameters")
     kdf = Scrypt(salt=kdf_salt, length=32, n=2 ** log2_n, r=r, p=p)
     return kdf.derive(passphrase.encode("utf-8"))

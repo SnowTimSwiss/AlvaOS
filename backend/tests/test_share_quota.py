@@ -25,7 +25,7 @@ def test_qgroup_output_is_read_old_and_new():
 
 @pytest.mark.parametrize("value, limit, problem", [
     (None, None, ""), ("", None, ""), (0, None, ""), (100, 100 * q.GB, ""), ("2.5", int(2.5 * q.GB), ""),
-    ("0.5", None, "at least 1 GB"), ("lots", None, "in GB"), (10 ** 9, None, "at least"),
+    ("0.5", None, "at least 1 GB"), ("lots", None, "in GB"), ("nan", None, "at least"), (float("inf"), None, "at least"), (10 ** 9, None, "at least"),
 ])
 def test_limits_are_given_in_gb(value, limit, problem):
     got, message = q.limit_from_gb(value)
