@@ -580,7 +580,7 @@
                 const thumb = THUMB.test(e.name)
                     ? `<div class="thumb${k === 'video' ? ' vid' : ''}"><img loading="lazy" decoding="async" alt="" src="${thumbSrc(e)}" data-fallback="${k}"></div>`
                     : `<div class="thumb icon kind-${k}">${icon(k === 'folder' ? 'folder-fill' : k)}</div>`;
-                return `<div class="tile" data-i="${i}" title="${esc(found ? rel(e) : e.name)}" draggable="${access() === 'write'}">${thumb}<div class="name">${esc(e.name)}</div>${found ? `<div class="where">${esc(searchAll ? where(e) : where(e).split(' › ').pop())}</div>` : ''}
+                return `<div class="tile" data-i="${i}" title="${esc(found ? (e.snippet ? `${rel(e)}\n${e.snippet}` : rel(e)) : e.name)}" draggable="${access() === 'write'}">${thumb}<div class="name">${esc(e.name)}</div>${found ? `<div class="where">${esc(searchAll ? where(e) : where(e).split(' › ').pop())}</div>` : ''}
                     <button type="button" class="more" data-more="${i}" aria-label="More for ${esc(e.name)}">${icon('more')}</button></div>`;
             }).join('');
         } else {
