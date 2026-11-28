@@ -73,6 +73,7 @@ What it needs from you: Windows code signing (else SmartScreen warns at install)
 
 ### Buddy Backup and not being without the NAS
 - [ ] A *Take over* button: bring up the shares, the Hub and the people from the buddy's copy (a warm standby you start yourself, not automatic failover)
+- [x] Automatic sends on each buddy's schedule; none while this NAS is on battery
 - [ ] Tell the buddy when the power is out (UPS), so it can hold off a backup
 
 ### Virtual machines
