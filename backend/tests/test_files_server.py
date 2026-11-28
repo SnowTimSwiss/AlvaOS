@@ -780,3 +780,35 @@ def test_recent_and_starred_follow_the_person_to_every_device(client, monkeypatc
     assert client.put("/api/lists/other", json={"items": []}, headers=H).status_code == 400
     sign_in(client, "ben", "ben-pass")
     assert client.get("/api/me").get_json()["lists"]["starred"] == []
+
+
+def test_a_link_can_be_downloaded_a_set_number_of_times_and_counts_opens(client, monkeypatch):
+    monkeypatch.setattr(files_manager, "file_size", lambda path, user=None: 4)
+    monkeypatch.setattr(files_manager, "open_stream", lambda path, part=None, user=None: (iter([b"data"]), ""))
+    sign_in(client, "anna", "anna-pass")
+    bad = client.post("/api/links", json={"share": "Family", "path": "a.pdf", "max_downloads": 3}, headers=H)
+    assert bad.status_code == 400
+    made = client.post("/api/links", json={"share": "Family", "path": "a.pdf", "max_downloads": 1},
+                       headers=H).get_json()
+    token = made["url"].split("/")[-1]
+    visitor = fs.app.test_client()
+    assert visitor.get(f"/api/public/{token}").get_json()["downloads_left"] == 1
+    # a later part of the file (a video skipping ahead) does not count
+    assert visitor.get(f"/api/public/{token}/file", headers={"Range": "bytes=2-3"}).status_code == 206
+    assert visitor.get(f"/api/public/{token}/file").data == b"data"
+    assert visitor.get(f"/api/public/{token}/file").status_code == 410
+    assert visitor.get(f"/api/public/{token}").status_code == 410
+    listed = client.get("/api/links").get_json()["links"][0]
+    assert listed["downloads"] == 1 and listed["max_downloads"] == 1 and listed["opens"] == 1
+
+
+def test_end_all_my_links_removes_only_my_own(client):
+    sign_in(client, "ben", "ben-pass")
+    bens = client.post("/api/links", json={"share": "Family", "path": "b.pdf"}, headers=H).get_json()
+    sign_in(client, "anna", "anna-pass")
+    for name in ("a.pdf", "c.pdf"):
+        client.post("/api/links", json={"share": "Family", "path": name}, headers=H)
+    assert client.post("/api/links/end-all").status_code == 403          # needs the page's header
+    assert client.post("/api/links/end-all", headers=H).get_json()["removed"] == 2
+    visitor = fs.app.test_client()
+    assert visitor.get(f"/api/public/{bens['url'].split('/')[-1]}").status_code == 200

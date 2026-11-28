@@ -1801,6 +1801,7 @@ LINKS_FILE = os.path.join(STATE_DIR, 'files_links.json')
 SECRET_FILE = os.path.join(STATE_DIR, 'files_secret')
 LINK_DAYS = (0, 1, 7, 30, 90)
 DROP_LIMITS_GB = (0, 1, 5, 20, 100)   # how much an upload link takes in all; 0 = up to the share's space
+DOWNLOAD_LIMITS = (0, 1, 5, 10, 50)   # how often a view link may be downloaded; 0 = no limit
 
 
 def _secret() -> bytes:
@@ -1839,6 +1840,8 @@ def _public_link(link: dict[str, Any], token: str) -> dict[str, Any]:
             'max_bytes': link.get('max_bytes'), 'received': link.get('received', 0), 'owner': link['owner'],
             'new_files': int(link.get('new_files') or 0), 'last_upload': link.get('last_upload'),
             'created_at': link['created_at'], 'expires_at': link.get('expires_at'),
+            'opens': int(link.get('opens') or 0), 'last_opened': link.get('last_opened'),
+            'downloads': int(link.get('downloads') or 0), 'max_downloads': link.get('max_downloads'),
             'has_password': bool(link.get('password'))}
 
 
@@ -1876,10 +1879,17 @@ def create_link():
         max_gb = -1
     if max_gb not in DROP_LIMITS_GB:
         return jsonify({'error': 'Choose how much people may upload.'}), 400
+    try:
+        max_downloads = int(data.get('max_downloads') or 0) if mode == 'view' else 0
+    except (TypeError, ValueError):
+        max_downloads = -1
+    if max_downloads not in DOWNLOAD_LIMITS:
+        return jsonify({'error': 'Choose how often the link may be downloaded.'}), 400
     from password_utils import hash_password
     token = secrets.token_urlsafe(18)
     link = {'id': secrets.token_hex(6), 'share': share['name'], 'path': rel, 'name': os.path.basename(rel),
             'kind': kind, 'mode': mode, 'max_bytes': max_gb * 1024 ** 3 if max_gb else None, 'received': 0,
+            'max_downloads': max_downloads or None, 'downloads': 0, 'opens': 0,
             'owner': session['user'], 'role': session['role'], 'created_at': _now().isoformat(),
             'expires_at': (_now() + timedelta(days=days)).isoformat() if days else None,
             'password': hash_password(password) if password else None}
@@ -1937,6 +1947,54 @@ def delete_link(link_id):
     return jsonify({'success': True})
 
 
+@app.post('/api/links/end-all')
+def end_all_links():
+    """Remove every link this person made (an admin's too: only their own)."""
+    session, refused = need_session()
+    if refused:
+        return refused
+    with _lock:
+        links = _load_links()
+        mine = [k for k, v in links.items() if v.get('owner') == session['user']]
+        for token in mine:
+            del links[token]
+        if mine:
+            _save_links(links)
+    return jsonify({'success': True, 'removed': len(mine)})
+
+
+def _used_up(link: dict[str, Any]) -> bool:
+    limit = link.get('max_downloads')
+    return bool(limit) and int(link.get('downloads') or 0) >= int(limit)
+
+
+def _take_download(token: str) -> bool:
+    """Count one download of a view link; False when it may not be downloaded any more."""
+    with _lock:
+        links = _load_links()
+        link = links.get(token)
+        if not link or _used_up(link):
+            return False
+        link['downloads'] = int(link.get('downloads') or 0) + 1
+        _save_links(links)
+    return True
+
+
+def _count_open(token: str) -> None:
+    with _lock:
+        links = _load_links()
+        if token in links:
+            links[token]['opens'] = int(links[token].get('opens') or 0) + 1
+            links[token]['last_opened'] = datetime.now(UTC).isoformat(timespec='seconds')
+            _save_links(links)
+
+
+def _close(stream: Any) -> None:
+    close = getattr(stream, 'close', None)
+    if close:
+        close()
+
+
 def _unlock_value(token: str) -> str:
     import hmac
     return hmac.new(_secret(), token.encode(), hashlib.sha256).hexdigest()
@@ -1956,6 +2014,9 @@ def opened_link(token: str, upload: bool = False):
             return link, None, None, (jsonify({'error': 'This link needs a password.', 'needs_password': True}), 401)
     if upload != (link.get('mode') == 'upload'):
         return None, None, None, (jsonify({'error': 'This link does not allow that.'}), 403)
+    if _used_up(link):
+        return None, None, None, (jsonify({'error': 'This link has been downloaded as often as it may. '
+                                                    'Ask the person who sent it for a new one.'}), 410)
     owner = {'user': link['owner'], 'role': link.get('role', 'user')}
     share = shares_for(owner).get(link['share'])
     if not share or (upload and share['access'] != 'write'):
@@ -1984,7 +2045,9 @@ def public_info(token):
     if bad:
         return bad
     room = None if not link.get('max_bytes') else max(0, int(link['max_bytes']) - int(link.get('received') or 0))
-    return jsonify({'name': link['name'], 'kind': link['kind'], 'mode': link.get('mode', 'view'), 'room_bytes': room,
+    _count_open(token)
+    left = None if not link.get('max_downloads') else max(0, int(link['max_downloads']) - int(link.get('downloads') or 0))
+    return jsonify({'downloads_left': left, 'name': link['name'], 'kind': link['kind'], 'mode': link.get('mode', 'view'), 'room_bytes': room,
                     'owner': link['owner'],
                     'expires_at': link.get('expires_at'), 'nas_name': socket.gethostname().split('.')[0]})
 
@@ -2038,6 +2101,10 @@ def _public_stream(token: str, inline: bool):
     stream, error = files_manager.open_stream(path, part=part, user=owner)
     if stream is None:
         return jsonify({'error': error or 'The file could not be read.'}), 404
+    # A video or a resumed download asks again for later parts: only a read from the start counts.
+    if (not part or part[0] == 0) and not _take_download(token):
+        _close(stream)
+        return jsonify({'error': 'This link has been downloaded as often as it may.'}), 410
     mime, shown_inline = files_manager.content_type(name, inline)
     headers = {
         'Content-Disposition': f"{'inline' if shown_inline else 'attachment'}; filename*=UTF-8''{quote(name)}",
@@ -2082,6 +2149,9 @@ def public_zip(token):
     stream, error = files_manager.open_zip(path, user=owner)
     if stream is None:
         return jsonify({'error': error or 'This folder could not be read.'}), 404
+    if not _take_download(token):
+        _close(stream)
+        return jsonify({'error': 'This link has been downloaded as often as it may.'}), 410
     return _zip_response(stream, os.path.basename(rel) if rel else link['name'])
 
 

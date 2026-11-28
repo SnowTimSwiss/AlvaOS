@@ -1380,6 +1380,9 @@
                 <option value="0">As much as the folder has room for</option><option value="1">Up to 1 GB in all</option>
                 <option value="5" selected>Up to 5 GB in all</option><option value="20">Up to 20 GB in all</option><option value="100">Up to 100 GB in all</option></select></label>` : ''}
             <p id="ln-what">Anyone with the link can ${entry.type === 'folder' ? 'look at and download what is in this folder' : 'look at and download this file'}. They cannot change anything.</p>
+            <label class="field" id="ln-dl-field">It can be downloaded<select id="ln-dl" class="sel">
+                <option value="0" selected>As often as people like</option><option value="1">Once</option><option value="5">5 times</option>
+                <option value="10">10 times</option><option value="50">50 times</option></select></label>
             <label class="field">Works for<select id="ln-days" class="sel">
                 <option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option>
                 <option value="90">90 days</option><option value="0">Until I remove it</option></select></label>
@@ -1391,6 +1394,7 @@
         wrap.querySelector('[data-cancel]').onclick = close;
         $('ln-mode')?.addEventListener('change', () => {
             $('ln-max-field').hidden = $('ln-mode').value !== 'upload';
+            $('ln-dl-field').hidden = $('ln-mode').value === 'upload';
             $('ln-what').textContent = $('ln-mode').value === 'upload'
                 ? 'Anyone with the link can add files to this folder. They cannot see, open or change what is in it; files with the same name are kept side by side.'
                 : 'Anyone with the link can look at and download what is in this folder. They cannot change anything.';
@@ -1398,10 +1402,10 @@
         wrap.querySelector('form').onsubmit = async (e) => {
             e.preventDefault();
             try {
-                const link = await api('links', { method: 'POST', json: { share: sh(entry), path: rel(entry), kind: entry.type, mode: $('ln-mode')?.value || 'view', max_gb: Number($('ln-max')?.value || 0), days: Number($('ln-days').value), password: $('ln-pass').value } });
+                const link = await api('links', { method: 'POST', json: { share: sh(entry), path: rel(entry), kind: entry.type, mode: $('ln-mode')?.value || 'view', max_gb: Number($('ln-max')?.value || 0), max_downloads: Number($('ln-dl').value), days: Number($('ln-days').value), password: $('ln-pass').value } });
                 const url = fullUrl(link.url);
                 wrap.innerHTML = `<div class="dialog"><h2>Link ready</h2>
-                    <p>${link.expires_at ? `Works until ${esc(when(link.expires_at))}` : 'Works until you remove it'}${link.has_password ? ', with a password' : ''}. You find it again under Shared links.</p>
+                    <p>${link.expires_at ? `Works until ${esc(when(link.expires_at))}` : 'Works until you remove it'}${link.has_password ? ', with a password' : ''}${link.max_downloads ? `, ${link.max_downloads === 1 ? 'for one download' : `for ${link.max_downloads} downloads`}` : ''}. You find it again under Shared links.</p>
                     <div class="linkbox"><input readonly value="${esc(url)}" id="ln-url"><button type="button" class="btn primary" id="ln-copy">${icon('copy')}Copy</button></div>
                     <div class="actions"><button type="button" class="btn" data-done>Done</button></div></div>`;
                 $('ln-url').select();
@@ -1877,6 +1881,12 @@
         badge.title = n ? 'Files that people put into your upload links' : '';
     }
 
+    function linkUse(l) {
+        const opened = l.opens ? `opened ${l.opens === 1 ? 'once' : `${l.opens} times`}${l.last_opened ? `, last ${ago(l.last_opened)}` : ''}` : 'not opened yet';
+        const dl = l.max_downloads ? `${l.downloads || 0} of ${l.max_downloads} downloads` : l.downloads ? `${l.downloads} download${l.downloads === 1 ? '' : 's'}` : '';
+        return [opened, dl].filter(Boolean).join(' · ');
+    }
+
     $('links-nav').addEventListener('click', async () => {
         closeSide();
         const wrap = $('dialog');
@@ -1887,10 +1897,18 @@
             try { links = (await api('links')).links || []; } catch (err) { error = err.message; }
             wrap.innerHTML = `<div class="dialog wide"><h2>Shared links</h2><p>Links you made. Anyone with a link can open what it points to until it expires or you remove it.</p>
                 <div class="trash-list">${error ? esc(error) : links.length ? links.map((l) => `<div class="trash-row"><div><strong>${icon(l.kind === 'folder' ? 'folder' : 'file')} ${esc(l.name)}</strong>
-                <small>${l.new_files ? `<strong>${l.new_files} new ${l.new_files === 1 ? 'file' : 'files'}</strong> · ` : ''}${l.mode === 'upload' ? `Upload only${l.max_bytes ? ` (${bytes(l.received || 0)} of ${bytes(l.max_bytes)})` : l.received ? ` (${bytes(l.received)} received)` : ''} · ` : ''}${esc([l.share, ...l.path.split('/').slice(0, -1)].join(' › '))} · ${l.expires_at ? `until ${esc(when(l.expires_at))}` : 'no end date'}${l.has_password ? ' · password' : ''}${me?.role === 'admin' && l.owner !== me.user ? ` · by ${esc(l.owner)}` : ''}</small></div>
+                <small>${l.new_files ? `<strong>${l.new_files} new ${l.new_files === 1 ? 'file' : 'files'}</strong> · ` : ''}${l.mode === 'upload' ? `Upload only${l.max_bytes ? ` (${bytes(l.received || 0)} of ${bytes(l.max_bytes)})` : l.received ? ` (${bytes(l.received)} received)` : ''} · ` : ''}${esc([l.share, ...l.path.split('/').slice(0, -1)].join(' › '))} · ${l.expires_at ? `until ${esc(when(l.expires_at))}` : 'no end date'}${l.has_password ? ' · password' : ''}${l.mode !== 'upload' ? ` · ${linkUse(l)}` : ''}${me?.role === 'admin' && l.owner !== me.user ? ` · by ${esc(l.owner)}` : ''}</small></div>
                 <div style="display:flex;gap:6px"><button type="button" class="btn" data-copy="${esc(l.url)}">${icon('copy')}<span class="hide-phone">Copy</span></button><button type="button" class="btn danger" data-del="${esc(l.id)}">Remove</button></div></div>`).join('') : '<div class="empty" style="padding:30px 0">No shared links yet. Right-click a file or folder and choose "Share link".</div>'}</div>
-                <div class="actions"><button type="button" class="btn primary" data-close>Done</button></div></div>`;
+                <div class="actions">${links.some((l) => l.owner === me?.user) ? '<button type="button" class="btn danger" data-end-all>End all my links</button>' : ''}<button type="button" class="btn primary" data-close>Done</button></div></div>`;
             wrap.querySelector('[data-close]').onclick = () => { wrap.hidden = true; wrap.innerHTML = ''; };
+            const endAll = wrap.querySelector('[data-end-all]');
+            if (endAll) endAll.onclick = async () => {
+                const n = links.filter((l) => l.owner === me?.user).length;
+                if (!await ask({ title: 'End all your links?', text: `${n === 1 ? 'Your link stops' : `All ${n} of your links stop`} working at once, upload links too. Nothing in your files changes.`, okLabel: 'End all', danger: true })) { wrap.hidden = false; paint(); return; }
+                wrap.hidden = false;
+                try { const res = await api('links/end-all', { method: 'POST' }); toast(res.removed === 1 ? 'Your link does not work any more.' : `${res.removed} links do not work any more.`); } catch (err) { toast(err.message, 'error'); }
+                paint();
+            };
             if (links.some((l) => l.new_files)) { api('links/seen', { method: 'POST' }).then(() => showNewUploads(0), () => {}); }
             wrap.querySelectorAll('[data-copy]').forEach((b) => { b.onclick = () => copy(fullUrl(b.dataset.copy)); });
             wrap.querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => {

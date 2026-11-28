@@ -198,7 +198,7 @@
             return;
         }
         $('pub-name').textContent = info.name;
-        $('pub-by').textContent = `Shared by ${info.owner}${info.nas_name ? ` from ${info.nas_name}` : ''}${info.expires_at ? ` · until ${new Date(info.expires_at).toLocaleDateString()}` : ''}`;
+        $('pub-by').textContent = `Shared by ${info.owner}${info.nas_name ? ` from ${info.nas_name}` : ''}${info.expires_at ? ` · until ${new Date(info.expires_at).toLocaleDateString()}` : ''}${info.downloads_left != null ? ` · ${info.downloads_left === 1 ? 'can be downloaded once more' : `can be downloaded ${info.downloads_left} more times`}` : ''}`;
         document.title = `${info.name} · shared with you`;
         if (info.mode === 'upload') { document.title = `Send files to ${info.owner}`; showDrop(); return; }
         if (info.kind === 'folder') showFolder(); else showFile();
