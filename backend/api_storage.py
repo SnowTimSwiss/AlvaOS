@@ -20,7 +20,6 @@ from common import (
     CMD, run_sudo_command, build_privileged_cmd, format_bytes_gib,
 )
 from auth_manager import (
-    _get_current_session,
     require_auth, require_csrf_token,
 )
 from shares_manager import load_shares_state
@@ -372,13 +371,7 @@ def manage_pools():
             STORAGE_CACHE['pools'] = {'data': pools, 'expires': current_time + CACHE_TTL}
         return jsonify({'pools': _mark_backup_disk(pools)})
 
-    # CSRF required for state-changing operations
-    session = _get_current_session()
-    csrf_token = request.headers.get('X-CSRF-Token', '').strip()
-    if not csrf_token or csrf_token != (session or {}).get('csrf_token', ''):
-        return jsonify({'error': 'CSRF token missing or invalid'}), 403
-
-    elif request.method == 'POST':
+    if request.method == 'POST':
         data = request.get_json(silent=True)
 
         if not isinstance(data, dict) or not data:
@@ -697,7 +690,6 @@ def manage_subvolumes(pool_id):
 
         try:
             if platform.system() == 'Linux' and mount_point:
-                # Use run_sudo_command instead of direct subprocess.run with 'sudo -n' string
                 res, err = run_sudo_command([CMD['BTRFS'], 'subvolume', 'list', mount_point], timeout=5)
 
                 if res and res.returncode == 0:
@@ -1302,7 +1294,6 @@ def replace_pool_disk(pool_id):
                     'message': f'Replacing {old} with {target}. The pool stays usable; this can take hours.'})
 
 
-# ============================================================================
 @bp.route('/api/v1/storage/available-paths', methods=['GET'])
 @require_auth
 def get_available_paths():

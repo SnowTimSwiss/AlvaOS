@@ -151,7 +151,3 @@ def save_update_settings():
     }
     saved = update_manager.save_settings(settings)
     return jsonify(saved)
-
-# ============================================================================
-# STORAGE MANAGEMENT ENDPOINTS (v0.2.0)
-# ============================================================================

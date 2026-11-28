@@ -206,6 +206,8 @@ class Link:
         self.local_ports = local_ports or dict(LOCAL_PORTS)
         self.direct_only = direct_only          # tests: no relay, loopback only
         self.hints: dict[str, list[str]] = hints or {}
+        self.embed_ports_file = EMBED_PORTS_FILE
+        self._embed_cache: tuple[float, set] | None = None
         self.endpoint: Any = None
         self.iroh: Any = None
         self.tasks: list[asyncio.Task] = []
@@ -301,11 +303,11 @@ class Link:
     def _embed_ports(self) -> set:
         """The proxy ports apps may be reached on (read again every few seconds)."""
         now = time.monotonic()
-        cached = getattr(self, '_embed_cache', None)
+        cached = self._embed_cache
         if cached and now - cached[0] < 3:
             return cached[1]
         try:
-            with open(getattr(self, 'embed_ports_file', EMBED_PORTS_FILE)) as f:
+            with open(self.embed_ports_file) as f:
                 data = json.load(f)
             ports = {int(p) for p in data.get('ports', []) if isinstance(p, int) and 1024 < p <= 65535}
         except (OSError, ValueError, AttributeError):

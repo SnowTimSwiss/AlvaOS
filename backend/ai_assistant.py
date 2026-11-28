@@ -9,7 +9,6 @@ at the "ask" level it only proposes changes, which run after the person
 confirms them.
 """
 
-import ipaddress
 import json
 import math
 import os
@@ -18,7 +17,7 @@ from urllib.parse import urlsplit
 from collections.abc import Iterator
 from typing import Any, Callable
 
-from common import ensure_directories
+from common import ensure_directories, is_private_host
 
 SETTINGS_FILE = '/var/lib/alvaos/ai.json'
 MAX_ROUNDS = 6
@@ -627,20 +626,11 @@ def check_url(url: str) -> bool:
     return bool(re.match(r'^https?://[A-Za-z0-9.\-\[\]:]+(/[A-Za-z0-9._~/-]*)?$', url or ''))
 
 
-def _private_host(host: str) -> bool:
-    """A device on this network or this machine: an IP in a private range, or a name that is local."""
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return '.' not in host or host.endswith(('.local', '.lan', '.home.arpa', '.internal'))
-    return ip.is_private or ip.is_loopback or ip.is_link_local
-
-
 def key_problem(conn: dict[str, Any]) -> str:
     """Why the key of this connection must not be sent, or ''. Over plain http a key is readable on
     the way, which is fine inside the home network (Ollama, LM Studio) but not across the internet."""
     url = str(conn.get('base_url') or '')
-    if conn.get('api_key') and url.startswith('http://') and not _private_host(urlsplit(url).hostname or ''):
+    if conn.get('api_key') and url.startswith('http://') and not is_private_host(urlsplit(url).hostname or ''):
         return (f'{conn.get("name") or "This service"}: an API key must not be sent over http:// across the internet; '
                 'use an https:// address.')
     return ''

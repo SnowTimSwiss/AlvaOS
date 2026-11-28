@@ -257,11 +257,12 @@ class NutUps:
         error = ''
         try:
             if not self.installed():
-                res, err = self.run([CMD['APT_GET'], 'update'], timeout=600)
+                _, update_err = self.run([CMD['APT_GET'], 'update'], timeout=600)
                 res, err = self.run([CMD['APT_GET'], '-y', 'install'] + PACKAGES, timeout=1800,
                                     extra_env={'DEBIAN_FRONTEND': 'noninteractive'})
                 if err or not res or res.returncode != 0:
-                    raise RuntimeError('NUT could not be installed. Check the updates page, then try again.')
+                    refresh = f' The package lists could not be refreshed: {update_err}.' if update_err else ''
+                    raise RuntimeError(f'NUT could not be installed.{refresh} Check the updates page, then try again.')
             with _lock:
                 _job['step'] = 'Starting'
             password = self.settings().get('password') or secrets.token_hex(16)

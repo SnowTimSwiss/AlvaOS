@@ -281,3 +281,13 @@ def _read_cpu_temperature_c():
     except Exception as e:  # noqa: BLE001 - temperature is optional, a sensor failure only prints a warning
         print(f"Warning: Failed to read CPU temperature: {e}")
     return None
+
+
+def is_private_host(host: str) -> bool:
+    """A device on this network or this machine: an IP in a private range, or a name that is local."""
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return '.' not in host or host.endswith(('.local', '.lan', '.home.arpa', '.internal'))
+    return ip.is_private or ip.is_loopback or ip.is_link_local

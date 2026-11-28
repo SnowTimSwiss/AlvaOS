@@ -125,6 +125,8 @@ def check_config(raw: Any, root: str = DATA_ROOT, store: str | None = None) -> d
         iso = clean_path(iso, root)
         if not iso.lower().endswith('.iso'):
             raise VmError('The installer has to be an .iso file.')
+        if os.path.islink(iso):
+            raise VmError('The installer has to be the file itself, not a link to another file.')
         if store is not None and not iso.startswith(os.path.join(store, ISO_FOLDER) + '/'):
             raise VmError(f'Put the installer in the folder "{ISO_FOLDER}" of the VMs shared folder.')
     ports = []
@@ -174,9 +176,9 @@ def check_config(raw: Any, root: str = DATA_ROOT, store: str | None = None) -> d
         'iso': iso, 'autostart': bool(raw.get('autostart')),
         'slot': _int(raw.get('slot', 0), 0, 99, 'The screen number'),
         'ports': ports,
-        # Since 2026-10-07: a second disk, a second CD (drivers), fast virtio
-        # devices for Windows once its drivers are in, the home network,
-        # USB devices, a graphics card, and a lower priority.
+        # A second disk, a second CD (drivers), fast virtio devices for Windows
+        # once its drivers are in, the home network, USB devices, a graphics
+        # card, and a lower priority.
         'data_gb': _int(raw.get('data_gb', 0), 0, 65536, 'The second disk'),
         'iso2': iso2, 'fast': bool(raw.get('fast')), 'network': network, 'usb': usb, 'gpu': gpu,
         'priority': priority,

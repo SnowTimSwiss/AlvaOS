@@ -10,7 +10,7 @@ import hashlib
 import os
 import re
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 import requests
@@ -274,9 +274,10 @@ class AppStore:
                 for volume_spec in service_config['volumes']:
                     if ':' in str(volume_spec):
                         parts = str(volume_spec).split(':')
-                        container_path = parts[-1]
+                        container_path = parts[1]   # the last part can be a mode like ro
                         if container_path in volume_mappings:
-                            new_volumes.append(f"{volume_mappings[container_path]}:{container_path}")
+                            mode = ''.join(f':{p}' for p in parts[2:])
+                            new_volumes.append(f"{volume_mappings[container_path]}:{container_path}{mode}")
                         else:
                             new_volumes.append(volume_spec)
                     else:
@@ -718,7 +719,7 @@ class AppStore:
                 'update_available': None,
                 'update_status': 'unknown',
                 'update_source': 'registry',
-                'update_checked_at': datetime.utcnow().isoformat() + 'Z',
+                'update_checked_at': datetime.now(UTC).isoformat().replace('+00:00', 'Z'),
                 'checked_at_ts': time.time(),
                 'images': []
             }
@@ -778,7 +779,7 @@ class AppStore:
             'update_available': True if any_update_available else (False if any_known else None),
             'update_status': update_status,
             'update_source': 'registry',
-            'update_checked_at': datetime.utcnow().isoformat() + 'Z',
+            'update_checked_at': datetime.now(UTC).isoformat().replace('+00:00', 'Z'),
             'checked_at_ts': checked_at_ts,
             'images': image_results
         }
@@ -903,30 +904,32 @@ class AppStore:
             return False, f"App '{app_id}' is already installed"
 
         # Check if any app operation is already in progress
-        op_active, active_app_id = self._is_operation_in_progress()
-        if op_active:
-            if active_app_id:
-                return False, f"Operation for '{active_app_id}' is already in progress"
-            return False, "Another app operation is already in progress"
-
-        import threading
-        thread = threading.Thread(
-            target=self._install_app_worker,
-            args=(app_id, pool_path, parent_subvolume, port_mappings, volume_mappings, environment_vars)
-        )
-        thread.daemon = True
-
-        # Reset memory status for new install
+        # Checking and claiming happen under one lock, so two requests cannot both start.
         with self._status_lock:
-            self._active_install_status = {
-                "app_id": app_id,
-                "action": "install",
-                "status": "starting",
-                "progress": 0,
-                "message": "Initializing...",
-                "logs": [],
-                "updated_at": datetime.now().isoformat()
-            }
+            op_active, active_app_id = self._is_operation_in_progress()
+            if op_active:
+                if active_app_id:
+                    return False, f"Operation for '{active_app_id}' is already in progress"
+                return False, "Another app operation is already in progress"
+
+            import threading
+            thread = threading.Thread(
+                target=self._install_app_worker,
+                args=(app_id, pool_path, parent_subvolume, port_mappings, volume_mappings, environment_vars)
+            )
+            thread.daemon = True
+
+            # Reset memory status for new install
+            with self._status_lock:
+                self._active_install_status = {
+                    "app_id": app_id,
+                    "action": "install",
+                    "status": "starting",
+                    "progress": 0,
+                    "message": "Initializing...",
+                    "logs": [],
+                    "updated_at": datetime.now().isoformat()
+                }
         self._update_install_status(app_id, "starting", 0, "Initializing...", [], force_write=True, action="install")
 
         thread.start()
@@ -969,35 +972,37 @@ class AppStore:
         if resolved_app_id in apps_state:
             return False, f"App '{resolved_app_id}' is already installed", None
 
-        op_active, active_app_id = self._is_operation_in_progress()
-        if op_active:
-            if active_app_id:
-                return False, f"Operation for '{active_app_id}' is already in progress", None
-            return False, "Another app operation is already in progress", None
-
-        import threading
-        thread = threading.Thread(
-            target=self._install_compose_app_worker,
-            args=(
-                resolved_app_id,
-                display_name,
-                pool_path,
-                parent_subvolume,
-                copy.deepcopy(compose_config)
-            )
-        )
-        thread.daemon = True
-
+        # Checking and claiming happen under one lock, so two requests cannot both start.
         with self._status_lock:
-            self._active_install_status = {
-                "app_id": resolved_app_id,
-                "action": "install",
-                "status": "starting",
-                "progress": 0,
-                "message": "Initializing...",
-                "logs": [],
-                "updated_at": datetime.now().isoformat()
-            }
+            op_active, active_app_id = self._is_operation_in_progress()
+            if op_active:
+                if active_app_id:
+                    return False, f"Operation for '{active_app_id}' is already in progress", None
+                return False, "Another app operation is already in progress", None
+
+            import threading
+            thread = threading.Thread(
+                target=self._install_compose_app_worker,
+                args=(
+                    resolved_app_id,
+                    display_name,
+                    pool_path,
+                    parent_subvolume,
+                    copy.deepcopy(compose_config)
+                )
+            )
+            thread.daemon = True
+
+            with self._status_lock:
+                self._active_install_status = {
+                    "app_id": resolved_app_id,
+                    "action": "install",
+                    "status": "starting",
+                    "progress": 0,
+                    "message": "Initializing...",
+                    "logs": [],
+                    "updated_at": datetime.now().isoformat()
+                }
         self._update_install_status(
             resolved_app_id,
             "starting",

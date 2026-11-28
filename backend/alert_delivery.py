@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from email.message import EmailMessage
 from typing import Any, Callable
 
-from common import _now_iso, ensure_directories
+from common import _now_iso, ensure_directories, is_private_host
 
 DELIVERY_FILE = '/var/lib/alvaos/alert_delivery.json'
 CHECK_INTERVAL_SECONDS = 300
@@ -147,6 +147,10 @@ def send_email(email: dict[str, Any], subject: str, body: str,
     msg['From'] = email.get('sender') or email.get('username') or email['recipient']
     msg['To'] = email['recipient']
     msg.set_content(body)
+    if (email['security'] == 'none' and email.get('username') and email.get('password')
+            and not is_private_host(str(email['host']))):
+        return False, ('The password would be sent unencrypted across the internet. '
+                       'Choose SSL or STARTTLS for this mail server.')
     try:
         context = ssl.create_default_context()
         if email['security'] == 'ssl':
