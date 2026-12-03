@@ -406,3 +406,93 @@ def test_a_saved_key_is_only_used_for_the_saved_address():
     assert elsewhere["api_key"] == ""
     typed = api_ai._draft({"connection": {"id": saved["id"], "base_url": "http://evil.example/v1", "api_key": "new"}}, settings)
     assert typed["api_key"] == "new"
+
+
+def test_the_admin_can_limit_messages_per_person_and_day(store, monkeypatch):
+    sent = chat_ready(store, monkeypatch)
+    assert hub_apps.save({"apps": {"chat": {"daily_limit": -1}}}, ["anna", "ben"])[0] is None
+    hub_apps.save({"apps": {"chat": {"daily_limit": 2}}}, ["anna", "ben"])
+    say(store, message="one", model="home/llama3.1")
+    say(store, message="two", model="home/llama3.1", private=True)          # private chats count too
+    third = store.post("/api/chat/send", json={"message": "three", "model": "home/llama3.1"}, headers=H)
+    assert third.status_code == 429 and third.get_json()["limit_reached"] is True and len(sent) == 2
+    assert store.get("/api/chat").get_json()["limit"] == {"per_day": 2, "used": 2}
+    sign_in(store, "ben", "ben-pass")                                        # each person has their own
+    assert store.get("/api/chat").get_json()["limit"]["used"] == 0
+
+
+PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+
+def test_pictures_go_to_the_model_with_the_question(store, monkeypatch):
+    sent = chat_ready(store, monkeypatch)
+    lines = say(store, message="What is this?", model="cloud/gpt-5", images=[PIXEL])
+    assert lines[-1]["done"]
+    last = sent[0][1]["messages"][-1]
+    assert last["content"] == [{"type": "text", "text": "What is this?"},
+                               {"type": "image_url", "image_url": {"url": PIXEL}}]
+    chat_id = lines[0]["chat"]["id"]
+    assert store.get(f"/api/chat/{chat_id}").get_json()["messages"][0]["images"] == [PIXEL]
+    say(store, message="Only a picture", model="cloud/gpt-5", images=[PIXEL], chat=chat_id)
+    assert say(store, model="cloud/gpt-5", images=[PIXEL])[-1]["done"]                    # a picture alone is a message
+
+
+def test_what_is_not_a_picture_is_refused(store, monkeypatch):
+    chat_ready(store, monkeypatch)
+    for images in (["data:text/html;base64,PGI+"], ["http://example.org/a.png"], [PIXEL] * 5, "x"):
+        res = store.post("/api/chat/send", json={"message": "?", "model": "cloud/gpt-5", "images": images}, headers=H)
+        assert res.status_code == 400, images
+
+
+def test_only_the_pictures_of_the_last_messages_are_sent_again():
+    import hub_chat
+    history = [{"role": "user", "content": f"q{i}", "images": [PIXEL]} for i in range(6)]
+    out = hub_chat.model_messages(history)
+    assert [isinstance(m["content"], list) for m in out] == [False, False, True, True, True, True]
+    assert out[0]["content"] == "q0 [1 picture sent earlier]"
+
+
+def test_a_file_is_read_as_the_person_and_its_words_go_to_the_model(store, monkeypatch):
+    sent = chat_ready(store, monkeypatch)
+    piped = []
+
+    def pipe(args, stream, chunk=0, user=None):
+        piped.append((args, stream.read(), user))
+        return {"text": "Invoice 42: 300 francs", "cut": False}, ""
+    monkeypatch.setattr(files_manager, "pipe_helper", pipe)
+    got = store.post("/api/chat/read-file?name=invoice.pdf", data=b"%PDF-1.4 ...", headers=H)
+    assert got.status_code == 200 and got.get_json()["text"] == "Invoice 42: 300 francs"
+    assert piped == [(["files-text-of", "invoice.pdf"], b"%PDF-1.4 ...", "anna")]
+    lines = say(store, message="How much?", model="cloud/gpt-5", files=[{"name": "invoice.pdf", "text": "Invoice 42: 300 francs"}])
+    assert lines[-1]["done"]
+    asked = sent[0][1]["messages"][-1]["content"]
+    assert asked.startswith('File "invoice.pdf":') and "300 francs" in asked and asked.endswith("How much?")
+    assert lines[0]["chat"]["title"] == "How much?"
+    too_many = [{"name": f"{i}.txt", "text": "x"} for i in range(4)]
+    assert store.post("/api/chat/send", json={"message": "?", "model": "cloud/gpt-5", "files": too_many},
+                      headers=H).status_code == 400
+
+
+def test_an_answer_says_how_many_tokens_it_took_and_old_services_still_answer():
+    sent = []
+
+    class Refused:
+        status_code = 400
+        text = ""
+
+        def json(self):
+            return {"error": {"message": "unknown field: stream_options"}}
+
+    def post(url, headers=None, json=None, stream=False, timeout=None):
+        sent.append(dict(json))
+        if "stream_options" in json and len(sent) == 1:
+            return Stream([sse(content="Hi"), 'data: {"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 3}}'])
+        if "stream_options" in json:
+            return Refused()
+        return Stream([sse(content="Hi")])
+
+    service = {"provider": "openai", "base_url": "https://x/v1", "api_key": "k", "model": "m"}
+    out = list(hub_chat.stream_answer(service, "m", [{"role": "user", "content": "q"}], False, "low", post))
+    assert ("usage", '{"in": 12, "out": 3}') in out and sent[0]["stream_options"] == {"include_usage": True}
+    out = list(hub_chat.stream_answer(service, "m", [{"role": "user", "content": "q"}], False, "low", post))
+    assert [k for k, _ in out] == ["t"] and "stream_options" not in sent[-1]       # asked again without it

@@ -252,7 +252,13 @@
             else { calendarPlace.calendars = calendarPlace.calendars.filter((x) => x.id !== id); calendarPlace.events = calendarPlace.events.filter((x) => x.calendar !== id); }
             return json({ success: true, calendars: calendarPlace.calendars });
         }
-        if (path === 'contacts' && method === 'GET') return json({ contacts, has_own: true, writable: true });
+        if (path.startsWith('contacts/photo/')) return json({ error: 'No photo.' }, 404);
+        if (path === 'contacts' && method === 'GET') {
+            return json({ contacts, has_own: true, writable: true, books: [{ id: 'shared:Family', name: 'Family', writable: false, contacts: [
+                { id: 'fam1', first: 'Grandma', last: 'Keller', org: '', title: '', nickname: 'Oma', phones: [{ type: 'home', value: '+41 52 333 44 55' }], emails: [], addresses: [], favourite: false },
+                { id: 'fam2', first: 'Dr.', last: 'Hofmann', org: 'Family doctor', title: '', nickname: '', phones: [{ type: 'work', value: '+41 44 666 77 88' }], emails: [], addresses: [], favourite: false },
+            ] }] });
+        }
         if (path === 'contacts/item') {
             const item = { ...(body || {}).item };
             item.id = item.id || newId();
@@ -274,6 +280,7 @@
             for (let i = chats.length - 1; i >= 0; i -= 1) if (all || !(chats[i].pinned || chats[i].kept)) { delete chatFiles[chats[i].id]; chats.splice(i, 1); }
             return json({ success: true, deleted: before - chats.length, stayed: chats.length });
         }
+        if (path === 'chat/read-file') return json({ name: url.searchParams.get('name') || 'file', text: 'In the demo the words of a file are not read; on your NAS they are.', cut: false });
         if (path === 'chat/send') {
             const b = body || {};
             const m = DEMO_MODELS.find((x) => x.id === b.model) || DEMO_MODELS[0];
@@ -341,22 +348,33 @@
             return json({ success: true });
         }
         if (path === 'rename' && method === 'POST') {
-            const { share, path: from, name } = body || {};
-            const parts = String(from || '').split('/');
-            const old = parts.pop();
-            const node = walk(share, parts.join('/'));
+            const { share, path: base, old, new: name } = body || {};
+            const node = walk(share, base);
             if (node && old in node && name) { node[name] = node[old]; delete node[old]; }
             return json({ success: true });
         }
+        if (path === 'rename-many' && method === 'POST') {
+            const { share, path: base, names } = body || {};
+            const node = walk(share, base);
+            const moving = (names || []).filter(([o]) => node && o in node).map(([o, n]) => [o, n, node[o]]);
+            moving.forEach(([o]) => { delete node[o]; });
+            moving.forEach(([, n, v]) => { node[n] = v; });
+            moving.forEach((m, i) => { moving[i] = [m[1]]; });
+            return json({ success: true, renamed: moving.map(([n]) => n), failed: [] });
+        }
         if (path === 'delete' && method === 'POST') {
-            const { share, items } = body || {};
-            for (const it of items || []) {
-                const parts = String(it.path || it).split('/');
-                const old = parts.pop();
-                const node = walk(share, parts.join('/'));
-                if (node) delete node[old];
-            }
-            return json({ success: true });
+            const { share, path: base, names } = body || {};
+            const node = walk(share, base);
+            for (const name of names || []) if (node) delete node[name];
+            return json({ success: true, moved: names || [], failed: [] });
+        }
+        if (path === 'activity') {
+            return json({ events: [
+                { at: iso(addDays(today, 0)), user: 'sam', action: 'upload', share: 'Family', path: 'Holidays', names: ['beach.jpg', 'dinner.jpg'], count: 14 },
+                { at: iso(addDays(today, -1)), user: 'demo', action: 'rename', share: 'Demo', path: '', names: ['Notes.txt'], new: ['Ideas.txt'], count: 1 },
+                { at: iso(addDays(today, -2)), user: 'demo', action: 'share', share: 'Demo', path: '', names: ['Projects'], new: ['sam'], count: 1 },
+                { at: iso(addDays(today, -3)), user: '', action: 'drop', share: 'Demo', path: 'Inbox', names: ['scan.pdf'], count: 1 },
+            ] });
         }
         if (path.startsWith('upload') || path === 'zip' || path === 'link' || path.startsWith('versions') || path.startsWith('trash/') || path === 'video/convert') return refused();
         return json({ success: true });

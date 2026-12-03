@@ -44,6 +44,12 @@
         $('pub-file-name').textContent = info.name;
         $('pub-download').href = fileUrl('', false);
         const prev = $('pub-preview');
+        // A link with a download limit: showing the file counts as a download, so only when asked.
+        if (info.downloads_left != null && (IMG.test(info.name) || VID.test(info.name) || AUD.test(info.name))) {
+            prev.innerHTML = `<div class="pub-big-icon">${icon('file')}</div><p>Showing or downloading it counts as one of the downloads.</p><button type="button" class="btn" id="pub-show">Show it here</button>`;
+            $('pub-show').onclick = () => { info = { ...info, downloads_left: null }; showFile(); };
+            return;
+        }
         if (IMG.test(info.name)) prev.innerHTML = `<img src="${esc(fileUrl('', true))}" alt="${esc(info.name)}">`;
         else if (VID.test(info.name)) prev.innerHTML = `<video src="${esc(fileUrl('', true))}" controls playsinline></video>`;
         else if (AUD.test(info.name)) prev.innerHTML = `<audio src="${esc(fileUrl('', true))}" controls></audio>`;
@@ -198,7 +204,7 @@
             return;
         }
         $('pub-name').textContent = info.name;
-        $('pub-by').textContent = `Shared by ${info.owner}${info.nas_name ? ` from ${info.nas_name}` : ''}${info.expires_at ? ` · until ${new Date(info.expires_at).toLocaleDateString()}` : ''}`;
+        $('pub-by').textContent = `Shared by ${info.owner}${info.nas_name ? ` from ${info.nas_name}` : ''}${info.expires_at ? ` · until ${new Date(info.expires_at).toLocaleDateString()}` : ''}${info.downloads_left != null ? ` · ${info.downloads_left === 1 ? 'can be downloaded once more' : `can be downloaded ${info.downloads_left} more times`}` : ''}`;
         document.title = `${info.name} · shared with you`;
         if (info.mode === 'upload') { document.title = `Send files to ${info.owner}`; showDrop(); return; }
         if (info.kind === 'folder') showFolder(); else showFile();

@@ -1050,5 +1050,160 @@
         }
       ]
     }
+  },
+  "plex": {
+    "name": "Plex",
+    "description": "Media server for your movies, shows and music, with apps for TVs and phones",
+    "icon": "/apps/icons/plex.png",
+    "category": "Media",
+    "version": "latest",
+    "docker_compose": {
+      "version": "3",
+      "services": {
+        "plex": {
+          "image": "plexinc/pms-docker:latest",
+          "restart": "unless-stopped",
+          "ports": [
+            "32400:32400"
+          ],
+          "volumes": [
+            "${POOL_PATH}/config:/config",
+            "${POOL_PATH}/transcode:/transcode",
+            "${POOL_PATH}/media:/data"
+          ],
+          "environment": {
+            "TZ": "UTC",
+            "PLEX_CLAIM": ""
+          }
+        }
+      }
+    },
+    "gpu": {
+      "service": "plex",
+      "vendors": [
+        "intel",
+        "amd",
+        "nvidia"
+      ],
+      "after": "Then in Plex: Settings › Transcoder, turn on “Use hardware acceleration when available” (needs a Plex Pass)."
+    },
+    "config_schema": {
+      "ports": [
+        {
+          "internal": 32400,
+          "external": 32400,
+          "protocol": "tcp",
+          "description": "Web UI and apps"
+        }
+      ],
+      "volumes": [
+        {
+          "container_path": "/config",
+          "description": "Configuration and library database",
+          "required": true
+        },
+        {
+          "container_path": "/transcode",
+          "description": "Temporary files while converting",
+          "required": true
+        },
+        {
+          "container_path": "/data",
+          "description": "Media files location",
+          "required": true
+        }
+      ],
+      "environment": [
+        {
+          "key": "TZ",
+          "default": "UTC",
+          "description": "Timezone (e.g. Europe/Berlin, America/New_York)"
+        },
+        {
+          "key": "PLEX_CLAIM",
+          "default": "",
+          "description": "Claim code from plex.tv/claim (valid 4 minutes), so the server is linked to your Plex account"
+        }
+      ]
+    }
+  },
+  "frigate": {
+    "name": "Frigate",
+    "description": "Video recorder for your cameras that recognises people, cars and animals",
+    "icon": "/apps/icons/frigate.png",
+    "category": "Home",
+    "version": "stable",
+    "docker_compose": {
+      "version": "3",
+      "services": {
+        "frigate": {
+          "image": "ghcr.io/blakeblackshear/frigate:stable",
+          "restart": "unless-stopped",
+          "shm_size": "512mb",
+          "ports": [
+            "8971:8971",
+            "8554:8554",
+            "8555:8555/tcp",
+            "8555:8555/udp"
+          ],
+          "volumes": [
+            "${POOL_PATH}/config:/config",
+            "${POOL_PATH}/media:/media/frigate"
+          ],
+          "environment": {
+            "TZ": "UTC"
+          }
+        }
+      }
+    },
+    "gpu": {
+      "service": "frigate",
+      "vendors": [
+        "intel",
+        "amd"
+      ],
+      "after": "Then in Frigate's config: ffmpeg › hwaccel_args: preset-vaapi (Intel or AMD); detection on the graphics card with an OpenVINO detector (Intel)."
+    },
+    "config_schema": {
+      "ports": [
+        {
+          "internal": 8971,
+          "external": 8971,
+          "protocol": "tcp",
+          "description": "Web UI (with sign-in)"
+        },
+        {
+          "internal": 8554,
+          "external": 8554,
+          "protocol": "tcp",
+          "description": "Camera streams (RTSP)"
+        },
+        {
+          "internal": 8555,
+          "external": 8555,
+          "protocol": "tcp",
+          "description": "Live view (WebRTC)"
+        }
+      ],
+      "volumes": [
+        {
+          "container_path": "/config",
+          "description": "Configuration (config.yml) and database",
+          "required": true
+        },
+        {
+          "container_path": "/media/frigate",
+          "description": "Recordings and snapshots",
+          "required": true
+        }
+      ],
+      "environment": [
+        {
+          "key": "TZ",
+          "default": "UTC",
+          "description": "Timezone (e.g. Europe/Berlin, America/New_York)"
+        }
+      ]
+    }
   }
 }

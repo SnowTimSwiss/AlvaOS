@@ -303,3 +303,84 @@ def test_a_second_disk_grows_only_and_a_graphics_card_goes_to_one_machine(box, m
     box.units[vm["id"]] = "active"
     ok, message = box.manager.action(other["id"], "start")
     assert not ok and "Windows 11" in message and "graphics card" in message
+
+
+def test_snapshots_are_taken_and_used_only_while_the_machine_is_off(box):
+    box.set_up()
+    vm, _ = box.manager.create(NEW)
+    ok, message = box.manager.snapshot(vm["id"], "take")
+    assert ok and "taken" in message and box.helped[-1] == ["vm-snapshot", vm["id"], "take"]
+    assert box.manager.snapshot(vm["id"], "apply", "alvaos-20261128-010000")[0]
+    assert box.helped[-1] == ["vm-snapshot", vm["id"], "apply", "alvaos-20261128-010000"]
+    assert box.manager.snapshot(vm["id"], "format")[0] is False
+    assert box.manager.snapshot("nothere", "take") == (False, "That virtual machine is not there.")
+    box.manager.unit_state = lambda vm_id: "active"
+    ok, message = box.manager.snapshot(vm["id"], "take")
+    assert not ok and "Shut it down" in message
+
+
+class FakeDownload:
+    """GitHub as the image download sees it: the release list, then the file in pieces."""
+
+    def __init__(self, url="https://github.com/home-assistant/operating-system/releases/download/16.3/haos_ova-16.3.qcow2.xz",
+                 digest="sha256:bef57ec7f53a6d40beb640a780a639c83bc29ac8a9816f1fc6c5c6dcd93c4721"):
+        self.url, self.digest, self.asked, self.status_code = url, digest, [], 200
+
+    def __call__(self, url, **kw):
+        self.asked.append(url)
+        if "api.github.com" in url:
+            releases = [
+                {"tag_name": "16.5", "prerelease": False, "assets": [{"name": "haos_rpi5-64-16.5.img.xz"}]},   # Pis only
+                {"tag_name": "16.4.rc1", "prerelease": True, "assets": [{"name": "haos_ova-16.4.qcow2.xz"}]},
+                {"tag_name": "16.3", "prerelease": False, "assets": [
+                    {"name": "haos_ova-16.3.qcow2.xz", "size": 6, "browser_download_url": self.url, "digest": self.digest}]},
+            ]
+            return type("R", (), {"json": lambda s: releases})()
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def iter_content(self, n):
+        yield b"abc"
+        yield b"def"
+
+
+def test_home_assistant_os_is_downloaded_and_put_in_as_the_disk(box, monkeypatch, tmp_path):
+    box.set_up()
+    fake = FakeDownload()
+    box.manager.get, box.manager.image_dir = fake, str(tmp_path / "images")
+    monkeypatch.setattr(vmm.threading, "Thread", lambda target, args, name, daemon: type(
+        "T", (), {"start": lambda self: target(*args)})())
+    vm, error = box.manager.create({"name": "Home Assistant", "os": "haos", "cpus": 2, "memory_mb": 2048, "disk_gb": 32})
+    assert error == "" and box.helped[-1] == ["vm-image", vm["id"], str(tmp_path / "images" / "haos_ova-16.3.qcow2.xz")]
+    assert (tmp_path / "images" / "haos_ova-16.3.qcow2.xz").read_bytes() == b"abcdef"
+    assert vmm._images.get(vm["id"]) is None
+
+
+def test_an_image_from_elsewhere_or_a_failed_install_can_be_tried_again(box, monkeypatch, tmp_path):
+    box.set_up()
+    box.manager.get = FakeDownload(url="https://evil.example.org/haos_ova-16.3.qcow2.xz")
+    box.manager.image_dir = str(tmp_path / "images")
+    monkeypatch.setattr(vmm.threading, "Thread", lambda target, args, name, daemon: type(
+        "T", (), {"start": lambda self: target(*args)})())
+    vm, _ = box.manager.create({"name": "HA", "os": "haos", "cpus": 2, "memory_mb": 2048, "disk_gb": 32})
+    assert vmm._images[vm["id"]]["state"] == "failed" and not any(a[0] == "vm-image" for a in box.helped)
+    ok, message = box.manager.action(vm["id"], "start")
+    assert not ok and "Try again" in message
+    box.manager.get = FakeDownload()
+    assert box.manager.action(vm["id"], "fetch")[0] and vm["id"] not in vmm._images
+
+
+
+def test_a_download_that_does_not_match_its_checksum_is_not_used(box, monkeypatch, tmp_path):
+    box.set_up()
+    box.manager.get = FakeDownload(digest="sha256:" + "0" * 64)
+    box.manager.image_dir = str(tmp_path / "images")
+    monkeypatch.setattr(vmm.threading, "Thread", lambda target, args, name, daemon: type(
+        "T", (), {"start": lambda self: target(*args)})())
+    vm, _ = box.manager.create({"name": "HA", "os": "haos", "cpus": 2, "memory_mb": 2048, "disk_gb": 32})
+    assert "checksum" in vmm._images[vm["id"]]["error"] and not list((tmp_path / "images").iterdir())

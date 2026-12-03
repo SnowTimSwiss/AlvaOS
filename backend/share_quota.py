@@ -7,6 +7,7 @@ time a limit is set there; with many restore points Btrfs quotas can make a
 pool a little slower, which is why they stay off until someone wants one.
 """
 
+import math
 import os
 import re
 from typing import Callable
@@ -42,7 +43,7 @@ def limit_from_gb(value) -> tuple[int | None, str]:
         gb = float(value)
     except (TypeError, ValueError):
         return None, 'Enter the limit in GB, like 100.'
-    if gb < 1 or gb * GB > MAX_LIMIT_BYTES:
+    if not math.isfinite(gb) or gb < 1 or gb * GB > MAX_LIMIT_BYTES:
         return None, 'The limit must be at least 1 GB.'
     return int(gb * GB), ''
 

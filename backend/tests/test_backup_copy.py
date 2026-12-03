@@ -3,6 +3,7 @@
 import io
 import os
 import subprocess
+import threading
 from datetime import datetime, timedelta, UTC
 
 import pytest
@@ -14,6 +15,7 @@ class FakeBackup:
     def __init__(self, entries):
         self.entries = entries
         self.snapshots_file = "unused"
+        self._job_lock = threading.RLock()
 
     def list_snapshots(self, source_path=None, snapshot_class=None):
         out = [e for e in self.entries if (e.get("snapshot_class") or "data") == snapshot_class]
@@ -140,7 +142,8 @@ def test_a_week_without_a_copy_is_noticed(setup):
 
 def test_slug_names_a_folder_per_source():
     assert bc.slug("/mnt/alvaos/main/Family") == "main__Family"
-    assert bc.slug("/mnt/alvaos/main/a b") == "main__a_b"
+    assert bc.slug("/mnt/alvaos/main/a b").startswith("main__a_b-")
+    assert bc.slug("/mnt/alvaos/main/a b") != bc.slug("/mnt/alvaos/main/a_b")
 
 
 def test_a_safely_removed_disk_is_not_mounted_again_until_unplugged(setup):
@@ -187,3 +190,26 @@ def test_an_unplugged_backup_disk_is_not_a_missing_pool(tmp_path, monkeypatch):
     assert bc.backup_disk_pool() == "usb-1"
     bc.save_settings({"enabled": False, "pool_id": "usb-1"}, str(settings))
     assert bc.backup_disk_pool() == ""
+
+
+def test_a_failed_delete_keeps_the_registry_entry(setup):
+    copier, backup, ran, pipes, tmp = setup
+    target = tmp / "usb" / ".alvaos-copies" / "main__Family"
+    names = [f"202609{i:02d}-030000-auto" for i in range(bc.KEEP_COPIES + 1)]
+    for n in names:
+        (target / n).mkdir(parents=True)
+    backup.entries.append({"snapshot_path": str(target / names[0]), "snapshot_class": "copy"})
+    copier.run = lambda cmd, timeout=30: (subprocess.CompletedProcess(cmd, 1, "", "busy"), "busy")
+    copier._thin_out("/mnt/alvaos/main/Family", str(target))
+    assert any(e["snapshot_path"] == str(target / names[0]) for e in backup.entries)
+
+
+def test_a_source_keeps_its_old_copy_folder_unless_another_shares_its_name(tmp_path):
+    from backup_copy import copy_folder
+    (tmp_path / "main__Family_Photos").mkdir()
+    one = "/mnt/alvaos/main/Family Photos"
+    assert copy_folder(str(tmp_path), one, [one]) == str(tmp_path / "main__Family_Photos")
+    both = [one, "/mnt/alvaos/main/Family_Photos"]
+    assert copy_folder(str(tmp_path), one, both) != str(tmp_path / "main__Family_Photos")
+    assert copy_folder(str(tmp_path), "/mnt/alvaos/main/New Folder", ["/mnt/alvaos/main/New Folder"]).endswith(
+        tuple("0123456789abcdef"))

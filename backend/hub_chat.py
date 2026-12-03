@@ -20,8 +20,10 @@ Answers stream to the page as lines of JSON: {"chat": {...}} first, then
 """
 
 import json
+import os
 import re
 import secrets
+import threading
 import time
 from datetime import datetime, timedelta, UTC
 from typing import Any, Callable, Iterator
@@ -29,9 +31,11 @@ from typing import Any, Callable, Iterator
 from flask import Blueprint, Response, jsonify, request
 
 import ai_assistant
+import files_manager
 import hub_apps
 import hub_data
 import web_search
+from common import StateFileError, read_json_state, write_json_atomic
 
 bp = Blueprint('hub_chat', __name__)
 
@@ -41,8 +45,115 @@ EFFORTS = ('low', 'medium', 'high')
 MAX_CHATS = 2000
 MAX_MESSAGE = 32000
 MAX_CONTEXT_MESSAGES = 40
+# Pictures in a message, for models that can read them: data URLs the page made smaller.
+IMAGE_RE = re.compile(r'^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$')
+MAX_IMAGES = 4                 # in one message
+MAX_IMAGE_CHARS = 3_000_000    # one picture as a data URL (about 2 MB)
+IMAGES_IN_CONTEXT = 4          # pictures of the last messages that are sent again with a question
+# Files in a message (PDF, Office, text): their words, read on the NAS as the person (files_ops.text_of).
+MAX_FILES = 3
+MAX_FILE_CHARS = 100_000
+MAX_FILE_BYTES = 20 * 1024 ** 2
+USAGE_FILE = '/var/lib/alvaos/chat_usage.json'   # messages per person today, for the daily limit
+_usage_lock = threading.Lock()
 SYSTEM_PROMPT = ('You are a helpful assistant. Answer in the language of the question. Use Markdown where it '
                  'helps (lists, code blocks, tables). Today is {today}.')
+
+
+def clean_images(raw: Any) -> tuple[list[str], str]:
+    """The pictures of a message, or why not."""
+    if raw in (None, []):
+        return [], ''
+    if not isinstance(raw, list) or len(raw) > MAX_IMAGES:
+        return [], f'Add up to {MAX_IMAGES} pictures to a message.'
+    out = []
+    for item in raw:
+        if not isinstance(item, str) or len(item) > MAX_IMAGE_CHARS or not IMAGE_RE.match(item):
+            return [], 'A picture could not be used (PNG, JPEG, WebP or GIF, up to about 2 MB).'
+        out.append(item)
+    return out, ''
+
+
+def clean_files(raw: Any) -> tuple[list[dict[str, str]], str]:
+    """The files of a message as {name, text}, or why not."""
+    if raw in (None, []):
+        return [], ''
+    if not isinstance(raw, list) or len(raw) > MAX_FILES:
+        return [], f'Add up to {MAX_FILES} files to a message.'
+    out = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get('name'), str) or not isinstance(item.get('text'), str):
+            return [], 'A file could not be used.'
+        name = re.sub(r'[\x00-\x1f/\\]', ' ', item['name']).strip()[:120] or 'file'
+        out.append({'name': name, 'text': item['text'][:MAX_FILE_CHARS]})
+    return out, ''
+
+
+def _with_files(text: str, files: list[dict[str, str]]) -> str:
+    """The message for the model: each file's words before the question, marked as a file."""
+    parts = [f'File "{f.get("name", "")}":\n<<<\n{f.get("text", "")}\n>>>' for f in files]
+    return '\n\n'.join(parts + ([text] if text else []))
+
+
+def model_messages(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What was said, for the model: the pictures of the last few messages go along
+    (OpenAI's content parts), older ones are only named, so a long chat stays small."""
+    recent = history[-MAX_CONTEXT_MESSAGES:]
+    left = IMAGES_IN_CONTEXT
+    with_pictures: set[int] = set()
+    for i in range(len(recent) - 1, -1, -1):
+        if recent[i].get('images') and left > 0:
+            with_pictures.add(i)
+            left -= len(recent[i]['images'])
+    out = []
+    for i, m in enumerate(recent):
+        if m.get('role') not in ('user', 'assistant'):
+            continue
+        found = m.get('files')
+        files: list = found if isinstance(found, list) else []
+        text = _with_files(str(m.get('content') or ''), [f for f in files if isinstance(f, dict)])
+        images = m.get('images') if isinstance(m.get('images'), list) else []
+        if images and i in with_pictures:
+            parts: list[dict[str, Any]] = [{'type': 'text', 'text': text}] if text else []
+            parts += [{'type': 'image_url', 'image_url': {'url': url}} for url in images]
+            out.append({'role': m['role'], 'content': parts})
+        else:
+            note = f' [{len(images)} picture{"s" if len(images) != 1 else ""} sent earlier]' if images else ''
+            out.append({'role': m['role'], 'content': text + note})
+    return out
+
+
+def _today() -> str:
+    return datetime.now().strftime('%Y-%m-%d')
+
+
+def used_today(user: str) -> int:
+    try:
+        data = read_json_state(USAGE_FILE, {})
+    except StateFileError:
+        return 0
+    entry = data.get(user) if isinstance(data, dict) else None
+    return int(entry.get('count') or 0) if isinstance(entry, dict) and entry.get('day') == _today() else 0
+
+
+def take_message(user: str, limit: int) -> bool:
+    """Count one message of this person today; False when the day's limit is reached (0: no limit)."""
+    with _usage_lock:
+        try:
+            data = read_json_state(USAGE_FILE, {})
+        except StateFileError:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        today = _today()
+        entry = data.get(user)
+        count = int(entry.get('count') or 0) if isinstance(entry, dict) and entry.get('day') == today else 0
+        if limit and count >= limit:
+            return False
+        data = {k: v for k, v in data.items() if isinstance(v, dict) and v.get('day') == today}
+        data[user] = {'day': today, 'count': count + 1}
+        os.makedirs(os.path.dirname(USAGE_FILE), exist_ok=True)
+        write_json_atomic(USAGE_FILE, data, mode=0o600)
+    return True
 
 
 def _stamp() -> str:
@@ -200,7 +311,8 @@ def overview():
     chats.sort(key=lambda c: str(c.get('updated') or ''), reverse=True)
     return jsonify({'models': [{k: i[k] for k in ('id', 'model', 'service', 'thinking')} for i in items],
                     'chats': chats, 'problem': problem, 'keep_days': days,
-                    'search': may_search(session['user'], hub=hub)})
+                    'search': may_search(session['user'], hub=hub),
+                    'limit': {'per_day': hub['apps']['chat']['daily_limit'], 'used': used_today(session['user'])}})
 
 
 @bp.get('/api/chat/<chat_id>')
@@ -392,13 +504,16 @@ def _open(service: dict[str, Any], model: str, messages: list[dict[str, str]], r
     headers = {'Content-Type': 'application/json'}
     if service.get('api_key'):
         headers['Authorization'] = f"Bearer {service['api_key']}"
-    body: dict[str, Any] = {'model': model, 'messages': messages, 'stream': True}
+    # include_usage: the last piece says how many tokens the answer took (shown under it).
+    body: dict[str, Any] = {'model': model, 'messages': messages, 'stream': True,
+                            'stream_options': {'include_usage': True}}
     if reasoning:
         body['reasoning_effort'] = effort
     elif service['provider'].startswith('ollama'):
         body['reasoning_effort'] = 'none'   # Ollama: do not think first
     url = service['base_url'].rstrip('/') + '/chat/completions'
-    for attempt in (1, 2):
+    dropped_thinking = False
+    for _attempt in (1, 2, 3):
         try:
             res = post(url, headers=headers, json=body, stream=True, timeout=(15, 300))
         except Exception as e:  # noqa: BLE001 - requests raises many kinds
@@ -406,11 +521,15 @@ def _open(service: dict[str, Any], model: str, messages: list[dict[str, str]], r
                 return None, 'The AI service took too long to answer.', False
             return None, f'The NAS cannot reach the AI service at {service["base_url"]}.', False
         if res.status_code < 400:
-            return res, '', attempt == 2 and reasoning
+            return res, '', dropped_thinking and reasoning
         text = _error_text(res, service, model)
-        if attempt == 1 and 'reasoning_effort' in body and res.status_code in (400, 422) \
+        if 'stream_options' in body and res.status_code in (400, 422) and re.search(r'stream_options|include_usage', text, re.I):
+            del body['stream_options']      # a service that does not know it: the answer without a count
+            continue
+        if 'reasoning_effort' in body and res.status_code in (400, 422) \
                 and re.search(r'reason|think|effort|unknown|unrecognized|extra', text, re.I):
             del body['reasoning_effort']
+            dropped_thinking = True
             continue
         return None, text, False
     return None, 'The AI service did not answer.', False
@@ -425,8 +544,7 @@ def stream_answer(service: dict[str, Any], model: str, history: list[dict[str, A
         import requests
         post = requests.post
     messages = [{'role': 'system', 'content': SYSTEM_PROMPT.format(today=datetime.now().strftime('%A, %d %B %Y'))}]
-    messages += [{'role': m['role'], 'content': str(m.get('content') or '')}
-                 for m in history[-MAX_CONTEXT_MESSAGES:] if m.get('role') in ('user', 'assistant')]
+    messages += model_messages(history)
     if found:
         messages.insert(len(messages) - 1, {'role': 'system', 'content': found})
     res, error, no_thinking = _open(service, model, messages, reasoning, effort, post)
@@ -454,6 +572,9 @@ def stream_answer(service: dict[str, Any], model: str, history: list[dict[str, A
                 err = chunk['error']
                 yield 'error', str(err.get('message') if isinstance(err, dict) else err)
                 return
+            usage = chunk.get('usage')
+            if isinstance(usage, dict) and isinstance(usage.get('completion_tokens'), int):
+                yield 'usage', json.dumps({'in': int(usage.get('prompt_tokens') or 0), 'out': usage['completion_tokens']})
             delta = ((chunk.get('choices') or [{}])[0] or {}).get('delta') or {}
             thinking = delta.get('reasoning_content') or delta.get('reasoning')
             if thinking:
@@ -470,8 +591,27 @@ def _private_history(raw: Any) -> list[dict[str, Any]]:
     out = []
     for m in (raw if isinstance(raw, list) else [])[-MAX_CONTEXT_MESSAGES:]:
         if isinstance(m, dict) and m.get('role') in ('user', 'assistant'):
-            out.append({'role': m['role'], 'content': str(m.get('content') or '')[:MAX_MESSAGE * 2]})
+            files, _ = clean_files(m.get('files'))        # a private chat keeps its files only in the page
+            out.append({'role': m['role'], 'content': str(m.get('content') or '')[:MAX_MESSAGE * 2],
+                        **({'files': files} if files else {})})
     return out
+
+
+@bp.post('/api/chat/read-file')
+def read_file():
+    """The words of a file the person adds to a message (?name=, the file as the body). Read by the
+    helper as the person, so a crafted PDF reaches no more than they can anyway."""
+    session, refused = hub_data.need_session('chat')
+    if refused:
+        return refused
+    name = str(request.args.get('name') or '')
+    if not name or len(name) > 255 or (request.content_length or 0) > MAX_FILE_BYTES:
+        return jsonify({'error': 'Choose a file of up to 20 MB.'}), 400
+    result, error = files_manager.pipe_helper(['files-text-of', name], request.stream,
+                                              user=hub_data.as_user(session))
+    if result is None:
+        return jsonify({'error': error or 'The file could not be read.'}), 400
+    return jsonify({'name': name, 'text': str(result.get('text') or ''), 'cut': bool(result.get('cut'))})
 
 
 @bp.post('/api/chat/send')
@@ -483,7 +623,11 @@ def send():
         return refused
     body = request.get_json(silent=True) or {}
     text = str(body.get('message') or '').strip()
-    if not text:
+    images, problem = clean_images(body.get('images'))
+    files, file_problem = clean_files(body.get('files'))
+    if problem or file_problem:
+        return jsonify({'error': problem or file_problem}), 400
+    if not text and not images and not files:
         return jsonify({'error': 'Type a message.'}), 400
     if len(text) > MAX_MESSAGE:
         return jsonify({'error': 'That message is too long.'}), 400
@@ -510,7 +654,7 @@ def send():
         return jsonify({'error': NO_PLACE}), 409
     chat_id = '' if private else str(body.get('chat') or '')
     if private:
-        chat: dict[str, Any] = {'id': '', 'title': title_for(text), 'messages': _private_history(body.get('history'))}
+        chat: dict[str, Any] = {'id': '', 'title': title_for(text or (files[0]['name'] if files else 'A picture')), 'messages': _private_history(body.get('history'))}
     elif chat_id:
         if not ID_RE.match(chat_id) or place is None:
             return jsonify({'error': 'This chat is not there.'}), 404
@@ -522,9 +666,15 @@ def send():
         chat = found
     else:
         chat_id = secrets.token_urlsafe(9)
-        chat = {'id': chat_id, 'title': title_for(text), 'created': _stamp(), 'messages': []}
+        chat = {'id': chat_id, 'title': title_for(text or (files[0]['name'] if files else 'A picture')), 'created': _stamp(), 'messages': []}
+    limit = hub_apps.load()['apps']['chat']['daily_limit']
+    if not take_message(session['user'], limit):
+        return jsonify({'error': f'You have sent {limit} messages today, as many as you may. '
+                                 'Chat works again tomorrow; the person who looks after the NAS can change the limit.',
+                        'limit_reached': True}), 429
     chat['messages'] = [m for m in chat.get('messages') or [] if isinstance(m, dict)]
-    chat['messages'].append({'role': 'user', 'content': text, 'at': _stamp()})
+    chat['messages'].append({'role': 'user', 'content': text, 'at': _stamp(), **({'images': images} if images else {}),
+                             **({'files': files} if files else {})})
     chat['model'], chat['updated'] = wanted, _stamp()
     if place:
         error = _save(place, chat)
@@ -557,6 +707,9 @@ def send():
                     break
                 if kind == 'note':
                     _cannot_think.add(item['id'])
+                if kind == 'usage':
+                    answer['tokens'] = json.loads(piece)
+                    continue
                 if kind == 'r':
                     answer['reasoning'] += piece
                 elif kind == 't':
@@ -576,7 +729,8 @@ def send():
                 chat['updated'] = _stamp()
                 _save(place, chat)
         yield json.dumps({'error': failed} if failed else {'done': True,
-                                                           'thought_seconds': answer.get('thought_seconds')}) + '\n'
+                                                           'thought_seconds': answer.get('thought_seconds'),
+                                                           'tokens': answer.get('tokens')}) + '\n'
 
     return Response(lines(), mimetype='application/x-ndjson',
                     headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})

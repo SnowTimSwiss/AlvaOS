@@ -7,7 +7,7 @@ their descriptions (`/var/lib/alvaos/vms/ID.json`), says what the NAS can do
 (processor, memory, packages), sets virtual machines up on request and starts,
 stops and removes machines. Everything that needs root goes through the
 privilege helper: systemctl for a machine's unit, and `vm-prepare`,
-`vm-delete`, `vm-isos`, `vm-setup` for its files.
+`vm-delete`, `vm-isos`, `vm-setup`, `vm-grow`, `vm-snapshots`, `vm-snapshot` for its files.
 
 Setting up installs the packages (QEMU, UEFI firmware, a TPM for Windows 11)
 the first time and makes the "VMs" shared folder where the disks live, so
@@ -39,6 +39,20 @@ KEEP_FREE_MB = 1024           # what the NAS keeps for itself
 
 _lock = threading.Lock()
 _job: dict[str, Any] = {'running': False, 'started_at': '', 'finished_at': '', 'error': ''}
+# Ready disk images (Home Assistant OS): where the newest one is listed, and where it may come from.
+# Not "latest": some releases are for Raspberry Pis only and carry no image for a VM.
+IMAGE_RELEASES = {'haos': 'https://api.github.com/repos/home-assistant/operating-system/releases?per_page=20'}
+IMAGE_FROM = {'haos': 'https://github.com/home-assistant/operating-system/releases/download/'}
+_images: dict[str, dict[str, Any]] = {}      # vm id -> {'state': downloading|installing|failed, 'percent', 'error'}
+
+
+def _sha256(path: str) -> str:
+    import hashlib
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def _now() -> str:
@@ -114,7 +128,8 @@ class VmManager:
                  helper: Callable | None = None, unit_state: Callable[[str], str] | None = None,
                  installed: Callable[[list[str]], dict[str, bool]] | None = None,
                  host: Callable[[], dict[str, Any]] | None = None, account: Callable[[], bool] | None = None,
-                 free_bytes: Callable[[str], int] | None = None):
+                 free_bytes: Callable[[str], int] | None = None, get: Callable | None = None,
+                 image_dir: str = vm_ops.IMAGE_DIR):
         self.run = run_command
         self.state_file = state_file
         self.config_dir = config_dir
@@ -125,6 +140,8 @@ class VmManager:
         self.host = host or host_info
         self.account = account or account_exists
         self.free_bytes = free_bytes or (lambda path: shutil.disk_usage(path).free)
+        self.get = get
+        self.image_dir = image_dir
 
     # ── Files ────────────────────────────────────────────────────────────────
 
@@ -184,7 +201,7 @@ class VmManager:
         problem = '' if not host['supported'] or missing or not store else _blocker(host, account)
         return {
             'host': host, 'missing_packages': missing, 'account': account, 'store': store, 'ready': ready,
-            'problem': problem, 'job': job, 'os_types': [{'id': k, **{x: v[x] for x in ('name', 'tpm')}}
+            'problem': problem, 'job': job, 'os_types': [{'id': k, **{x: v[x] for x in ('name', 'tpm')}, 'image': bool(v.get('image'))}
                                                          for k, v in vm_ops.OS_TYPES.items()],
             'limits': {'cpus': host['cpus'], 'memory_mb': max(256, host['memory_mb'] - KEEP_FREE_MB)},
             'vms': [self._describe(c) for c in self._read_configs()] if store else [],
@@ -192,7 +209,9 @@ class VmManager:
 
     def _describe(self, cfg: dict[str, Any]) -> dict[str, Any]:
         state = STATES.get(self.unit_state(cfg['id']), 'stopped')
-        out = {**cfg, 'os_name': vm_ops.OS_TYPES[cfg['os']]['name'], 'state': state,
+        with _lock:
+            image = dict(_images[cfg['id']]) if cfg['id'] in _images else None
+        out = {**cfg, 'os_name': vm_ops.OS_TYPES[cfg['os']]['name'], 'state': state, 'image': image,
                'iso_name': os.path.basename(cfg['iso']) if cfg['iso'] else '',
                'iso2_name': os.path.basename(cfg['iso2']) if cfg['iso2'] else '', 'problem': '',
                'disk_used_bytes': None}
@@ -203,6 +222,9 @@ class VmManager:
             out['disk_used_bytes'] = st.st_blocks * 512
         except OSError:
             pass
+        if image is None and vm_ops.OS_TYPES[cfg['os']].get('image') and (out['disk_used_bytes'] or 0) < 16 * 2**20:
+            # still the empty disk: a download that a restart cut off, or that never began
+            out['image'] = {'state': 'failed', 'percent': 0, 'error': 'The image is not there yet.'}
         return out
 
     def _problem(self, vm_id: str) -> str:
@@ -224,22 +246,27 @@ class VmManager:
             return False, host['reason']
         if not self.account():
             return False, 'The account for virtual machines is missing. Update AlvaOS and try again.'
-        with _lock:
+        with _lock:   # claimed before the slow steps, so a second request cannot start another install
             if _job['running']:
                 return False, 'Virtual machines are being set up already.'
+            _job.update({'running': True, 'started_at': _now(), 'finished_at': '', 'error': ''})
+
+        def stop(ok: bool, message: str) -> tuple[bool, str]:
+            with _lock:
+                _job.update({'running': False, 'started_at': ''})
+            return ok, message
+
         if not self.store():
             path, error = make_store()
             if error:
-                return False, error
+                return stop(False, error)
             self._write_state(path)
         _result, error = self.helper(['vm-setup'], 60)
         if error:
-            return False, error
+            return stop(False, error)
         missing = [p for p in PACKAGES if not self.installed(PACKAGES).get(p)]
         if not missing:
-            return True, 'Virtual machines are ready.'
-        with _lock:
-            _job.update({'running': True, 'started_at': _now(), 'finished_at': '', 'error': ''})
+            return stop(True, 'Virtual machines are ready.')
         threading.Thread(target=self._install, args=(missing,), name='vm-setup', daemon=True).start()
         return True, 'Installing what virtual machines need. This takes a few minutes.'
 
@@ -306,7 +333,81 @@ class VmManager:
             return None, error
         if cfg['autostart']:
             self.run([CMD['SYSTEMCTL'], 'enable', _unit(cfg['id'])], timeout=30)
+        if vm_ops.OS_TYPES[cfg['os']].get('image'):
+            self.fetch_image(cfg)
         return self._describe(cfg), ''
+
+    # ── Ready images (Home Assistant OS) ─────────────────────────────────────
+
+    def fetch_image(self, cfg: dict[str, Any], background: bool = True) -> None:
+        """Download the newest image for this machine and have the helper put it in as its disk."""
+        with _lock:
+            if _images.get(cfg['id'], {}).get('state') in ('downloading', 'installing'):
+                return
+            _images[cfg['id']] = {'state': 'downloading', 'percent': 0, 'error': ''}
+        if background:
+            threading.Thread(target=self._fetch, args=(cfg,), name=f'vm-image-{cfg["id"]}', daemon=True).start()
+        else:
+            self._fetch(cfg)
+
+    def _set_image(self, vm_id: str, **values: Any) -> None:
+        with _lock:
+            if vm_id in _images:
+                _images[vm_id].update(values)
+
+    def _fetch(self, cfg: dict[str, Any]) -> None:
+        kind = vm_ops.OS_TYPES[cfg['os']]['image']
+        get = self.get
+        if get is None:
+            import requests
+            get = requests.get
+        try:
+            releases = get(IMAGE_RELEASES[kind], timeout=30, headers={'Accept': 'application/vnd.github+json'}).json()
+            asset = None
+            for release in releases if isinstance(releases, list) else []:   # newest first
+                if not isinstance(release, dict) or release.get('prerelease') or release.get('draft'):
+                    continue
+                asset = next((a for a in (release.get('assets') or []) if isinstance(a, dict)
+                              and vm_ops.IMAGE_NAMES[kind].match(str(a.get('name') or ''))), None)
+                if asset:
+                    break
+            url = str((asset or {}).get('browser_download_url') or '')
+            if not asset or not url.startswith(IMAGE_FROM[kind]):
+                raise RuntimeError('The newest Home Assistant OS could not be found. Try again later.')
+            name, size = str(asset['name']), int(asset.get('size') or 0)
+            digest = str(asset.get('digest') or '')     # "sha256:...", GitHub's own sum of the file
+            want_sum = digest[7:].lower() if digest.startswith('sha256:') else ''
+            os.makedirs(self.image_dir, mode=0o750, exist_ok=True)
+            path = os.path.join(self.image_dir, name)
+            if not (os.path.isfile(path) and size and os.path.getsize(path) == size
+                    and (not want_sum or _sha256(path) == want_sum)):
+                for old in os.listdir(self.image_dir):      # only the newest is kept
+                    if vm_ops.IMAGE_NAMES[kind].match(old) or old.endswith('.part'):
+                        os.remove(os.path.join(self.image_dir, old))
+                part = path + '.part'
+                done = 0
+                with get(url, stream=True, timeout=(15, 120)) as res, open(part, 'wb') as out:
+                    if getattr(res, 'status_code', 200) != 200:
+                        raise RuntimeError(f'The download answered {res.status_code}.')
+                    for chunk in res.iter_content(1024 * 1024):
+                        out.write(chunk)
+                        done += len(chunk)
+                        if size:
+                            self._set_image(cfg['id'], percent=min(99, done * 100 // size))
+                if size and done != size:
+                    raise RuntimeError('The download stopped before it was complete. Try again.')
+                if want_sum and _sha256(part) != want_sum:
+                    os.remove(part)
+                    raise RuntimeError('The download does not match its checksum. Try again.')
+                os.replace(part, path)
+            self._set_image(cfg['id'], state='installing', percent=100)
+            _result, error = self.helper(['vm-image', cfg['id'], path], 1800)
+            if error:
+                raise RuntimeError(error)
+            with _lock:
+                _images.pop(cfg['id'], None)
+        except Exception as exc:  # noqa: BLE001 - shown on the page, with "Try again"
+            self._set_image(cfg['id'], state='failed', error=str(exc)[:300])
 
     def update(self, vm_id: str, data: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
         """Change a stopped machine: name, cores, memory, disk size (only larger),
@@ -393,15 +494,49 @@ class VmManager:
         self._remove_config(vm_id)
         return True, f'"{cfg["name"]}" and its disk are deleted.'
 
+    def snapshots(self, vm_id: str) -> tuple[list[dict[str, Any]] | None, str]:
+        if not self._find(vm_id):
+            return None, 'That virtual machine is not there.'
+        result, error = self.helper(['vm-snapshots', vm_id], 60)
+        if error or result is None:
+            return None, error or 'The snapshots could not be read.'
+        return list(result.get('snapshots') or []), ''
+
+    def snapshot(self, vm_id: str, what: str, name: str = '') -> tuple[bool, str]:
+        """take, apply NAME (the disks go back to it) or delete NAME, while the machine is off."""
+        cfg = self._find(vm_id)
+        if not cfg:
+            return False, 'That virtual machine is not there.'
+        if what not in ('take', 'apply', 'delete'):
+            return False, 'Take, apply or delete a snapshot.'
+        if STATES.get(self.unit_state(vm_id), 'stopped') != 'stopped':
+            return False, 'Shut it down first: a snapshot is taken and used while the machine is off.'
+        args = ['vm-snapshot', vm_id, what] + ([name] if what != 'take' else [])
+        result, error = self.helper(args, 900)
+        if error or result is None:
+            return False, error or 'That did not work.'
+        return True, {'take': f'Snapshot of "{cfg["name"]}" taken.',
+                      'apply': f'"{cfg["name"]}" is back as it was then.',
+                      'delete': 'The snapshot is deleted.'}[what]
+
     def action(self, vm_id: str, what: str) -> tuple[bool, str]:
         cfg = self._find(vm_id)
         if not cfg:
             return False, 'That virtual machine is not there.'
         state = STATES.get(self.unit_state(vm_id), 'stopped')
         unit = _unit(vm_id)
+        if what == 'fetch':
+            if not vm_ops.OS_TYPES[cfg['os']].get('image'):
+                return False, 'This virtual machine does not start from a ready image.'
+            self.fetch_image(cfg)
+            return True, 'Downloading again.'
         if what == 'start':
             if state in ('running', 'starting'):
                 return False, 'It is running already.'
+            image = self._describe(cfg)['image']
+            if image:
+                return False, ('The image did not arrive. Try again.' if image['state'] == 'failed'
+                               else 'Its disk is still being downloaded.')
             problem = self._checked() or self._memory_problem(cfg) or self._device_problem(cfg)
             if not problem and cfg['gpu']:
                 other = next((c for c in self._read_configs() if c['id'] != vm_id and c['gpu'] == cfg['gpu']

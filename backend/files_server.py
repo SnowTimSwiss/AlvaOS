@@ -39,6 +39,8 @@ import hub_video
 import hub_chat
 import hub_contacts
 import hub_data
+import hub_activity
+import hub_lists
 import hub_prefs
 import hub_office
 import embed_proxy
@@ -576,6 +578,31 @@ def set_prefs():
     return jsonify({'success': True, **saved})
 
 
+@app.get('/api/activity')
+def activity():
+    """What happened lately in the folders this person can open (?share= for one)."""
+    session, refused = need_session()
+    if refused:
+        return refused
+    roots = {name: s['path'] for name, s in shares_for(session).items()}
+    share = request.args.get('share') or None
+    return jsonify({'events': hub_activity.for_viewer(roots, share=share)})
+
+
+@app.put('/api/lists/<kind>')
+def set_list(kind):
+    """This person's Recent, Starred or pinned folders in Files: {"items": [...]} replaces the list."""
+    session, refused = need_session()
+    if refused:
+        return refused
+    data = _json_object()
+    try:
+        items = hub_lists.save(session['user'], kind, data.get('items'))
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    return jsonify({'success': True, 'items': items})
+
+
 @app.post('/api/logout')
 def logout():
     token = request.cookies.get(COOKIE, '')
@@ -607,6 +634,7 @@ def me():
                     'new_uploads': _new_uploads(session['user']),
                     'nas_name': nas, 'hub': {'name': hub_apps.NAME, 'apps': apps, 'store': store},
                     'prefs': hub_prefs.get(session['user']),
+                    'lists': hub_lists.get(session['user'], {s['name'] for s in shares}) if files_on else None,
                     'office': _office_for(session, settings),
                     'features': hub_video.features()})
 
@@ -841,6 +869,24 @@ def _helper_answer(result, error, status=200, **extra):
     return jsonify({'success': True, **result, **extra}), status
 
 
+def _json_object() -> dict[str, Any]:
+    """The request's JSON when it is an object, else {} (a list or a number is no request)."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def _note(session: dict[str, Any] | None, action: str, folder: str, names: list[str], **extra: Any) -> None:
+    """One line in Files › Activity (hub_activity); `session` None is a visitor with a link."""
+    hub_activity.record(session['user'] if session else '', action, folder, [str(n) for n in names], **extra)
+
+
+def _noted(answer, session, action, folder, names, **extra):
+    """(result, error) from the helper, noted in the activity when it worked."""
+    if answer[0] is not None:
+        _note(session, action, folder, names, **extra)
+    return answer
+
+
 @app.get('/api/list')
 def list_folder():
     session, refused = need_session()
@@ -875,7 +921,7 @@ def sync_tree():
 @app.get('/api/search')
 def search():
     """Names below a folder of one share, or in every share of the person
-    (everywhere=1), always as the person."""
+    (everywhere=1), always as the person; with inside=1 the words in documents instead."""
     session, refused = need_session()
     if refused:
         return refused
@@ -895,8 +941,9 @@ def search():
         if len(results) >= SEARCH_LIMIT:
             complete = False
             break
-        result, error = files_manager.run_helper(['files-search', path, query], timeout=30,
-                                                 user=as_user(session, share))
+        inside = request.args.get('inside') == '1'
+        result, error = files_manager.run_helper(['files-search-text' if inside else 'files-search', path, query],
+                                                 timeout=40 if inside else 30, user=as_user(session, share))
         if result is None:
             if len(places) == 1:
                 return jsonify({'error': error or 'The search did not work.'}), 409
@@ -1239,6 +1286,54 @@ def thumbnail():
     return _thumb_response(path, as_user(session), str(request.args.get('v') or ''))
 
 
+def _shared_picture(album_id: str, ref: str):
+    """(absolute path, owner account, name, error) of a picture in an album someone shared with
+    the household, read as the person who shared it; only pictures and videos that are in it."""
+    session, refused = need_session('photos')
+    if refused:
+        return None, None, '', refused
+    album, owner = hub_albums.shared_album(album_id, session)
+    if not album or not owner or ref not in hub_albums._items(album):
+        return None, None, '', (jsonify({'error': 'This picture is not in an album shared with you.'}), 404)
+    share_name, _, rel = ref.partition('/')
+    if not rel.lower().endswith(THUMB_TYPES + ('.heic', '.heif')):
+        return None, None, '', (jsonify({'error': 'Only pictures and videos are shared in an album.'}), 404)
+    share = shares_for(owner).get(share_name)
+    if not share:
+        return None, None, '', (jsonify({'error': 'This picture is not there any more.'}), 404)
+    path, rel, error = files_manager.resolve({'s': share}, share_name, rel)
+    if error or path is None:
+        return None, None, '', (jsonify({'error': 'This picture is not there any more.'}), 404)
+    return path, as_user(owner), os.path.basename(rel), None
+
+
+@app.get('/api/photos/shared/<album_id>/thumb')
+def shared_thumb(album_id):
+    path, owner, name, bad = _shared_picture(album_id, str(request.args.get('ref') or ''))
+    if bad:
+        return bad
+    if not name.lower().endswith(THUMB_TYPES):
+        return jsonify({'error': 'No preview for this file.'}), 404
+    return _thumb_response(path, owner, str(request.args.get('v') or ''), large=request.args.get('large') == '1')
+
+
+@app.post('/api/photos/shared/<album_id>/link')
+def shared_link(album_id):
+    """A 10-minute link to look at or download one picture of a shared album."""
+    data = _json_object()
+    path, owner, name, bad = _shared_picture(album_id, str(data.get('ref') or ''))
+    if bad:
+        return bad
+    token = secrets.token_urlsafe(32)
+    with _lock:
+        now = time.time()
+        for t in [t for t, v in _links.items() if v['expires'] < now]:
+            del _links[t]
+        _links[token] = {'path': path, 'name': name, 'user': owner, 'inline': bool(data.get('inline')),
+                         'expires': now + LINK_TTL_SECONDS}
+    return jsonify({'url': f'/api/get/{token}', 'expires_in': LINK_TTL_SECONDS})
+
+
 def _thumb_dir() -> str:
     """Thumbnails go to the Hub cache place the admin chose (a pool), else
     the system disk as before. A pool that is gone falls back too."""
@@ -1519,7 +1614,9 @@ def upload_finish():
             ['files-trash', share.get('root', share['path']), path, str(data.get('name') or '')], user=as_user(session))
         if trashed is None:
             return jsonify({'error': error}), 409
-    return _helper_answer(*files_manager.run_helper(_finish_args(path, data, size), user=as_user(session)), 201)
+    result, error = _noted(files_manager.run_helper(_finish_args(path, data, size), user=as_user(session)),
+                           session, 'upload', path, [str(data.get('name') or '')])
+    return _helper_answer(result, error, 201)
 
 
 def _finish_args(path: str, data: dict[str, Any], size: str) -> list[str]:
@@ -1556,8 +1653,9 @@ def mkdir():
     _, path, _, bad = target(session, data, write=True)
     if bad:
         return bad
-    return _helper_answer(*files_manager.run_helper(['files-mkdir', path, str(data.get('name') or '')],
-                                                    user=as_user(session)))
+    return _helper_answer(*_noted(files_manager.run_helper(['files-mkdir', path, str(data.get('name') or '')],
+                                                           user=as_user(session)),
+                                  session, 'folder', path, [str(data.get('name') or '')]))
 
 
 @app.post('/api/rename')
@@ -1569,8 +1667,85 @@ def rename():
     _, path, _, bad = target(session, data, write=True)
     if bad:
         return bad
-    return _helper_answer(*files_manager.run_helper(
-        ['files-rename', path, str(data.get('old') or ''), str(data.get('new') or '')], user=as_user(session)))
+    old, new = str(data.get('old') or ''), str(data.get('new') or '')
+    return _helper_answer(*_noted(files_manager.run_helper(['files-rename', path, old, new], user=as_user(session)),
+                                  session, 'rename', path, [old], new=[new]))
+
+
+RENAME_MANY_MAX = 1000
+
+
+@app.post('/api/rename-many')
+def rename_many():
+    """Rename several items of one folder: {"share", "path", "names": [[old, new], ...]}.
+    New names may swap with old ones of the same batch (a.jpg <-> b.jpg): those go through
+    a hidden name first. Nothing is renamed over an item that stays."""
+    session, refused = need_session()
+    if refused:
+        return refused
+    data = _json_object()
+    _, path, _, bad = target(session, data, write=True)
+    if bad:
+        return bad
+    pairs = data.get('names')
+    if not isinstance(pairs, list) or not pairs or len(pairs) > RENAME_MANY_MAX \
+            or any(not isinstance(p, list) or len(p) != 2 or not all(isinstance(x, str) for x in p) for p in pairs):
+        return jsonify({'error': 'Choose what to rename.'}), 400
+    pairs = [(old, new.strip()) for old, new in pairs if old != new.strip()]
+    olds = [old for old, _ in pairs]
+    news = [new for _, new in pairs]
+    if len(set(olds)) != len(olds):
+        return jsonify({'error': 'An item is in the list twice.'}), 400
+    if len(set(news)) != len(news):
+        twice = next(n for n in news if news.count(n) > 1)
+        return jsonify({'error': f'Two items would both be called "{twice}".'}), 400
+    if any(not n or n in ('.', '..') or '/' in n or '\x00' in n for n in news):
+        return jsonify({'error': 'A new name is empty or has a "/" in it.'}), 400
+    user = as_user(session)
+    entries, error = files_manager.list_entries(path, user=user)
+    if entries is None:
+        return jsonify({'error': error}), 404
+    there = {str(e.get('name')) for e in entries}
+    missing = [o for o in olds if o not in there]
+    if missing:
+        return jsonify({'error': f'"{missing[0]}" is not there any more.'}), 409
+    staying = there - set(olds)
+    taken = [n for n in news if n in staying]
+    if taken:
+        return jsonify({'error': f'"{taken[0]}" is already there.'}), 409
+
+    renamed, renamed_from, failed = [], [], []
+    moving = set(olds)
+    parked = []                         # (hidden name, new name, old name)
+    for old, new in pairs:
+        if new in moving:               # the name is still used by another item of the batch
+            hidden = f'.alvaos-rename-{secrets.token_hex(6)}'
+            result, error = files_manager.run_helper(['files-rename', path, old, hidden], user=user)
+            if result is None:
+                failed.append(f'{old}: {error}')
+            else:
+                parked.append((hidden, new, old))
+            continue
+        result, error = files_manager.run_helper(['files-rename', path, old, new], user=user)
+        if result is None:
+            failed.append(f'{old}: {error}')
+        else:
+            renamed.append(new)
+            renamed_from.append(old)
+            moving.discard(old)
+    for hidden, new, old in parked:
+        result, error = files_manager.run_helper(['files-rename', path, hidden, new], user=user)
+        if result is None:
+            back, _ = files_manager.run_helper(['files-rename', path, hidden, old], user=user)
+            failed.append(f'{old}: {error}' if back is not None else f'{old}: {error} It is called "{hidden}" now.')
+        else:
+            renamed.append(new)
+            renamed_from.append(old)
+    if renamed:
+        _note(session, 'rename', path, renamed_from, new=renamed)
+    if not renamed:
+        return jsonify({'error': '; '.join(failed) or 'Nothing was renamed.', 'failed': failed}), 409
+    return jsonify({'success': not failed, 'renamed': renamed, 'failed': failed})
 
 
 @app.post('/api/copy')
@@ -1610,6 +1785,7 @@ def _move_or_copy(operation: str):
             failed.append(f'{name}: {problem}')
     if not moved:
         return jsonify({'error': '; '.join(failed) or 'Nothing was done.'}), 409
+    _note(session, 'copy' if operation == 'files-copy' else 'move', path, moved, to=dest)
     return jsonify({'success': True, 'moved': moved, 'failed': failed})
 
 
@@ -1636,6 +1812,7 @@ def delete():
             failed.append(f'{name}: {problem}')
     if not moved:
         return jsonify({'error': '; '.join(failed) or 'Nothing was deleted.'}), 409
+    _note(session, 'delete', path, moved)
     return jsonify({'success': True, 'moved': moved, 'failed': failed})
 
 
@@ -1713,6 +1890,9 @@ def grants_save():
                      'created_at': old['created_at'] if old else _now().isoformat()}
             grants.append(grant)
         _save_grants(grants)
+    folder, name = os.path.split(path.rstrip('/'))
+    if to or old:
+        _note(session, 'share' if to else 'unshare', folder, [name], new=sorted(set(to)) if to else None)
     return jsonify({'success': True, 'grant': _grant_view(grant) if grant else None})
 
 
@@ -1758,8 +1938,12 @@ def trash_restore():
         return bad
     if share.get('granted_by'):
         return jsonify({'error': f'Ask {share["granted_by"]} to get it back from their trash.'}), 403
-    return _helper_answer(*files_manager.run_helper(['files-trash-restore', share['path'], str(data.get('id') or '')],
-                                                    user=as_user(session)))
+    result, error = files_manager.run_helper(['files-trash-restore', share['path'], str(data.get('id') or '')],
+                                             user=as_user(session))
+    if result is not None and result.get('name'):
+        folder = os.path.join(share['path'], str(result.get('folder') or ''))
+        _note(session, 'restore', folder, [str(result['name'])])
+    return _helper_answer(result, error)
 
 
 @app.post('/api/trash/empty')
@@ -1785,6 +1969,7 @@ LINKS_FILE = os.path.join(STATE_DIR, 'files_links.json')
 SECRET_FILE = os.path.join(STATE_DIR, 'files_secret')
 LINK_DAYS = (0, 1, 7, 30, 90)
 DROP_LIMITS_GB = (0, 1, 5, 20, 100)   # how much an upload link takes in all; 0 = up to the share's space
+DOWNLOAD_LIMITS = (0, 1, 5, 10, 50)   # how often a view link may be downloaded; 0 = no limit
 
 
 def _secret() -> bytes:
@@ -1823,6 +2008,8 @@ def _public_link(link: dict[str, Any], token: str) -> dict[str, Any]:
             'max_bytes': link.get('max_bytes'), 'received': link.get('received', 0), 'owner': link['owner'],
             'new_files': int(link.get('new_files') or 0), 'last_upload': link.get('last_upload'),
             'created_at': link['created_at'], 'expires_at': link.get('expires_at'),
+            'opens': int(link.get('opens') or 0), 'last_opened': link.get('last_opened'),
+            'downloads': int(link.get('downloads') or 0), 'max_downloads': link.get('max_downloads'),
             'has_password': bool(link.get('password'))}
 
 
@@ -1860,10 +2047,17 @@ def create_link():
         max_gb = -1
     if max_gb not in DROP_LIMITS_GB:
         return jsonify({'error': 'Choose how much people may upload.'}), 400
+    try:
+        max_downloads = int(data.get('max_downloads') or 0) if mode == 'view' else 0
+    except (TypeError, ValueError):
+        max_downloads = -1
+    if max_downloads not in DOWNLOAD_LIMITS:
+        return jsonify({'error': 'Choose how often the link may be downloaded.'}), 400
     from password_utils import hash_password
     token = secrets.token_urlsafe(18)
     link = {'id': secrets.token_hex(6), 'share': share['name'], 'path': rel, 'name': os.path.basename(rel),
             'kind': kind, 'mode': mode, 'max_bytes': max_gb * 1024 ** 3 if max_gb else None, 'received': 0,
+            'max_downloads': max_downloads or None, 'downloads': 0, 'opens': 0,
             'owner': session['user'], 'role': session['role'], 'created_at': _now().isoformat(),
             'expires_at': (_now() + timedelta(days=days)).isoformat() if days else None,
             'password': hash_password(password) if password else None}
@@ -1871,6 +2065,7 @@ def create_link():
         links = _load_links()
         links[token] = link
         _save_links(links)
+    _note(session, 'link', os.path.dirname(path.rstrip('/')), [link['name']])
     return jsonify({'success': True, **_public_link(link, token)}), 201
 
 
@@ -1916,9 +2111,67 @@ def delete_link(link_id):
             return jsonify({'error': 'This link does not exist any more.'}), 404
         if session['role'] != 'admin' and links[token].get('owner') != session['user']:
             return jsonify({'error': 'Only the person who made a link can remove it.'}), 403
-        del links[token]
+        gone = links.pop(token)
         _save_links(links)
+    _note_unlink(session, [gone])
     return jsonify({'success': True})
+
+
+@app.post('/api/links/end-all')
+def end_all_links():
+    """Remove every link this person made (an admin's too: only their own)."""
+    session, refused = need_session()
+    if refused:
+        return refused
+    with _lock:
+        links = _load_links()
+        mine = [k for k, v in links.items() if v.get('owner') == session['user']]
+        gone = [links.pop(token) for token in mine]
+        if mine:
+            _save_links(links)
+    _note_unlink(session, gone)
+    return jsonify({'success': True, 'removed': len(mine)})
+
+
+def _note_unlink(session: dict[str, Any], gone: list[dict[str, Any]]) -> None:
+    shares = shares_for({'user': session['user'], 'role': session['role']})
+    for link in gone:
+        share = shares.get(str(link.get('share') or ''))
+        if share:
+            folder = os.path.dirname(os.path.join(share['path'], str(link.get('path') or '')).rstrip('/'))
+            _note(session, 'unlink', folder, [str(link.get('name') or '')])
+
+
+def _used_up(link: dict[str, Any]) -> bool:
+    limit = link.get('max_downloads')
+    return bool(limit) and int(link.get('downloads') or 0) >= int(limit or 0)
+
+
+def _take_download(token: str) -> bool:
+    """Count one download of a view link; False when it may not be downloaded any more."""
+    with _lock:
+        links = _load_links()
+        link = links.get(token)
+        if not link or _used_up(link):
+            return False
+        link['downloads'] = int(link.get('downloads') or 0) + 1
+        _save_links(links)
+    return True
+
+
+def _count_open(token: str) -> None:
+    with _lock:
+        links = _load_links()
+        if token in links:
+            links[token]['opens'] = int(links[token].get('opens') or 0) + 1
+            links[token]['last_opened'] = datetime.now(UTC).isoformat(timespec='seconds')
+            _save_links(links)
+
+
+def _close(stream: Any) -> None:
+    close = getattr(stream, 'close', None)
+    if close:
+        close()
 
 
 def _unlock_value(token: str) -> str:
@@ -1940,6 +2193,9 @@ def opened_link(token: str, upload: bool = False):
             return link, None, None, (jsonify({'error': 'This link needs a password.', 'needs_password': True}), 401)
     if upload != (link.get('mode') == 'upload'):
         return None, None, None, (jsonify({'error': 'This link does not allow that.'}), 403)
+    if _used_up(link):
+        return None, None, None, (jsonify({'error': 'This link has been downloaded as often as it may. '
+                                                    'Ask the person who sent it for a new one.'}), 410)
     owner = {'user': link['owner'], 'role': link.get('role', 'user')}
     share = shares_for(owner).get(link['share'])
     if not share or (upload and share['access'] != 'write'):
@@ -1968,7 +2224,9 @@ def public_info(token):
     if bad:
         return bad
     room = None if not link.get('max_bytes') else max(0, int(link['max_bytes']) - int(link.get('received') or 0))
-    return jsonify({'name': link['name'], 'kind': link['kind'], 'mode': link.get('mode', 'view'), 'room_bytes': room,
+    _count_open(token)
+    left = None if not link.get('max_downloads') else max(0, int(link['max_downloads']) - int(link.get('downloads') or 0))
+    return jsonify({'downloads_left': left, 'name': link['name'], 'kind': link['kind'], 'mode': link.get('mode', 'view'), 'room_bytes': room,
                     'owner': link['owner'],
                     'expires_at': link.get('expires_at'), 'nas_name': socket.gethostname().split('.')[0]})
 
@@ -2022,6 +2280,10 @@ def _public_stream(token: str, inline: bool):
     stream, error = files_manager.open_stream(path, part=part, user=owner)
     if stream is None:
         return jsonify({'error': error or 'The file could not be read.'}), 404
+    # A video or a resumed download asks again for later parts: only a read from the start counts.
+    if (not part or part[0] == 0) and not _take_download(token):
+        _close(stream)
+        return jsonify({'error': 'This link has been downloaded as often as it may.'}), 410
     mime, shown_inline = files_manager.content_type(name, inline)
     headers = {
         'Content-Disposition': f"{'inline' if shown_inline else 'attachment'}; filename*=UTF-8''{quote(name)}",
@@ -2066,6 +2328,9 @@ def public_zip(token):
     stream, error = files_manager.open_zip(path, user=owner)
     if stream is None:
         return jsonify({'error': error or 'This folder could not be read.'}), 404
+    if not _take_download(token):
+        _close(stream)
+        return jsonify({'error': 'This link has been downloaded as often as it may.'}), 410
     return _zip_response(stream, os.path.basename(rel) if rel else link['name'])
 
 
@@ -2183,6 +2448,7 @@ def public_upload_finish(token):
     result, error = files_manager.run_helper(_finish_args(base, data, size), user=owner)
     if result is not None:
         _count_file(token)
+        _note(None, 'drop', base, [str(data.get('name') or '').strip()])
     return _helper_answer(result, error, 201)
 
 

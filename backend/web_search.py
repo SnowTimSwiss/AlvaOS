@@ -129,7 +129,7 @@ def _checked_session() -> Any:
     from urllib3.connection import HTTPConnection, HTTPSConnection
 
     def checked(base: Any) -> Any:
-        class Checked(base):  # type: ignore[valid-type, misc]
+        class Checked(base):  # type: ignore[valid-type, misc, unused-ignore]  # depends on the urllib3 version
             def _new_conn(self) -> Any:
                 sock = super()._new_conn()
                 if not _peer_is_public(sock):

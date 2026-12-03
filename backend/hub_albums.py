@@ -12,12 +12,20 @@ can be one of the person's own pictures or one in a photo library. A picture tha
 moved or deleted simply no longer shows in the album (the page matches the lists
 against the pictures it has found); nothing is cleaned up behind the person's back.
 
+An album can be shared with the household: everyone else who uses Photos on this NAS sees
+it under "Shared with me" and can look at and download its pictures, read as the person who
+shared it (like a link, so only what they put in it). Which albums are shared is kept in
+SHARED_FILE; the album itself stays in its owner's file.
+
 The pages ask for everything at once (`GET /api/photos/library`: all the lists, small
 enough), and change one list per call.
 """
 
+import os
 import re
 import secrets
+import threading
+import time
 from datetime import datetime, UTC
 from typing import Any
 
@@ -26,6 +34,7 @@ from flask import Blueprint, jsonify, request
 import files_manager
 import hub_apps
 import hub_data
+from common import StateFileError, read_json_state, set_aside_broken, write_json_atomic
 
 bp = Blueprint('hub_albums', __name__)
 
@@ -36,6 +45,10 @@ MAX_ALBUMS = 200
 MAX_ITEMS = 20000
 MAX_BATCH = 5000
 MAX_REF = 1024
+SHARED_FILE = '/var/lib/alvaos/shared_albums.json'
+SHARED_SECONDS = 60          # how long an owner's album is trusted before it is read again
+_shared_lock = threading.Lock()
+_shared_cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
 
 
 def _now() -> str:
@@ -104,7 +117,7 @@ def library():
         data, _ = hub_data.read(place, _album_file(name[:-5]))
         if data and data.get('id'):
             albums.append({'id': data['id'], 'name': data.get('name', ''), 'items': _items(data),
-                           'created_at': data.get('created_at', '')})
+                           'created_at': data.get('created_at', ''), 'household': bool(data.get('household'))})
     albums.sort(key=lambda a: (a['name'].lower(), a['id']))
     fav, _ = hub_data.read(place, FAVOURITES)
     return jsonify({'albums': albums, 'favourites': _items(fav or {}), 'writable': place.writable})
@@ -182,14 +195,21 @@ def _apply(data: dict[str, Any], album: dict[str, Any]) -> str:
     if len(items) > MAX_ITEMS:
         return f'An album holds up to {MAX_ITEMS} pictures.'
     album['items'] = items
+    if 'household' in data:
+        album['household'] = data['household'] is True
     return ''
 
 
 @bp.patch('/api/photos/albums/<album_id>')
 def change_album(album_id):
-    """{name?, add?: [pictures], remove?: [pictures]}."""
+    """{name?, add?: [pictures], remove?: [pictures], household?: true|false}."""
     data = request.get_json(silent=True) or {}
-    return _change(album_id, lambda album: _apply(data, album))
+    answer = _change(album_id, lambda album: _apply(data, album))
+    if 'household' in data and not isinstance(answer, tuple) and answer.status_code == 200:
+        session, _ = hub_data.need_session('photos')
+        _set_shared(album_id, session if data['household'] is True else None)
+    _shared_cache.pop(album_id, None)
+    return answer
 
 
 @bp.delete('/api/photos/albums/<album_id>')
@@ -204,7 +224,11 @@ def delete_album(album_id):
     if not ALBUM_ID_RE.match(album_id):
         return jsonify({'error': 'That album is not known here.'}), 404
     error = hub_data.delete(place, _album_file(album_id))
-    return (jsonify({'error': error}), 409) if error else jsonify({'success': True})
+    if error:
+        return jsonify({'error': error}), 409
+    if _registry().get(album_id, {}).get('owner') == session['user']:
+        _set_shared(album_id, None)
+    return jsonify({'success': True})
 
 
 @bp.patch('/api/photos/favourites')
@@ -229,3 +253,71 @@ def change_favourites():
         if error:
             return jsonify({'error': error}), 409
     return jsonify({'success': True, 'favourites': _items(current)})
+
+
+# ── Albums shared with the household ─────────────────────────────────────────
+
+def _registry() -> dict[str, dict[str, Any]]:
+    try:
+        data = read_json_state(SHARED_FILE, {})
+    except StateFileError:
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict) and ALBUM_ID_RE.match(k)} \
+        if isinstance(data, dict) else {}
+
+
+def _set_shared(album_id: str, session: dict[str, Any] | None) -> None:
+    """Mark an album as shared by `session`'s person, or (None) not shared any more."""
+    with _shared_lock:
+        try:
+            read_json_state(SHARED_FILE, {})
+        except StateFileError:
+            set_aside_broken(SHARED_FILE)        # kept for a person to look at, not written over
+        data = _registry()
+        if session is None:
+            data.pop(album_id, None)
+        else:
+            data[album_id] = {'owner': session['user'], 'since': _now()}
+        os.makedirs(os.path.dirname(SHARED_FILE), exist_ok=True)
+        write_json_atomic(SHARED_FILE, data, mode=0o600)
+        _shared_cache.pop(album_id, None)
+
+
+def shared_album(album_id: str, viewer: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """(album, owner session) of an album someone else shared with the household, as the viewer
+    may see it now, or (None, None)."""
+    entry = _registry().get(album_id) if ALBUM_ID_RE.match(album_id or '') else None
+    if not entry or entry.get('owner') == viewer['user']:
+        return None, None
+    # The role as now, like a folder shared with people (files_server._granted): only "admin" is the admin.
+    owner = {'user': str(entry['owner']), 'role': 'admin' if entry['owner'] == 'admin' else 'user'}
+    settings = hub_apps.load()
+    if not hub_apps.allowed('photos', owner['user'], owner['role'], settings):
+        return None, None
+    now = time.monotonic()
+    cached = _shared_cache.get(album_id)
+    if cached and now - cached[0] < SHARED_SECONDS:
+        album = cached[1]
+    else:
+        place = hub_data.own_place('photos', owner, settings)
+        album = None
+        if place:
+            data, _ = hub_data.read(place, _album_file(album_id))
+            album = data if data and data.get('id') == album_id and data.get('household') else None
+        _shared_cache[album_id] = (now, album)
+    return (album, owner) if album else (None, None)
+
+
+@bp.get('/api/photos/shared')
+def shared_albums():
+    """Albums the others shared with the household: [{id, name, owner, items}]."""
+    session, refused = hub_data.need_session('photos')
+    if refused:
+        return refused
+    out = []
+    for album_id in _registry():
+        album, owner = shared_album(album_id, session)
+        if album and owner:
+            out.append({'id': album_id, 'name': album.get('name', ''), 'owner': owner['user'], 'items': _items(album)})
+    out.sort(key=lambda a: (a['name'].lower(), a['id']))
+    return jsonify({'albums': out})

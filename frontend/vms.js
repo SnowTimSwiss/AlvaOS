@@ -6,8 +6,8 @@
     const esc = window.escapeHtml || ((v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
     const svg = (name) => (window.alvaIcon ? window.alvaIcon(name, '', 'aria-hidden="true"') : '');
     const toast = (text, kind) => window.showToast && window.showToast(text, kind || 'success');
-    const OS_ICON = { windows11: 'monitor', windows10: 'monitor', linux: 'terminal', other: 'cpu' };
-    const OS_PRESET = { windows11: [4, 8192, 80], windows10: [2, 4096, 64], linux: [2, 2048, 32], other: [1, 1024, 16] };
+    const OS_ICON = { windows11: 'monitor', windows10: 'monitor', linux: 'terminal', other: 'cpu', haos: 'house' };
+    const OS_PRESET = { windows11: [4, 8192, 80], windows10: [2, 4096, 64], linux: [2, 2048, 32], other: [1, 1024, 16], haos: [2, 2048, 32] };
     const STATE_TEXT = { running: 'Running', starting: 'Starting…', stopping: 'Shutting down…', failed: 'Stopped with a problem', stopped: 'Off' };
     let state = null;
     let isos = null;
@@ -110,8 +110,13 @@
                     <button type="button" class="btn-danger-quiet" data-act="force">Switch off</button>`,
                 starting: '<button type="button" class="btn-secondary" disabled>Starting…</button>',
                 stopping: '<button type="button" class="btn-secondary" disabled>Shutting down…</button><button type="button" class="btn-danger-quiet" data-act="force">Switch off</button>',
-            }[vm.state] || `<button type="button" class="btn-primary" data-act="start">Start</button>
+            }[vm.state] || (vm.image && vm.image.state !== 'failed'
+                ? `<button type="button" class="btn-secondary" disabled>${vm.image.state === 'installing' ? 'Putting in the disk…' : `Downloading ${Number(vm.image.percent) || 0}%`}</button>
+                    <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>`
+                : vm.image ? `<button type="button" class="btn-primary" data-act="fetch">Try again</button>
+                    <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>` : '') || `<button type="button" class="btn-primary" data-act="start">Start</button>
                     <button type="button" class="btn-secondary" data-act="settings">Settings</button>
+                    <button type="button" class="btn-secondary btn-quiet" data-act="snapshots">Snapshots</button>
                     <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>`;
             const meta = [`${vm.os_name}`, `${vm.cpus} core${vm.cpus === 1 ? '' : 's'}`, `${gb(vm.memory_mb)} GB memory`,
                 `${vm.disk_gb} GB disk${vm.disk_used_bytes !== null ? ` (${bytes(vm.disk_used_bytes)} used)` : ''}`];
@@ -124,6 +129,7 @@
                         <div class="vm-meta">${esc(meta.join(' · '))}</div>
                         ${vm.iso_name ? `<div class="vm-meta">Installer attached: ${esc(vm.iso_name)}${vm.state === 'stopped' ? ' <button type="button" class="vm-link" data-act="eject">Eject</button>' : ''}</div>` : ''}
                         ${vm.problem ? `<div class="vm-problem">${esc(vm.problem)}</div>` : ''}
+                        ${vm.image && vm.image.state === 'failed' ? `<div class="vm-problem">${esc(vm.image.error || 'The image did not arrive.')}</div>` : ''}
                     </div>
                     <div class="vm-actions" aria-busy="${busy}">${buttons}</div>
                 </article>`;
@@ -137,6 +143,7 @@
         const act = btn.dataset.act;
         if (act === 'screen') return openScreen(vm);
         if (act === 'settings') return settingsDialog(vm);
+        if (act === 'snapshots') return snapshotsDialog(vm);
         if (act === 'eject') return change(vm, { iso: '' }, 'Installer ejected.');
         if (act === 'delete') {
             return window.confirmModal(`Delete "${vm.name}"?\nThe machine and its whole disk are removed for good. Restore points of the VMs folder may still hold an older copy.`,
@@ -172,6 +179,43 @@
         const d = openDialog({ title: esc(title), body: bodyHtml, actions: actionsHtml || ' ',
             className: 'vm-dialog', onClose: () => { dialogs -= 1; } });
         return { el: d.dialog, close: () => d.close() };
+    }
+
+    // Snapshots: the disks as they were, kept inside the disk files; taken and used while the machine is off.
+    async function snapshotsDialog(vm) {
+        const d = dialog(`Snapshots of "${vm.name}"`, '<p class="vm-meta">Loading…</p>',
+            '<button type="button" class="btn-secondary" data-close>Close</button><button type="button" class="btn-primary" data-take>Take a snapshot now</button>');
+        const body = d.el.querySelector('.modal-body') || d.el;
+        const when = (sec) => new Date(sec * 1000).toLocaleString();
+        const paint = (snaps, error) => {
+            body.innerHTML = error ? `<p class="vm-meta">${esc(error)}</p>`
+                : `<p class="vm-meta">A snapshot keeps the machine's disks as they are now; going back to one undoes everything done in the machine since. It is taken while the machine is off and uses space on the pool as the machine changes. The UEFI settings and the TPM are not part of it.</p>
+                ${snaps.length ? `<ul class="vm-snaps">${snaps.slice().reverse().map((x) => `<li data-at="${Number(x.at) || 0}"><span>${esc(when(x.at))}</span>
+                    <span><button type="button" class="btn-secondary btn-quiet" data-apply="${esc(x.name)}">Go back to this</button>
+                    <button type="button" class="btn-danger-quiet" data-del="${esc(x.name)}">Delete</button></span></li>`).join('')}</ul>`
+        : '<p class="vm-meta">No snapshots yet.</p>'}`;
+        };
+        const act = async (body2, done) => {
+            d.el.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+            try {
+                const got = await post(`/${vm.id}/snapshots`, body2);
+                paint(got.snapshots || []);
+                toast(got.message || done);
+            } catch (e) { toast(e.message, 'error'); }
+            d.el.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+        };
+        d.el.querySelector('[data-take]')?.addEventListener('click', () => act({ action: 'take' }, 'Snapshot taken.'));
+        body.addEventListener('click', (e) => {
+            const back = e.target.closest('[data-apply]');
+            const del = e.target.closest('[data-del]');
+            if (back) {
+                window.confirmModal(`Go back to the snapshot of ${when(Number(back.closest('li').dataset.at))}?\nEverything done in "${vm.name}" since is lost. Take a snapshot first to keep it.`,
+                    { danger: true, confirmLabel: 'Go back', onConfirm: () => act({ action: 'apply', name: back.dataset.apply }) });
+            } else if (del) {
+                act({ action: 'delete', name: del.dataset.del });
+            }
+        });
+        try { paint((await call(`/${vm.id}/snapshots`)).snapshots || []); } catch (e) { paint([], e.message); }
     }
 
     async function loadIsos() {
@@ -227,7 +271,8 @@
             <div class="vm-field"><span>What will run in it?</span>
                 <div class="vm-os" role="radiogroup">${types.map((t) => `
                     <label><input type="radio" name="vm-os" value="${esc(t.id)}"${t.id === os ? ' checked' : ''}>${svg(OS_ICON[t.id] || 'cpu')}${esc(t.name)}</label>`).join('')}</div></div>
-            <label class="vm-field">Installer<select id="vm-iso">${isoOptions('')}</select>${isoHelp}</label>
+            <label class="vm-field" id="vm-iso-field">Installer<select id="vm-iso">${isoOptions('')}</select>${isoHelp}</label>
+            <p class="vm-meta" id="vm-image-note" hidden>Nothing to install: the NAS downloads Home Assistant OS (about 400 MB) and starts it as it comes. Open it afterwards at the address it shows on its screen, port 8123.</p>
             <div class="vm-summary"><span id="vm-sum"></span></div>
             <details class="vm-more modal-details"><summary>More options</summary>
                 <div class="modal-disclosure-panel">
@@ -249,12 +294,19 @@
             q('#vm-disk').value = disk;
             q('#vm-sum').textContent = `${cpus} core${cpus === 1 ? '' : 's'} · ${gb(mem)} GB memory · ${disk} GB disk`;
         };
+        const imageOs = () => !!(types.find((t) => t.id === os) || {}).image;
+        const paintKind = () => {
+            q('#vm-iso-field').hidden = imageOs();
+            q('#vm-image-note').hidden = !imageOs();
+        };
         paint();
+        paintKind();
         d.el.addEventListener('change', (e) => {
             if (e.target.name === 'vm-os') {
                 os = e.target.value;
                 [cpus, mem, disk] = clamp(os);
                 paint();
+                paintKind();
             } else if (e.target.id === 'vm-cpus') { cpus = Math.max(1, Number(e.target.value) || 1); paint(); }
             else if (e.target.id === 'vm-mem') { mem = Math.max(256, Math.round((Number(e.target.value) || 1) * 1024)); paint(); }
             else if (e.target.id === 'vm-disk') { disk = Math.max(1, Number(e.target.value) || 1); paint(); }
@@ -267,10 +319,10 @@
             btn.textContent = 'Creating…';
             q('#vm-err').textContent = '';
             try {
-                state = await post('', { name: q('#vm-name').value, os, cpus, memory_mb: mem, disk_gb: disk, iso: q('#vm-iso').value,
+                state = await post('', { name: q('#vm-name').value, os, cpus, memory_mb: mem, disk_gb: disk, iso: imageOs() ? '' : q('#vm-iso').value,
                     autostart: q('#vm-auto').checked, ports: readPorts(d.el) });
                 d.close();
-                toast(`"${state.vm.name}" is made. Press Start.`);
+                toast(imageOs() ? `"${state.vm.name}" is made. Its disk is being downloaded.` : `"${state.vm.name}" is made. Press Start.`);
                 render();
             } catch (e) {
                 q('#vm-err').textContent = e.message;

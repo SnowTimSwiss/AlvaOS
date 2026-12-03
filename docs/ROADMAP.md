@@ -18,25 +18,26 @@ Current version: **beta-v0.8.1**
 
 ### Files
 - [x] "You use 42 of 100 GB" everywhere (Files, Photos, Calendar, Contacts and Chat)
-- [ ] Recent and Starred kept on the NAS, so every device sees the same
-- [ ] Search inside documents (text in PDFs and office files)
-- [ ] Activity: who changed, deleted or shared what
-- [ ] Links: download limit, how often opened, "end all my links"
+- [x] Recent and Starred kept on the NAS, so every device sees the same
+- [x] Search inside documents (text in PDFs and office files)
+- [x] Activity: who changed, deleted or shared what (Hub, computer drive and links; not SMB)
+- [x] Links: download limit, how often opened, "end all my links"
 - [x] Unpack ZIP files, download several files as one ZIP, folder sizes
-- [ ] Rename many files at once
+- [x] Rename many files at once
 - [x] Edit Office documents in the Hub with EuroOffice (installed by itself, no App Store step)
 - [ ] Share links for people without the app, done differently from the old Remote access
 - [ ] Docker images out of the system backup: see whether `/var/lib/docker` should be its own subvolume that system snapshots skip (images are downloaded again on restore, so only app data and settings need saving)
 
 ### Photos
-- [ ] Share an album with the household
+- [x] Share an album with the household
 - [ ] Better video thumbnails and playback
-- [ ] Photos on contacts
+- [x] Photos on contacts (kept from phones, set on the page, back to phones)
 
 ### Calendar and Contacts
 - [x] Events over several days: draw them across days, grab the ends of a bar to change its days (month and week)
-- [ ] Reminders (needs a way to reach the person: the Android app's notifications first)
-- [ ] Shared address books
+- [x] Reminders on the phone: an event's reminder goes to the phone's calendar over CalDAV (VALARM), which reminds
+- [ ] Reminders from the NAS itself (for people without a synced phone: the Android app's notifications first)
+- [x] Shared address books (a shared folder per book, chosen on the Hub page; also over CardDAV)
 - [ ] Sync that works away from home for other apps than ours
 
 ### Apps for phones and computers
@@ -68,28 +69,34 @@ Steps:
 What it needs from you: Windows code signing (else SmartScreen warns at install).
 
 ### AlvaOS Link
-- [ ] An own relay as a setting
+- [x] An own relay as a setting
 - [ ] arm64, if AlvaOS ever ships for ARM (needs the aarch64 build of iroh and an arm64 package)
 
 ### Buddy Backup and not being without the NAS
 - [ ] A *Take over* button: bring up the shares, the Hub and the people from the buddy's copy (a warm standby you start yourself, not automatic failover)
-- [ ] Tell the buddy when the power is out (UPS), so it can hold off a backup
+- [x] Automatic sends on each buddy's schedule; none while this NAS is on battery
+- [x] Tell the buddy when the power is out (UPS), so it can hold off a backup (the sender asks before an automatic send)
 
 ### Virtual machines
-- [ ] Home Assistant OS and other ready images in one click
-- [ ] Snapshots in the page
+- [x] Home Assistant OS in one click
+- [ ] Other ready images in one click
+- [x] Snapshots in the page (while the machine is off; the disks only)
 
 ### Apps and graphics cards
-- [ ] More catalog apps that can use a graphics card (Plex, Frigate, Stable Diffusion)
+- [x] Plex and Frigate in the catalog, with the graphics card
+- [ ] Stable Diffusion (or ComfyUI) in the catalog
 
 ### Chat
-- [ ] Pictures and files in a chat (for models that can read them)
+- [x] Pictures in a chat (for models that can read them)
+- [x] Files (PDF, Office, text) in a chat
 - [ ] Making pictures (only with a graphics card or a paid service; maybe a ComfyUI app)
-- [ ] Limits per person (messages or tokens per day) and a cost line for paid services
+- [x] A daily message limit per person
+- [x] How many tokens an answer took (under each answer)
+- [ ] Token limits and a cost line for paid services
 
 ### Assistant
-- [ ] Answers that stream word by word
-- [ ] An audit line in the notifications for every confirmed action
+- [x] Answers that stream word by word
+- [x] An audit line in the notifications for every confirmed action
 - [ ] "May do everything" mode (not recommended, clearly marked)
 
 ---

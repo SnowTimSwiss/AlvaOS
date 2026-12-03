@@ -38,7 +38,9 @@ def files_app_state():
 @require_auth(require_admin=True)
 def files_app():
     if request.method == 'POST':
-        on = bool((request.get_json(silent=True) or {}).get('enabled'))
+        on = (request.get_json(silent=True) or {}).get('enabled')
+        if not isinstance(on, bool):
+            return jsonify({'error': 'enabled must be true or false'}), 400
         _, err = _systemctl('enable' if on else 'disable', '--now')
         if err:
             return jsonify({'error': f'AlvaOS Files could not be turned {"on" if on else "off"}: {err}'}), 500
@@ -166,7 +168,9 @@ def hub():
     if request.method == 'POST':
         data = request.get_json(silent=True) or {}
         if 'enabled' in data:
-            on = bool(data.get('enabled'))
+            on = data.get('enabled')
+            if not isinstance(on, bool):
+                return jsonify({'error': 'enabled must be true or false'}), 400
             _, err = _systemctl('enable' if on else 'disable', '--now')
             if err:
                 return jsonify({'error': f'AlvaOS Hub could not be turned {"on" if on else "off"}: {err}'}), 500

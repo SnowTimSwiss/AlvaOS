@@ -64,6 +64,12 @@ def check_contact(raw: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
         return None, 'The birthday is not a date.'
     item['birthday'] = birthday
     item['favourite'] = bool(raw.get('favourite'))
+    photo = raw.get('photo')
+    if photo:
+        if not isinstance(photo, str) or len(photo) > hub_vcard.PHOTO_MAX * 4 // 3 + 64 \
+                or not hub_vcard.PHOTO_RE.match(photo):
+            return None, 'The photo could not be used (a JPEG or PNG of up to 256 KB).'
+        item['photo'] = photo
     if not (item['first'] or item['last'] or item['org'] or item['phones'] or item['emails']):
         return None, 'Give the contact a name, a phone number or an email address.'
     item['id'] = str(raw.get('id') or '') if ID_RE.match(str(raw.get('id') or '')) else secrets.token_urlsafe(9)
@@ -76,8 +82,23 @@ def clean(data: dict[str, Any]) -> dict[str, Any]:
             if isinstance(contacts, list) else []}
 
 
-def _place(session: dict[str, Any]) -> hub_data.Place | None:
-    return hub_data.own_place('contacts', session, hub_apps.load())
+def _place(session: dict[str, Any], book: str = 'own') -> hub_data.Place | None:
+    """The person's own address book ('own'), or a shared one ('shared:<folder>') the admin chose
+    on the Hub page and this person can open."""
+    settings = hub_apps.load()
+    if book == 'own':
+        return hub_data.own_place('contacts', session, settings)
+    return next((p for p in hub_data.shared_places('contacts', session, settings) if p.id == book), None)
+
+
+def shared_books(session: dict[str, Any]) -> list[hub_data.Place]:
+    return hub_data.shared_places('contacts', session, hub_apps.load())
+
+
+def _book() -> str:
+    data = request.get_json(silent=True) if request.method != 'GET' else None
+    raw = (data.get('book') if isinstance(data, dict) else None) or request.args.get('book') or 'own'
+    return str(raw)[:200]
 
 
 def _stamp() -> str:
@@ -104,23 +125,57 @@ def everything():
     session, refused = hub_data.need_session('contacts')
     if refused:
         return refused
-    place = _place(session)
-    if not place:
-        return jsonify({'contacts': [], 'has_own': False, 'writable': False})
+    books = []
+    for place in shared_books(session):
+        data, _ = hub_data.read(place, FILE)
+        books.append({'id': place.id, 'name': place.name, 'writable': place.writable,
+                      'contacts': [_public(c) for c in clean(data or {})['contacts']]})
+    own = _place(session)
+    if not own:
+        return jsonify({'contacts': [], 'has_own': False, 'writable': False, 'books': books})
+    place = own
     data, error = hub_data.read(place, FILE)
     if data is None:
         return jsonify({'error': error}), 409
-    contacts = [{k: v for k, v in c.items() if k not in ('uid', 'href')} for c in clean(data)['contacts']]
-    return jsonify({'contacts': contacts, 'has_own': True, 'writable': place.writable})
+    contacts = [_public(c) for c in clean(data)['contacts']]
+    return jsonify({'contacts': contacts, 'has_own': True, 'writable': place.writable, 'books': books})
+
+
+def _public(c: dict[str, Any]) -> dict[str, Any]:
+    """A contact for the page: the photo only as "there is one" (it comes from /api/contacts/photo)."""
+    out = {k: v for k, v in c.items() if k not in ('uid', 'href', 'photo')}
+    if c.get('photo'):
+        out['photo'] = True
+    return out
+
+
+@bp.get('/api/contacts/photo/<contact_id>')
+def photo(contact_id):
+    import base64
+    session, refused = hub_data.need_session('contacts')
+    if refused:
+        return refused
+    place = _place(session, _book())
+    data, _ = hub_data.read(place, FILE) if place else ({}, '')
+    found = next((c for c in clean(data or {})['contacts'] if c.get('id') == contact_id), None)
+    picture = str((found or {}).get('photo') or '')
+    if not hub_vcard.PHOTO_RE.match(picture):
+        return jsonify({'error': 'No photo.'}), 404
+    kind, raw = picture[5:].split(';base64,', 1)
+    return Response(base64.b64decode(raw), 200, {'Content-Type': kind, 'Cache-Control': 'private, max-age=300',
+                                                 'X-Content-Type-Options': 'nosniff'})
 
 
 def change(session: dict[str, Any], work: Callable[[dict[str, Any]], tuple[Any, str]]):
-    place = _place(session)
+    book = _book()
+    place = _place(session, book)
     if not place:
+        if book != 'own':
+            return jsonify({'error': 'That address book is not there for you (any more).'}), 404
         return jsonify({'error': 'You have no place for contacts yet. Ask whoever runs this NAS for a '
                                  'personal folder.'}), 409
     if not place.writable:
-        return jsonify({'error': 'You can only look at your contacts, not change them.'}), 403
+        return jsonify({'error': 'You can only look at these contacts, not change them.'}), 403
     with hub_data.lock(place, FILE):
         data, error = hub_data.read(place, FILE)
         if data is None:
@@ -146,11 +201,14 @@ def save_item():
         return jsonify({'error': 'Nothing to save.'}), 400
 
     def work(data: dict[str, Any]) -> tuple[Any, str]:
+        if raw.get('photo') is True:          # the page only knows there is a photo: keep it
+            old: dict[str, Any] = next((c for c in data['contacts'] if c.get('id') == raw.get('id')), {})
+            raw['photo'] = old.get('photo') or ''
         item, problem = check_contact(raw)
         if item is None:
             return None, problem
         problem = upsert(data['contacts'], item)
-        return ({k: v for k, v in item.items() if k not in ('uid', 'href')}, problem)
+        return (_public(item), problem)
 
     return change(session, work)
 
@@ -220,7 +278,7 @@ def export_cards():
     session, refused = hub_data.need_session('contacts')
     if refused:
         return refused
-    place = _place(session)
+    place = _place(session, _book())
     data, error = hub_data.read(place, FILE) if place else ({}, '')
     if data is None:
         return jsonify({'error': error}), 409

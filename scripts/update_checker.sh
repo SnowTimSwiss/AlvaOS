@@ -72,10 +72,11 @@ if alvaos.get("update_available") and not auto_apply:
 
 # Auto-apply logic
 if auto_apply and alvaos.get("update_available"):
-    release = alvaos.get("release")
-    assets = release.get("assets", [])
+    # A malformed release must not stop the script before the final state is written.
+    release = alvaos.get("release") or {}
+    assets = release.get("assets") or []
     # Find .deb asset
-    deb_url = next((a["browser_download_url"] for a in assets if a["browser_download_url"].endswith(".deb")), None)
+    deb_url = next((a["browser_download_url"] for a in assets if str(a.get("browser_download_url") or "").endswith(".deb")), None)
 
     if deb_url:
         print(f"Auto-applying update: {release.get('tag_name')}")

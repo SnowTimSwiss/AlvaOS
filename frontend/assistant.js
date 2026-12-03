@@ -8,6 +8,7 @@
     let history = [];
     let panel = null;
     let busy = false;
+    let live = null;          // the answer while it is written: { text, looking: [] }
     let level = 'read';
 
     function loadHistory() {
@@ -74,9 +75,40 @@
         list.innerHTML = history.filter((m) => !m.note).map((m) => (m.role === 'user'
             ? `<div class="ai-msg ai-user">${esc(m.content)}</div>`
             : `<div class="ai-msg ai-bot${m.error ? ' ai-error' : ''}">${format(m.content)}${looked(m.looked_at, m.ran)}${proposalsHtml(m)}</div>`)).join('')
-            + (busy ? '<div class="ai-msg ai-bot ai-thinking" role="status">Looking<span>.</span><span>.</span><span>.</span></div>' : '');
+            + (busy ? liveHtml() : '');
         list.querySelectorAll('[data-decide]').forEach((b) => b.addEventListener('click', () => decide(b.dataset.id, b.dataset.decide)));
         list.scrollTop = list.scrollHeight;
+    }
+
+    function liveHtml() {
+        if (live && live.text) return `<div class="ai-msg ai-bot" aria-live="polite">${format(live.text)}</div>`;
+        const what = live && live.looking.length ? `Looking at ${esc(live.looking[live.looking.length - 1].replace(/_/g, ' '))}` : 'Looking';
+        return `<div class="ai-msg ai-bot ai-thinking" role="status">${what}<span>.</span><span>.</span><span>.</span></div>`;
+    }
+
+    // Lines of JSON from the NAS while the answer is written (api_ai.ai_chat with "stream").
+    async function readStream(res) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let painted = 0;
+        for (;;) {
+            const { value, done } = await reader.read();
+            buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+            const lines = buffer.split('\n');
+            buffer = done ? '' : lines.pop();
+            for (const line of lines) {
+                if (!line.trim()) continue;
+                const event = JSON.parse(line);
+                if (event.error) throw new Error(event.error);
+                if (event.done) return event.done;
+                if (event.t) live.text += event.t;
+                if (event.reset) live.text = '';
+                if (event.looking) live.looking.push(event.looking);
+            }
+            if (Date.now() - painted > 60) { painted = Date.now(); render(); }
+            if (done) throw new Error('The answer stopped before it was finished.');
+        }
     }
 
     // A change the assistant suggests. It runs only when the person presses
@@ -133,15 +165,23 @@
                 body: JSON.stringify({
                     messages: history.filter((m) => !m.error).map(({ role, content }) => ({ role, content })),
                     page: window.location.pathname.split('/').pop() || 'index.html',
+                    stream: !!(window.ReadableStream && window.TextDecoder),
                 }),
             });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(data.error || 'The assistant could not answer.');
+            live = { text: '', looking: [] };
+            let data;
+            if (res.ok && (res.headers.get('Content-Type') || '').includes('ndjson')) {
+                data = await readStream(res);
+            } else {
+                data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.error || 'The assistant could not answer.');
+            }
             history.push({ role: 'assistant', content: data.reply, looked_at: data.looked_at, ran: data.ran || [], proposals: data.proposals || [] });
         } catch (e) {
             history.push({ role: 'assistant', content: e.message, error: true });
         } finally {
             busy = false;
+            live = null;
             saveHistory();
             render();
             input.focus();

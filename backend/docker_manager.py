@@ -9,6 +9,7 @@ import subprocess
 import json
 import os
 import re
+import threading
 from typing import Callable
 
 from common import build_privileged_cmd, privilege_error_message
@@ -182,7 +183,7 @@ class DockerManager:
             if not re.match(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]*$', container_id):
                 return None, "Invalid container ID format"
 
-            # Security: Validate command to prevent shell injection
+            # A filter, not a sandbox: this is the admin's own shell inside the container.
             if not command or not isinstance(command, str):
                 return None, "Invalid command"
             # Allow only safe characters: alphanumeric, spaces, basic shell operators, paths
@@ -191,8 +192,8 @@ class DockerManager:
             for pattern in dangerous_patterns:
                 if pattern in command:
                     return None, f"Command contains forbidden pattern: {pattern}"
-            # Allow only whitelisted characters
-            if not re.match(r'^[a-zA-Z0-9_./\-\s:*]+$', command):
+            # Only a literal space; a line break would start a second command.
+            if not re.fullmatch(r'[a-zA-Z0-9_./\-: *]+', command):
                 return None, "Command contains invalid characters"
 
             cmd = ['exec']
@@ -230,18 +231,6 @@ class DockerManager:
             return None, "Command timed out"
         except Exception as e:  # noqa: BLE001 - any failure is returned to the caller as text
             return None, str(e)
-
-    def get_container_stats(self, container_id: str) -> tuple[dict | None, str | None]:
-        """Get container resource usage statistics"""
-        result, error = self._run_docker_command(['stats', '--no-stream', '--format', '{{json .}}', container_id])
-        if error or result is None:
-            return None, error
-
-        try:
-            stats = json.loads(result.stdout)
-            return stats, None
-        except json.JSONDecodeError as e:
-            return None, f"Failed to parse stats: {str(e)}"
 
     def create_container_from_compose(
         self,
@@ -281,6 +270,8 @@ class DockerManager:
 
                 output = []
                 assert process.stdout is not None  # stdout=PIPE
+                watchdog = threading.Timer(3600, process.kill)   # a registry that stops answering must not block forever
+                watchdog.start()
                 while True:
                     line = process.stdout.readline()
                     if not line and process.poll() is not None:
@@ -290,6 +281,7 @@ class DockerManager:
                         output.append(line_stripped)
                         callback(line_stripped)
 
+                watchdog.cancel()
                 returncode = process.poll()
                 full_output = "\n".join(output)
 
@@ -338,6 +330,7 @@ class DockerManager:
         if project_name is None:
             project_name = app_name
 
+        compose_file = None
         try:
             compose_str = yaml.dump(compose_dict)
             compose_str = compose_str.replace('${POOL_PATH}', pool_path)
@@ -358,6 +351,9 @@ class DockerManager:
                     )
                     output = []
                     assert process.stdout is not None  # stdout=PIPE
+                    # A registry that stops answering must not block the install forever.
+                    watchdog = threading.Timer(timeout, process.kill)
+                    watchdog.start()
                     while True:
                         line = process.stdout.readline()
                         if not line and process.poll() is not None:
@@ -366,6 +362,7 @@ class DockerManager:
                             line_stripped = line.strip()
                             output.append(line_stripped)
                             callback(line_stripped)
+                    watchdog.cancel()
                     returncode = process.poll()
                     if returncode != 0:
                         return False, "\n".join(output)
@@ -398,17 +395,10 @@ class DockerManager:
             return False, str(e)
         finally:
             try:
-                if 'compose_file' in locals() and compose_file and os.path.exists(compose_file):
+                if compose_file and os.path.exists(compose_file):
                     os.unlink(compose_file)
             except OSError:
                 pass
-
-    def pull_image(self, image: str) -> tuple[bool, str | None]:
-        """Pull a Docker image"""
-        result, error = self._run_docker_command(['pull', image], timeout=300)
-        if error or result is None:
-            return False, error
-        return True, None
 
     def check_docker_running(self) -> tuple[bool, str | None]:
         """Check if Docker daemon is running"""

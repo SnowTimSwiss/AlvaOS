@@ -83,8 +83,6 @@ def build_privileged_cmd(cmd, env=None):
     When the backend already runs as root (development, installer) the command
     is returned unchanged.
     """
-    if cmd and cmd[0] == 'sudo':
-        cmd = [c for c in cmd[1:] if c != '-n'] if cmd[1:2] == ['-n'] else cmd[1:]
     if is_root_user():
         return list(cmd)
     wrapped = ['sudo', '-n', PRIV_HELPER]
@@ -140,7 +138,7 @@ def run_sudo_command(cmd, timeout=30, extra_env=None, input=None):
 
         if result.returncode != 0:
             special = privilege_error_message(result, final_cmd)
-            if special and 'password' in special.lower():
+            if special and 'passwordless sudo' in special:
                 return None, special
             if special:
                 return result, special
@@ -283,3 +281,13 @@ def _read_cpu_temperature_c():
     except Exception as e:  # noqa: BLE001 - temperature is optional, a sensor failure only prints a warning
         print(f"Warning: Failed to read CPU temperature: {e}")
     return None
+
+
+def is_private_host(host: str) -> bool:
+    """A device on this network or this machine: an IP in a private range, or a name that is local."""
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return '.' not in host or host.endswith(('.local', '.lan', '.home.arpa', '.internal'))
+    return ip.is_private or ip.is_loopback or ip.is_link_local

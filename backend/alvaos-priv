@@ -11,7 +11,7 @@ alvaos-priv — the only program the AlvaOS backend may run as root.
                                                             (the same, as one person: Linux checks their rights)
     sudo -n /opt/alvaos/bin/alvaos-priv vault-open NAME HOST EXPORT MODE   (key on stdin)
     sudo -n /opt/alvaos/bin/alvaos-priv vault-close NAME
-    sudo -n /opt/alvaos/bin/alvaos-priv vm-setup | vm-prepare ID | vm-grow ID | vm-delete ID | vm-isos   (virtual machines, see vm_ops.py)
+    sudo -n /opt/alvaos/bin/alvaos-priv vm-setup | vm-prepare ID | vm-grow ID | vm-delete ID | vm-isos | vm-snapshots ID | vm-snapshot ID ...   (virtual machines, see vm_ops.py)
 
 Every command line is checked by priv_policy before it runs. Nothing is ever
 passed to a shell. Denials exit with status 126 and are logged to
@@ -393,6 +393,8 @@ def file_size(argv):
 FILES_OPS = {
     'files-list': (1, lambda a: {'entries': files_ops.list_dir(a[0])}),
     'files-search': (2, lambda a: files_ops.search(a[0], a[1])),
+    'files-search-text': (2, lambda a: files_ops.search_text(a[0], a[1])),
+    'files-text-of': (1, lambda a: files_ops.text_of(a[0], sys.stdin.buffer)),
     'files-tree': (1, lambda a: files_ops.tree(a[0])),
     'files-media': (1, lambda a: files_ops.media(a[0])),
     'files-unzip': (2, lambda a: files_ops.unzip(a[0], a[1])),

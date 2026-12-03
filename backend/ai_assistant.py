@@ -4,15 +4,20 @@
 It talks to any OpenAI-compatible chat API (Ollama on the network or in the
 cloud, OpenAI, OpenRouter, LM Studio, ...). To answer, it may read the same
 API endpoints the web page uses, as the signed-in admin, through a fixed list
-of read-only endpoints without secrets. It cannot change anything yet.
+of read-only endpoints without secrets. It never changes anything by itself:
+at the "ask" level it only proposes changes, which run after the person
+confirms them.
 """
 
 import json
+import math
 import os
 import re
+from urllib.parse import urlsplit
+from collections.abc import Generator, Iterator
 from typing import Any, Callable
 
-from common import ensure_directories
+from common import ensure_directories, is_private_host
 
 SETTINGS_FILE = '/var/lib/alvaos/ai.json'
 MAX_ROUNDS = 6
@@ -112,7 +117,8 @@ COMMANDS: dict[str, tuple[str, list[str], tuple[str, str, 're.Pattern[str]'] | N
     'service_status': ('The state and last lines of one service (systemctl status)',
                        ['/usr/bin/systemctl', 'status', '--no-pager', '-n', '25', '{}'],
                        ('service', 'One of smbd, nmbd, nfs-kernel-server, docker, ssh, alvaos, alvaos-files, '
-                        'nut-server, nut-monitor, NetworkManager, systemd-timesyncd', SERVICE_RE)),
+                        'alvaos-watchdog, nut-server, nut-monitor, NetworkManager, systemd-timesyncd, '
+                        'systemd-resolved, or alvaos-vm@ followed by the 8-character machine id', SERVICE_RE)),
     'time_sync': ('Whether the clock is synchronised (timedatectl)', ['/usr/bin/timedatectl'], None),
     'name_lookup': ('What address a name resolves to (getent ahosts)', ['/usr/bin/getent', 'ahosts', '{}'],
                     ('host', 'A host name like example.com or nas.local', HOST_RE)),
@@ -400,7 +406,7 @@ def build_action(name: str, args: dict[str, Any], read: Callable[[str], tuple[in
             gb = float(str(args.get('gigabytes')))
         except (TypeError, ValueError):
             gb = -1
-        if gb < 0 or gb > 1_000_000:
+        if not math.isfinite(gb) or gb < 0 or gb > 1_000_000:
             raise ValueError('Give the limit in GB, or 0 for no limit.')
         size = f'{gb:g} GB'
         return {'title': f'No space limit for "{share.get("name")}"' if gb == 0 else
@@ -620,13 +626,24 @@ def check_url(url: str) -> bool:
     return bool(re.match(r'^https?://[A-Za-z0-9.\-\[\]:]+(/[A-Za-z0-9._~/-]*)?$', url or ''))
 
 
+def key_problem(conn: dict[str, Any]) -> str:
+    """Why the key of this connection must not be sent, or ''. Over plain http a key is readable on
+    the way, which is fine inside the home network (Ollama, LM Studio) but not across the internet."""
+    url = str(conn.get('base_url') or '')
+    if conn.get('api_key') and url.startswith('http://') and not is_private_host(urlsplit(url).hostname or ''):
+        return (f'{conn.get("name") or "This service"}: an API key must not be sent over http:// across the internet; '
+                'use an https:// address.')
+    return ''
+
+
 def thinking_of(conn: dict[str, Any], model: str) -> str:
     return conn.get('thinking', {}).get(model) or guess_thinking(model)
 
 
 def usable(conn: dict[str, Any]) -> bool:
     """Can AlvaOS talk to this connection (an address, and a key when it needs one)?"""
-    return check_url(conn.get('base_url', '')) and (not PROVIDERS[conn['provider']]['needs_key'] or bool(conn['api_key']))
+    return (check_url(conn.get('base_url', '')) and not key_problem(conn)
+            and (not PROVIDERS[conn['provider']]['needs_key'] or bool(conn['api_key'])))
 
 
 def _new_id(name: str, taken: list[str]) -> str:
@@ -677,14 +694,14 @@ def _connections_from(payload: Any, current: list[dict[str, Any]]) -> tuple[list
 def _check_connection(conn: dict[str, Any]) -> str:
     if not check_url(conn['base_url']):
         return f'{conn["name"]}: enter the address of the service, like http://192.168.1.20:11434/v1.'
-    return ''
+    return key_problem(conn)
 
 
 def save_settings(current: dict[str, Any], payload: dict[str, Any],
                   path: str | None = None) -> tuple[dict[str, Any], str]:
     """Change the settings. `connections` replaces the list of AI services;
     `assistant` ({connection, model}) chooses the assistant's model. The
-    fields of the time with one service (provider, base_url, model, api_key,
+    older single-service fields (provider, base_url, model, api_key,
     clear_key) still change the assistant's connection."""
     path = path or SETTINGS_FILE
     connections = [dict(c, models=list(c['models'])) for c in current['connections']]
@@ -824,6 +841,8 @@ def list_models(conn: dict[str, Any], get: Callable[..., Any] | None = None) -> 
         get = requests.get
     if not check_url(conn.get('base_url', '')):
         return [], 'Enter the address of the service first.'
+    if key_problem(conn):
+        return [], key_problem(conn)
     headers = {'Authorization': f"Bearer {conn['api_key']}"} if conn.get('api_key') else {}
     try:
         res = get(conn['base_url'].rstrip('/') + '/models', headers=headers, timeout=15)
@@ -836,6 +855,10 @@ def list_models(conn: dict[str, Any], get: Callable[..., Any] | None = None) -> 
     try:
         data = res.json()
     except ValueError:
+        data = None
+    if isinstance(data, list):
+        data = {'data': [m if isinstance(m, dict) else {'id': m} for m in data]}
+    if not isinstance(data, dict):
         return [], 'The service sent no list of models. Type the model names instead.'
     found = sorted({str(m.get('id')) for m in (data.get('data') or data.get('models') or [])
                     if isinstance(m, dict) and MODEL_RE.match(str(m.get('id') or m.get('name') or ''))
@@ -874,21 +897,27 @@ def tool_specs(level: str = 'read') -> list[dict[str, Any]]:
     return specs
 
 
-def call_model(settings: dict[str, Any], messages: list[dict[str, Any]], post: Callable | None = None,
-               use_tools: bool = True) -> dict[str, Any]:
-    """One chat completion. Returns the assistant message."""
+def _post_model(settings: dict[str, Any], messages: list[dict[str, Any]], post: Callable | None,
+                use_tools: bool, stream: bool) -> Any:
+    """The service's answer to one chat completion request, or a RuntimeError with a sentence."""
     if post is None:
         import requests
         post = requests.post
+    problem = key_problem(settings)          # also for settings saved before this check existed
+    if problem:
+        raise RuntimeError(problem)
     headers = {'Content-Type': 'application/json'}
     if settings.get('api_key'):
         headers['Authorization'] = f"Bearer {settings['api_key']}"
     body: dict[str, Any] = {'model': settings['model'], 'messages': messages, 'temperature': 0.2}
     if use_tools:
         body['tools'] = tool_specs(settings.get('level', 'read'))
+    if stream:
+        body['stream'] = True
     url = settings['base_url'].rstrip('/') + '/chat/completions'
     try:
-        res = post(url, headers=headers, json=body, timeout=180)
+        extra: dict[str, Any] = {'stream': True} if stream else {}
+        res = post(url, headers=headers, json=body, timeout=180, **extra)
     except Exception as e:  # noqa: BLE001 - requests raises many kinds
         kind = type(e).__name__
         if 'Timeout' in kind:
@@ -909,10 +938,72 @@ def call_model(settings: dict[str, Any], messages: list[dict[str, Any]], post: C
             raise RuntimeError(f'The AI service does not know the model "{settings["model"]}". '
                                f'(For Ollama: ollama pull {settings["model"]})')
         raise RuntimeError(f'The AI service answered {res.status_code}{": " + detail if detail else ""}')
-    data = res.json()
+    return res
+
+
+def call_model(settings: dict[str, Any], messages: list[dict[str, Any]], post: Callable | None = None,
+               use_tools: bool = True) -> dict[str, Any]:
+    """One chat completion. Returns the assistant message."""
+    data = _post_model(settings, messages, post, use_tools, stream=False).json()
     message = ((data.get('choices') or [{}])[0] or {}).get('message') or {}
     if not isinstance(message, dict):
         raise RuntimeError('The AI service gave an answer AlvaOS does not understand.')
+    return message
+
+
+def stream_model(settings: dict[str, Any], messages: list[dict[str, Any]], post: Callable | None = None,
+                 use_tools: bool = True) -> Generator[str, None, dict[str, Any]]:
+    """One chat completion, streamed: yields the text as it comes and returns (StopIteration.value)
+    the whole assistant message, tool calls put together from their pieces."""
+    res = _post_model(settings, messages, post, use_tools, stream=True)
+    content: list[str] = []
+    calls: dict[int, dict[str, Any]] = {}
+    try:
+        for raw in res.iter_lines():
+            line = raw.decode('utf-8', 'replace') if isinstance(raw, bytes) else str(raw or '')
+            if not line.startswith('data:'):
+                continue
+            payload = line[5:].strip()
+            if payload == '[DONE]':
+                break
+            try:
+                chunk = json.loads(payload)
+            except ValueError:
+                continue
+            if not isinstance(chunk, dict):
+                continue
+            if chunk.get('error'):
+                err = chunk['error']
+                raise RuntimeError(f"The AI service stopped: {err.get('message') if isinstance(err, dict) else err}")
+            delta = ((chunk.get('choices') or [{}])[0] or {}).get('delta') or {}
+            if delta.get('content'):
+                content.append(str(delta['content']))
+                yield str(delta['content'])
+            for piece in delta.get('tool_calls') or []:
+                if not isinstance(piece, dict):
+                    continue
+                index = piece.get('index')
+                call = calls.setdefault(index if isinstance(index, int) and 0 <= index < 64 else 0,
+                                        {'id': '', 'type': 'function', 'function': {'name': '', 'arguments': ''}})
+                call['id'] = piece.get('id') or call['id']
+                function = piece.get('function') or {}
+                call['function']['name'] += str(function.get('name') or '')
+                call['function']['arguments'] += str(function.get('arguments') or '')
+    finally:
+        close = getattr(res, 'close', None)
+        if close:
+            close()
+    message: dict[str, Any] = {'role': 'assistant', 'content': ''.join(content)}
+    if calls:
+        message['tool_calls'] = [calls[i] for i in sorted(calls)]
+    return message
+
+
+def _whole(settings: dict[str, Any], messages: list[dict[str, Any]], post: Callable | None = None,
+           use_tools: bool = True) -> Generator[str, None, dict[str, Any]]:
+    """call_model in the shape of stream_model: nothing streamed, the message returned."""
+    message = call_model(settings, messages, post, use_tools)
+    yield from ()
     return message
 
 
@@ -1034,6 +1125,19 @@ def chat(settings: dict[str, Any], history: Any, read: Callable[[str], tuple[int
          run: Callable[[list[str]], tuple[int, str]] | None = None) -> dict[str, Any]:
     """Answer the last question. Returns {'reply', 'looked_at', 'proposals'};
     proposals (at the "ask" level) are changes the person still has to confirm."""
+    for event in chat_events(settings, history, read, post, page, run, stream=False):
+        if 'done' in event:
+            return event['done']
+    raise RuntimeError('The assistant did not answer.')
+
+
+def chat_events(settings: dict[str, Any], history: Any, read: Callable[[str], tuple[int, Any]],
+                post: Callable | None = None, page: str = '',
+                run: Callable[[list[str]], tuple[int, str]] | None = None,
+                stream: bool = True) -> Iterator[dict[str, Any]]:
+    """The answer as events: {'t': text} while it is written, {'reset': True} when what was
+    written turned out to be a step on the way (the model asked to look at something),
+    {'looking': tool} for each look, and last {'done': {...as chat()}}."""
     level = settings.get('level', 'read')
     prompt = SYSTEM_PROMPT + (ASK_PROMPT if level == 'ask' else READ_PROMPT) + LINK_PROMPT
     if page in PAGES:
@@ -1044,18 +1148,23 @@ def chat(settings: dict[str, Any], history: Any, read: Callable[[str], tuple[int
     looked_at: list[str] = []
     ran: list[str] = []
     proposals: list[dict[str, Any]] = []
+    model = stream_model if stream else _whole
 
     def answer(message: dict[str, Any]) -> dict[str, Any]:
         return {'reply': str(message.get('content') or '').strip() or '(No answer.)', 'looked_at': looked_at,
                 'ran': ran, 'proposals': proposals}
 
     for _ in range(MAX_ROUNDS):
-        message = call_model(settings, messages, post)
+        message = yield from _texts(model(settings, messages, post))
         calls = message.get('tool_calls') or calls_in_text(message.get('content'))
         if not calls:
-            return answer(message)
+            yield {'done': answer(message)}
+            return
+        if message.get('content'):
+            yield {'reset': True}
+        calls = calls[:8]   # every call kept in the message needs its own answer below
         messages.append({'role': 'assistant', 'content': message.get('content') or '', 'tool_calls': calls})
-        for call in calls[:8]:
+        for call in calls:
             function = (call or {}).get('function') or {}
             name = str(function.get('name') or '')
             call_id = str((call or {}).get('id') or name)
@@ -1077,11 +1186,23 @@ def chat(settings: dict[str, Any], history: Any, read: Callable[[str], tuple[int
                 shown, result_text = run_command_tool(_args(function), run or _run_command)
                 if shown:
                     ran.append(shown)
+                    yield {'looking': 'run_command'}
                 messages.append({'role': 'tool', 'tool_call_id': call_id, 'content': result_text})
                 continue
             looked_at.append(name)
+            yield {'looking': name}
             messages.append({'role': 'tool', 'tool_call_id': call_id,
                              'content': run_tool(name, read, _args(function))})
-    message = call_model(settings, messages + [{'role': 'user', 'content': 'Answer now with what you found.'}],
-                         post, use_tools=False)
-    return answer(message)
+    message = yield from _texts(model(settings, messages + [{'role': 'user', 'content': 'Answer now with what you found.'}],
+                                      post, use_tools=False))
+    yield {'done': answer(message)}
+
+
+def _texts(pieces: Generator[str, None, dict[str, Any]]) -> Generator[dict[str, Any], None, dict[str, Any]]:
+    """Pass a model's text on as {'t': ...} events and hand back its message."""
+    while True:
+        try:
+            piece = next(pieces)
+        except StopIteration as stop:
+            return stop.value
+        yield {'t': piece}

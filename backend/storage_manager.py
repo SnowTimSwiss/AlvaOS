@@ -109,15 +109,6 @@ def _existing_probe_path(path):
     if not _is_safe_path(target):
         return '/'
     probe = os.path.realpath(target)
-    # Security: verify realpath is still under allowed roots
-    allowed_roots = ['/mnt/', '/var/lib/alvaos/', '/tmp/', '/home/', '/']
-    probe_allowed = False
-    for root in allowed_roots:
-        if probe.startswith(root) or probe == root.rstrip('/'):
-            probe_allowed = True
-            break
-    if not probe_allowed:
-        return '/'
     while probe != '/' and not os.path.exists(probe):
         next_probe = os.path.dirname(probe)
         if next_probe == probe:
@@ -664,7 +655,7 @@ def describe_disks(blockdevices: list[dict[str, Any]], pools: list[dict[str, Any
         usage['can_erase'] = usage['role'] in ('has_data', 'other_pool')
         if usage['role'] == 'other_pool' and not registry_ok:
             usage['can_erase'] = False
-            usage['summary'] = (f'Holds the Btrfs pool "{pool.get("name")}". The list of AlvaOS pools '
+            usage['summary'] = (f'Holds the Btrfs pool "{(pool or {}).get("name")}". The list of AlvaOS pools '
                                 'could not be read, so this disk is not offered for erasing.')
         usage['can_add_to_pool'] = usage['role'] == 'empty'
 

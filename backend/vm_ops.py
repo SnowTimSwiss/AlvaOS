@@ -27,6 +27,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import signal
 import socket
 import subprocess
@@ -72,7 +73,14 @@ OS_TYPES: dict[str, dict[str, Any]] = {
                   'nic': 'e1000e', 'localtime': True},
     'other':     {'name': 'Other (older BIOS)', 'uefi': False, 'tpm': False, 'secure': False, 'disk': 'sata',
                   'nic': 'e1000e', 'localtime': False},
+    # A ready disk instead of an installer: downloaded by the backend (vm_manager), put in by `vm-image`.
+    'haos':      {'name': 'Home Assistant OS', 'uefi': True, 'tpm': False, 'secure': False, 'disk': 'virtio',
+                  'nic': 'virtio-net-pci', 'localtime': False, 'image': 'haos'},
 }
+# Where the backend keeps downloaded disk images, and the names they may have.
+IMAGE_DIR = '/var/lib/alvaos/vm-images'
+IMAGE_NAMES = {'haos': re.compile(r'^haos_ova-\d{1,3}(\.\d{1,3}){0,2}\.qcow2\.xz$')}
+IMAGE_MAX_BYTES = 64 * 2**30         # what one image may unpack to
 # Ports the NAS itself uses: a virtual machine cannot take them over.
 RESERVED_PORTS = {22, 25, 80, 111, 139, 443, 445, 2049, 5353, 8080, 8085, 8086, 8090, 8091, 8443, 9443, 9444, 9445,
                   9446, 51820}
@@ -125,6 +133,8 @@ def check_config(raw: Any, root: str = DATA_ROOT, store: str | None = None) -> d
         iso = clean_path(iso, root)
         if not iso.lower().endswith('.iso'):
             raise VmError('The installer has to be an .iso file.')
+        if os.path.islink(iso):
+            raise VmError('The installer has to be the file itself, not a link to another file.')
         if store is not None and not iso.startswith(os.path.join(store, ISO_FOLDER) + '/'):
             raise VmError(f'Put the installer in the folder "{ISO_FOLDER}" of the VMs shared folder.')
     ports = []
@@ -174,9 +184,9 @@ def check_config(raw: Any, root: str = DATA_ROOT, store: str | None = None) -> d
         'iso': iso, 'autostart': bool(raw.get('autostart')),
         'slot': _int(raw.get('slot', 0), 0, 99, 'The screen number'),
         'ports': ports,
-        # Since 2026-10-07: a second disk, a second CD (drivers), fast virtio
-        # devices for Windows once its drivers are in, the home network,
-        # USB devices, a graphics card, and a lower priority.
+        # A second disk, a second CD (drivers), fast virtio devices for Windows
+        # once its drivers are in, the home network, USB devices, a graphics
+        # card, and a lower priority.
         'data_gb': _int(raw.get('data_gb', 0), 0, 65536, 'The second disk'),
         'iso2': iso2, 'fast': bool(raw.get('fast')), 'network': network, 'usb': usb, 'gpu': gpu,
         'priority': priority,
@@ -771,7 +781,159 @@ def list_isos(state_file: str = STATE_FILE, root: str = DATA_ROOT, limit: int = 
     return {'isos': found}
 
 
-HELPER_OPS = {'vm-prepare', 'vm-grow', 'vm-delete', 'vm-isos', 'vm-setup'}
+# ── Snapshots: the disks as they were, inside the qcow2 files (qemu-img snapshot) ──
+# Only while the machine is off. The UEFI variables and the TPM are not part of it.
+
+SNAP_RE = re.compile(r'^alvaos-\d{8}-\d{6}$')
+MAX_SNAPSHOTS = 20
+
+
+def _disks(base: str) -> list[str]:
+    out = []
+    for name in ('disk.qcow2', 'data.qcow2'):
+        disk = os.path.join(base, name)
+        if os.path.islink(disk):
+            raise VmError('A disk of this virtual machine is a link, not a file.')
+        if os.path.isfile(disk):
+            out.append(disk)
+    if not out:
+        raise VmError('The disk of this virtual machine is not there.')
+    return out
+
+
+def _img(args: list[str], what: str, timeout: int = 600) -> str:
+    res = subprocess.run([QEMU_IMG] + args, capture_output=True, text=True, timeout=timeout, env={'LC_ALL': 'C'})
+    if res.returncode != 0:
+        raise VmError(f'{what}: {(res.stderr or res.stdout).strip()[:200]}')
+    return res.stdout
+
+
+def _snapshots_of(disk: str) -> list[dict[str, Any]]:
+    try:
+        info = json.loads(_img(['info', '--force-share', '--output=json', '-f', 'qcow2', disk],
+                               'The disk could not be read', 60))
+    except ValueError:
+        raise VmError('The disk could not be read.') from None
+    found = info.get('snapshots') if isinstance(info, dict) else None
+    return [x for x in found if isinstance(x, dict)] if isinstance(found, list) else []
+
+
+def snapshots(vm_id: str, state_file: str = STATE_FILE, config_dir: str = CONFIG_DIR,
+              root: str = DATA_ROOT) -> dict[str, Any]:
+    """The snapshots of the machine's first disk, oldest first: [{name, at}]."""
+    load_config(vm_id, config_dir, root, state_file)
+    disk = _disks(vm_dir(read_store(state_file, root), vm_id))[0]
+    out = [{'name': str(s.get('name')), 'at': int(s.get('date-sec') or 0)}
+           for s in _snapshots_of(disk) if SNAP_RE.match(str(s.get('name') or ''))]
+    return {'snapshots': sorted(out, key=lambda s: s['at'])}
+
+
+def snapshot(vm_id: str, action: str, name: str = '', state_file: str = STATE_FILE, config_dir: str = CONFIG_DIR,
+             root: str = DATA_ROOT, is_active: Callable[[str], bool] | None = None,
+             now: Callable[[], float] = time.time) -> dict[str, Any]:
+    """take | apply NAME | delete NAME, on every disk of a stopped machine."""
+    load_config(vm_id, config_dir, root, state_file)
+    if (is_active or _unit_active)(vm_id):
+        raise VmError('Shut the virtual machine down first.')
+    disks = _disks(vm_dir(read_store(state_file, root), vm_id))
+    if action == 'take':
+        if len(snapshots(vm_id, state_file, config_dir, root)['snapshots']) >= MAX_SNAPSHOTS:
+            raise VmError(f'This machine has {MAX_SNAPSHOTS} snapshots. Delete an old one first.')
+        name = 'alvaos-' + time.strftime('%Y%m%d-%H%M%S', time.localtime(now()))
+        done = []
+        try:
+            for disk in disks:
+                _img(['snapshot', '-c', name, disk], 'The snapshot could not be made')
+                done.append(disk)
+        except VmError:
+            for disk in done:        # all disks or none
+                subprocess.run([QEMU_IMG, 'snapshot', '-d', name, disk], capture_output=True, timeout=300)
+            raise
+        return {'name': name}
+    if not SNAP_RE.match(name):
+        raise VmError('That snapshot is not there.')
+    flag, what = {'apply': ('-a', 'The machine could not go back to the snapshot'),
+                  'delete': ('-d', 'The snapshot could not be deleted')}.get(action, ('', ''))
+    if not flag:
+        raise VmError('Take, apply or delete a snapshot.')
+    for disk in disks:
+        if not any(s.get('name') == name for s in _snapshots_of(disk)):
+            if disk == disks[0]:
+                raise VmError('That snapshot is not there.')
+            continue        # a second disk added after the snapshot keeps what it has
+        _img(['snapshot', flag, name, disk], what)
+    return {'name': name}
+
+
+def install_image(vm_id: str, path: str, state_file: str = STATE_FILE, config_dir: str = CONFIG_DIR,
+                  root: str = DATA_ROOT, image_dir: str = IMAGE_DIR, is_active: Callable[[str], bool] | None = None,
+                  chown: Callable[[str], None] = _chown_tree) -> dict[str, Any]:
+    """Unpack a downloaded disk image (xz) as the machine's disk, as root. The file comes from the
+    backend's own folder, so it is checked as untrusted: its name, that it is a plain file there,
+    that it unpacks to a qcow2 with no backing file (one could make the machine read another file),
+    and not more than the pool has room for."""
+    import lzma
+    cfg = load_config(vm_id, config_dir, root, state_file)
+    kind = OS_TYPES[cfg['os']].get('image')
+    if not kind:
+        raise VmError('This virtual machine does not start from a ready image.')
+    if (is_active or _unit_active)(vm_id):
+        raise VmError('Shut the virtual machine down first.')
+    name = os.path.basename(path)
+    if os.path.dirname(os.path.abspath(path)) != os.path.abspath(image_dir) or not IMAGE_NAMES[kind].match(name):
+        raise VmError('That is not a downloaded image.')
+    base = vm_dir(read_store(state_file, root), vm_id)
+    disk = os.path.join(base, 'disk.qcow2')
+    if os.path.islink(base) or not os.path.isdir(base) or os.path.islink(disk):
+        raise VmError('The folder of this virtual machine is not right.')
+    room = shutil.disk_usage(base).free - 2 * 2**30
+    new = disk + '.new'
+    try:      # the folder and the file, neither through a symlink
+        dfd = os.open(image_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        raise VmError('That is not a downloaded image.') from None
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dfd)
+    except OSError:
+        raise VmError('That is not a downloaded image.') from None
+    finally:
+        os.close(dfd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise VmError('That is not a downloaded image.')
+        written = 0
+        with os.fdopen(os.dup(fd), 'rb') as src, lzma.open(src) as unpacked, \
+                open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), 'wb') as out:
+            while True:
+                piece = unpacked.read(4 * 2**20)
+                if not piece:
+                    break
+                written += len(piece)
+                if written > min(IMAGE_MAX_BYTES, max(room, 0)):
+                    raise VmError('The image is bigger than the pool has room for.')
+                if written == len(piece) and not piece.startswith(b'QFI\xfb'):
+                    raise VmError('The image is not a qcow2 disk.')
+                out.write(piece)
+        info = json.loads(_img(['info', '--output=json', '-f', 'qcow2', new], 'The image could not be read', 60))
+        if not isinstance(info, dict) or info.get('format') != 'qcow2' or info.get('backing-filename') \
+                or info.get('full-backing-filename') or info.get('data-file'):
+            raise VmError('The image is not a plain qcow2 disk.')
+        want = cfg['disk_gb'] * 2**30
+        if int(info.get('virtual-size') or 0) < want:
+            _img(['resize', '-f', 'qcow2', new, str(want)], 'The disk could not grow', 300)
+        os.chmod(new, 0o660)
+        chown(new)
+        os.replace(new, disk)
+    except (lzma.LZMAError, EOFError, ValueError) as exc:
+        raise VmError(f'The image could not be unpacked: {exc}') from None
+    finally:
+        os.close(fd)
+        if os.path.lexists(new):
+            os.remove(new)
+    return {'disk_gb': cfg['disk_gb']}
+
+
+HELPER_OPS = {'vm-prepare', 'vm-grow', 'vm-delete', 'vm-isos', 'vm-setup', 'vm-snapshots', 'vm-snapshot', 'vm-image'}
 
 
 def helper_main(argv: list[str]) -> int:
@@ -787,8 +949,17 @@ def helper_main(argv: list[str]) -> int:
             result = grow(argv[1])
         elif argv[:1] == ['vm-delete'] and len(argv) == 2:
             result = delete(argv[1])
+        elif argv[:1] == ['vm-image'] and len(argv) == 3:
+            result = install_image(argv[1], argv[2])
+        elif argv[:1] == ['vm-snapshots'] and len(argv) == 2:
+            result = snapshots(argv[1])
+        elif argv[:1] == ['vm-snapshot'] and len(argv) == 3 and argv[2] == 'take':
+            result = snapshot(argv[1], 'take')
+        elif argv[:1] == ['vm-snapshot'] and len(argv) == 4 and argv[2] in ('apply', 'delete'):
+            result = snapshot(argv[1], argv[2], argv[3])
         else:
-            raise VmError('usage: vm-setup | vm-prepare ID | vm-grow ID | vm-delete ID | vm-isos')
+            raise VmError('usage: vm-setup | vm-prepare ID | vm-grow ID | vm-delete ID | vm-isos | vm-snapshots ID | '
+                          'vm-snapshot ID take | vm-snapshot ID apply|delete NAME')
     except (VmError, OSError) as exc:
         print(f'alvaos-priv: {exc}', file=sys.stderr)
         return 1

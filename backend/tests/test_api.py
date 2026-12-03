@@ -5,6 +5,7 @@ layer: nothing is reachable before setup, every endpoint needs a session,
 state changes need the CSRF token, admin endpoints need an admin.
 """
 
+import json
 import subprocess
 import importlib.util
 import os
@@ -414,9 +415,11 @@ def test_assistant_proposals_run_only_on_the_persons_click(backend, monkeypatch,
     client = module.app.test_client()
     client.post("/api/v1/ai/settings", json={"enabled": True, "level": "ask", "base_url": "http://10.0.0.5:11434/v1"},
                 headers=headers)
-    monkeypatch.setattr(ai_assistant, "chat", lambda settings, history, read, post=None, page="": {
-        "reply": "Shall I?", "looked_at": [], "proposals": [{
-            "title": "Check services", "detail": "d", "method": "POST", "path": "/api/v1/watchdog/check", "body": {}}]})
+    def events(settings, history, read, post=None, page="", run=None, stream=True):
+        yield {"done": {"reply": "Shall I?", "looked_at": [], "proposals": [{
+            "title": "Check services", "detail": "d", "method": "POST", "path": "/api/v1/watchdog/check", "body": {}}]}}
+
+    monkeypatch.setattr(ai_assistant, "chat_events", events)
     ran = []
     import api_system
     monkeypatch.setattr(api_system.watchdog_manager, "run_check", lambda: ran.append(1) or {"checked": 3})
@@ -433,6 +436,9 @@ def test_assistant_proposals_run_only_on_the_persons_click(backend, monkeypatch,
     pid = answer["proposals"][0]["id"]
     done = client.post(f"/api/v1/ai/actions/{pid}", json={"decision": "run"}, headers=headers).get_json()
     assert done["done"] is True and ran == [1]
+    import alerts_manager
+    audit = [n for n in alerts_manager._load_notifications_raw() if n["source"] == "assistant"]
+    assert audit[0]["title"] == "Assistant: Check services" and "root confirmed it" in audit[0]["message"]
     assert client.post(f"/api/v1/ai/actions/{pid}", json={"decision": "run"}, headers=headers).status_code == 404
     api_ai._proposals.clear()
 
@@ -851,3 +857,27 @@ def test_offline_scan_is_limited_to_mounted_media(backend):
     for path in ("/etc", "/mnt/../etc", "/mnt-evil"):
         response = client.post("/api/v1/updates/offline/scan", json={"path": path}, headers=headers)
         assert response.status_code == 400
+
+
+def test_assistant_answers_stream_as_lines_of_json(backend, monkeypatch, tmp_path):
+    import ai_assistant
+    module, state = backend
+    set_up(state)
+    monkeypatch.setattr(ai_assistant, "SETTINGS_FILE", str(tmp_path / "ai.json"))
+    token = auth_manager._create_session("root", role="admin")
+    headers = {"Authorization": token, "X-CSRF-Token": auth_manager.SESSIONS[token]["csrf_token"]}
+    client = module.app.test_client()
+    client.post("/api/v1/ai/settings", json={"enabled": True, "base_url": "http://10.0.0.5:11434/v1"}, headers=headers)
+    seen = {}
+
+    def events(settings, history, read, post=None, page="", run=None, stream=True):
+        seen["stream"] = stream
+        yield {"t": "Fine"}
+        yield {"done": {"reply": "Fine", "looked_at": [], "ran": [], "proposals": []}}
+
+    monkeypatch.setattr(ai_assistant, "chat_events", events)
+    res = client.post("/api/v1/ai/chat", json={"messages": [{"role": "user", "content": "x"}], "stream": True},
+                      headers=headers)
+    lines = [json.loads(x) for x in res.get_data(as_text=True).splitlines()]
+    assert res.mimetype == "application/x-ndjson" and seen["stream"] is True
+    assert lines[0] == {"t": "Fine"} and lines[-1]["done"]["reply"] == "Fine"

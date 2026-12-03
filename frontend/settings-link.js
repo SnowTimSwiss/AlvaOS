@@ -31,6 +31,11 @@
                 : !state.running ? 'Starting…'
                     : state.online ? 'On. This NAS is reachable from outside.' : 'On, looking for a way out to the internet…';
         $('link-summary').textContent = summary;
+        const input = $('link-relay');
+        if (input && document.activeElement !== input && !input.dataset.dirty) input.value = state.own_relay || '';
+        if ($('link-relay-now')) {
+            $('link-relay-now').textContent = state.relay ? `In use now: ${state.relay}` : state.own_relay ? 'Not reached yet.' : '';
+        }
         const body = $('link-body');
         if (!state.running) { setBody(''); return; }
         const phones = state.peers.filter((p) => p.kind === 'phone');
@@ -69,6 +74,20 @@
             e.target.checked = !want;
             note(err.message, 'error');
         } finally { e.target.disabled = false; }
+    });
+
+    $('link-relay')?.addEventListener('input', (e) => { e.target.dataset.dirty = '1'; });
+    $('link-relay-save')?.addEventListener('click', async (e) => {
+        const btn = e.target;
+        btn.disabled = true;
+        try {
+            const relay = $('link-relay').value.trim();
+            render(await api({ method: 'POST', body: JSON.stringify({ relay }) }));
+            delete $('link-relay').dataset.dirty;
+            note(relay ? 'AlvaOS Link uses your own relay now.' : 'AlvaOS Link uses the public relays again.', 'success');
+        } catch (err) {
+            note(err.message, 'error');
+        } finally { btn.disabled = false; }
     });
 
     function start() {

@@ -64,6 +64,7 @@
     let chatWho = '';      // '' = everyone, else a person
     let chatDraft = null;  // the rule being changed, before Save
     const KEEP = [[7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [365, 'a year'], [0, 'never']];
+    const LIMITS = [[0, 'as many messages as they like'], [20, '20 messages'], [50, '50 messages'], [100, '100 messages'], [300, '300 messages']];
     function chatModels() {
         return ((state.chat_service || {}).services || []).filter((s) => s.ready)
             .flatMap((s) => s.models.map((m) => ({ id: `${s.id}/${m}`, model: m, service: s.id })));
@@ -128,6 +129,9 @@
                 <div class="hub-form"><label>Chats nobody used for
                     <select id="chat-keep" aria-label="Delete unused chats after">${KEEP.map(([d, label]) => `<option value="${d}"${app.keep_days === d ? ' selected' : ''}>${label}</option>`).join('')}${KEEP.some(([d]) => d === app.keep_days) ? '' : `<option value="${app.keep_days}" selected>${app.keep_days} days</option>`}</select></label>
                     <span>are deleted, unless pinned or kept.</span></div>
+                <div class="hub-form"><label>Each person may send
+                    <select id="chat-limit" aria-label="Messages per person and day">${LIMITS.map(([n, label]) => `<option value="${n}"${(app.daily_limit || 0) === n ? ' selected' : ''}>${label}</option>`).join('')}${LIMITS.some(([n]) => n === (app.daily_limit || 0)) ? '' : `<option value="${app.daily_limit}" selected>${app.daily_limit} messages</option>`}</select></label>
+                    <span>a day. A limit keeps a paid AI service from costing more than you expect.</span></div>
             </div>`;
     }
     function searchHtml(app) {
@@ -183,6 +187,10 @@
             const who = [...document.querySelectorAll('[data-search-person]:checked')].map((b) => b.value);
             change('chat', { search_people: who }, '');
         }));
+        $('chat-limit').addEventListener('change', (e) => {
+            const n = Number(e.target.value);
+            change('chat', { daily_limit: n }, n ? `Each person may send ${n} messages a day.` : 'Chat has no daily limit.');
+        });
         $('chat-keep').addEventListener('change', (e) => {
             const days = Number(e.target.value);
             change('chat', { keep_days: days }, days ? `Unused chats are deleted after ${KEEP.find(([d]) => d === days)?.[1] || `${days} days`}.` : 'Chats are kept until people delete them.');
@@ -392,10 +400,11 @@
         return apps.map((app) => {
             const chosen = app.libraries || [];
             const what = { photos: ['the pictures of these folders', 'Only everyone\'s own photos are shown.', 'photo libraries'],
-                calendar: ['a family calendar for each of these folders', 'Only everyone\'s own calendars.', 'family calendars'] }[app.id]
+                calendar: ['a family calendar for each of these folders', 'Only everyone\'s own calendars.', 'family calendars'],
+                contacts: ['an address book for each of these folders', 'Only everyone\'s own contacts.', 'address books'] }[app.id]
                 || [`these folders in ${app.name}`, 'None yet.', `folders in ${app.name}`];
             const body = all.length ? `
-                <p class="hub-st-note">Everyone sees ${esc(what[0])} in ${esc(app.name)}, if they may open the folder${app.id === 'calendar' ? ', and changes it if they may change the folder' : ''}.</p>
+                <p class="hub-st-note">Everyone sees ${esc(what[0])} in ${esc(app.name)}, if they may open the folder${app.id === 'calendar' || app.id === 'contacts' ? ', and changes it if they may change the folder' : ''}.</p>
                 <div class="hub-people" role="group" aria-label="${esc(app.name)} libraries">${all.map((n) => `
                     <label><input type="checkbox" data-library="${esc(app.id)}" value="${esc(n)}"${chosen.includes(n) ? ' checked' : ''}> ${esc(n)}</label>`).join('')}</div>`
                 : '<p class="hub-st-note">There are no shared folders yet: Storage › Shared folders.</p>';

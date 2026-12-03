@@ -96,12 +96,24 @@ resize`, only larger); the person then extends the partition in the guest.
   NAS's own work (shares, backups) comes first. Cores and memory stay the
   hard limits.
 
+## Home Assistant OS
+
+"What will run in it?" › Home Assistant OS: no installer. The backend (`vm_manager._fetch`) asks GitHub for the releases of `home-assistant/operating-system` and takes the newest stable one that has a VM image (some releases are for Raspberry Pis only, so not simply "latest"), downloads `haos_ova-<version>.qcow2.xz` from that project's release downloads only (about 400 MB, into `/var/lib/alvaos/vm-images`, the newest one kept) and checks it against the SHA-256 GitHub gives for the file, and the helper's `vm-image` puts it in as the machine's disk. The helper treats the file as untrusted: opened without symlinks from that folder only, its name checked, unpacked (xz) to at most what the pool has room for, and it must be a plain qcow2 (no backing file or data file, which could make the machine read another file); then it is grown to the size chosen. The page shows the download; a cut-off download (also by a restart) shows "Try again".
+
+## Snapshots
+
+"Snapshots" on a machine that is off: take one, go back to one, delete one. They are
+kept inside the disk files (`qemu-img snapshot`, through the helper's `vm-snapshot`),
+for every disk of the machine at once, at most 20. Going back undoes everything done
+in the machine since. The UEFI variables (`OVMF_VARS.fd`) and the TPM are not part of
+a snapshot; a second disk added later keeps what it has. Restore points of the VMs
+folder (Backup) are the other way back, also for a machine that was deleted.
+
 ## Not yet / next
 
-- Snapshots in the page.
 - QEMU's own sandbox (`-sandbox`) once tested on real machines; CPU and IO
   limits with cgroups beyond the priority.
-- Home Assistant OS and other ready-made images as a one-click choice.
+- Other ready-made images (beside Home Assistant OS) as a one-click choice.
 - Warm standby (a second NAS that can take over): see the plan for
   high availability in `ROADMAP.md`.
 

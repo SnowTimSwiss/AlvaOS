@@ -28,6 +28,7 @@
         check: '<path d="M20 6 9 17l-5-5"/>',
         plus: '<path d="M5 12h14M12 5v14"/>',
         upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+        users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
         'user-plus': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
         'folder-up': '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6M9 13l3-3 3 3"/>',
         'folder-plus': '<path d="M12 10v6M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
@@ -141,6 +142,7 @@
     let found = null;       // search results below the folder, or null
     let foundInfo = { q: '', complete: true };
     let searchAll = false;   // false: this folder and below; true: every shared folder
+    let searchInside = false; // the words in documents (text, Office, PDF) instead of names
     let searchId = 0;
     // Results come from many folders: they are opened or shown in their
     // folder, changes happen there.
@@ -562,7 +564,7 @@
                 month = label;
                 const k = kindOf(e);
                 const thumb = THUMB.test(e.name)
-                    ? `<img loading="lazy" decoding="async" alt="${esc(e.name)}" src="/api/thumb?share=${encodeURIComponent(sh(e))}&path=${encodeURIComponent(rel(e))}&v=${encodeURIComponent(e.modified_at || '')}" data-fallback="${k}">`
+                    ? `<img loading="lazy" decoding="async" alt="${esc(e.name)}" src="${thumbSrc(e)}" data-fallback="${k}">`
                     : `<span class="pvideo">${icon(k)}</span>`;
                 const heart = favs.has(refOf(e)) ? `<span class="heart">${icon('heart-fill')}</span>` : '';
                 return `${head}<div class="ptile${k === 'video' ? ' vid' : ''}" data-i="${i}" title="${esc(rel(e))}">${thumb}${heart}</div>`;
@@ -576,9 +578,9 @@
             items.innerHTML = shown.map((e, i) => {
                 const k = kindOf(e);
                 const thumb = THUMB.test(e.name)
-                    ? `<div class="thumb${k === 'video' ? ' vid' : ''}"><img loading="lazy" decoding="async" alt="" src="/api/thumb?share=${encodeURIComponent(sh(e))}&path=${encodeURIComponent(rel(e))}&v=${encodeURIComponent(e.modified_at || '')}" data-fallback="${k}"></div>`
+                    ? `<div class="thumb${k === 'video' ? ' vid' : ''}"><img loading="lazy" decoding="async" alt="" src="${thumbSrc(e)}" data-fallback="${k}"></div>`
                     : `<div class="thumb icon kind-${k}">${icon(k === 'folder' ? 'folder-fill' : k)}</div>`;
-                return `<div class="tile" data-i="${i}" title="${esc(found ? rel(e) : e.name)}" draggable="${access() === 'write'}">${thumb}<div class="name">${esc(e.name)}</div>${found ? `<div class="where">${esc(searchAll ? where(e) : where(e).split(' › ').pop())}</div>` : ''}
+                return `<div class="tile" data-i="${i}" title="${esc(found ? (e.snippet ? `${rel(e)}\n${e.snippet}` : rel(e)) : e.name)}" draggable="${access() === 'write'}">${thumb}<div class="name">${esc(e.name)}</div>${found ? `<div class="where">${esc(searchAll ? where(e) : where(e).split(' › ').pop())}</div>` : ''}
                     <button type="button" class="more" data-more="${i}" aria-label="More for ${esc(e.name)}">${icon('more')}</button></div>`;
             }).join('');
         } else {
@@ -587,10 +589,10 @@
             items.innerHTML = `<div class="head"><span></span>${heads}<span></span></div>` + shown.map((e, i) => {
                 const k = kindOf(e);
                 const lead = THUMB.test(e.name)
-                    ? `<img class="rthumb" loading="lazy" alt="" src="/api/thumb?share=${encodeURIComponent(sh(e))}&path=${encodeURIComponent(rel(e))}&v=${encodeURIComponent(e.modified_at || '')}" data-fallback="${k}">`
+                    ? `<img class="rthumb" loading="lazy" alt="" src="${thumbSrc(e)}" data-fallback="${k}">`
                     : `<span class="ricon kind-${k}">${icon(k === 'folder' ? 'folder-fill' : k)}</span>`;
                 const size = e.type === 'folder' ? '' : bytes(e.size_bytes);
-                return `<div class="row" data-i="${i}" draggable="${access() === 'write'}">${lead}<div class="rtext"><div class="rname">${esc(e.name)}</div>${found ? `<div class="rsub rwhere" style="display:block">${esc(where(e))}</div>` : `<div class="rsub">${esc([size, when(e.modified_at)].filter(Boolean).join(' · '))}</div>`}</div>
+                return `<div class="row" data-i="${i}" draggable="${access() === 'write'}">${lead}<div class="rtext"><div class="rname">${esc(e.name)}</div>${found ? `<div class="rsub rwhere" style="display:block">${esc(where(e))}</div>${e.snippet ? `<div class="rsub rsnippet">${esc(e.snippet)}</div>` : ''}` : `<div class="rsub">${esc([size, when(e.modified_at)].filter(Boolean).join(' · '))}</div>`}</div>
                     <span class="rsize">${esc(size)}</span><span class="rdate">${esc(when(e.modified_at))}</span>
                     <button type="button" class="more" data-more="${i}" aria-label="More for ${esc(e.name)}">${icon('more')}</button></div>`;
             }).join('');
@@ -616,20 +618,23 @@
             const v = foundInfo.photos ? foundInfo.view : null;
             const albumNow = currentAlbum();
             const phoneNow = v?.type === 'phone' ? foundInfo.albums[v.i] : null;
+            const sharedNow = v?.type === 'shared' ? (foundInfo.shared || []).find((a) => a.id === v.id) : null;
             const what = !v ? '' : v.type === 'fav' ? `${found.length} favourite${found.length === 1 ? '' : 's'}`
                 : albumNow ? `${found.length} picture${found.length === 1 ? '' : 's'} in "${esc(albumNow.name)}"`
                     : phoneNow ? `${found.length} from ${esc(phoneNow.phone)} · ${esc(phoneNow.name)}`
+                    : sharedNow ? `${found.length} picture${found.length === 1 ? '' : 's'} in "${esc(sharedNow.name)}", shared by ${esc(sharedNow.owner)}`
                         : `${found.length}${foundInfo.complete ? '' : '+'} photos and videos, newest first`;
             head.innerHTML = foundInfo.list
                 ? `${icon(foundInfo.list === 'recent' ? 'clock' : 'star').replace('<svg', '<svg width="16" height="16"')}<span>${foundInfo.list === 'recent' ? 'Recently opened' : 'Starred'} · ${found.length} ${found.length === 1 ? 'item' : 'items'}</span>`
                 : foundInfo.photos
                 ? `${icon(v.type === 'fav' ? 'heart' : 'image').replace('<svg', '<svg width="16" height="16"')}<span>${what}</span><span class="space inline" data-hub-space hidden></span>
-                <span class="head-actions">${albumNow && foundInfo.lib.writable ? `<button type="button" class="link" id="album-rename">Rename</button><button type="button" class="link" id="album-delete">Delete album</button>` : ''}
+                <span class="head-actions">${albumNow && foundInfo.lib.writable ? `<button type="button" class="link" id="album-household">${albumNow.household ? 'Stop sharing' : 'Share with everyone here'}</button><button type="button" class="link" id="album-rename">Rename</button><button type="button" class="link" id="album-delete">Delete album</button>` : ''}
                 ${(foundInfo.sources || []).some((src) => src.own && src.writable !== false) ? `<button type="button" class="btn" id="photos-upload" title="Add pictures and videos from this device">${icon('upload')}<span class="hide-phone">Upload</span></button>` : ''}
                 <button type="button" class="btn${foundInfo.selecting ? ' primary' : ''}" id="photos-select" aria-pressed="${!!foundInfo.selecting}">${foundInfo.selecting ? 'Done' : 'Select'}</button></span>
                 <button type="button" class="link" id="results-close">Back to the folder</button>`
                 : `${icon('search').replace('<svg', '<svg width="16" height="16"')}<span>${found.length}${foundInfo.complete ? '' : '+'} found for "${esc(foundInfo.q)}"${foundInfo.complete ? '' : ' · type more to narrow it down'}</span>
                 <span class="scope" role="group" aria-label="Where to search"><button type="button" data-scope="here" aria-pressed="${!searchAll}">In ${esc(here)}</button><button type="button" data-scope="all" aria-pressed="${searchAll}">All shared folders</button></span>
+                <span class="scope" role="group" aria-label="What to search"><button type="button" data-inside="0" aria-pressed="${!searchInside}">Names</button><button type="button" data-inside="1" aria-pressed="${searchInside}" title="Text, Word, Excel, PowerPoint, OpenDocument and PDF files">Inside documents</button></span>
                 <button type="button" class="link" id="results-close">Back to the folder</button>`;
             items.prepend(head);
             if (foundInfo.photos) {
@@ -643,13 +648,14 @@
                 strip.innerHTML = chip('all', on('all'), 'All', `${foundInfo.all.length}${foundInfo.complete ? '' : '+'} items`)
                     + chip('fav', on('fav'), `${icon('heart').replace('<svg', '<svg width="13" height="13"')} Favourites`, `${[...favs].filter((r) => here.has(r)).length} pictures`)
                     + foundInfo.lib.albums.map((a) => chip(`album:${a.id}`, on('album', ['id', a.id]), esc(a.name), `${a.items.filter((r) => here.has(r)).length} pictures`)).join('')
+                    + (foundInfo.shared || []).map((a) => chip(`shared:${a.id}`, on('shared', ['id', a.id]), `${icon('users').replace('<svg', '<svg width="13" height="13"')} ${esc(a.name)}`, `from ${a.owner}`, ` title="${esc(`Shared by ${a.owner}`)}"`)).join('')
                     + foundInfo.albums.map((a, i) => chip(`phone:${i}`, on('phone', ['i', i]), esc(a.name), a.phone, ` title="${esc(`${a.phone} › ${a.name}`)}"`)).join('')
                     + (foundInfo.lib.writable ? `<button type="button" class="chip-new" data-v="new">${icon('plus').replace('<svg', '<svg width="14" height="14"')}New album</button>` : '');
                 head.after(strip);
                 strip.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => {
                     const [type, arg] = b.dataset.v.split(':');
                     if (type === 'new') newAlbum([]);
-                    else if (type === 'album') setPhotoView({ type, id: arg });
+                    else if (type === 'album' || type === 'shared') setPhotoView({ type, id: arg });
                     else if (type === 'phone') setPhotoView({ type, i: Number(arg) });
                     else setPhotoView({ type });
                 }));
@@ -682,9 +688,14 @@
             head.querySelector('#photos-upload')?.addEventListener('click', () => $('photo-input').click());
             head.querySelector('#photos-select')?.addEventListener('click', () => { foundInfo.selecting = !foundInfo.selecting; if (!foundInfo.selecting) selected = new Set(); render(); });
             head.querySelector('#album-rename')?.addEventListener('click', renameAlbum);
+            head.querySelector('#album-household')?.addEventListener('click', shareAlbum);
             head.querySelector('#album-delete')?.addEventListener('click', deleteAlbum);
             head.querySelectorAll('[data-scope]').forEach((b) => b.addEventListener('click', () => {
                 searchAll = b.dataset.scope === 'all';
+                deepSearch();
+            }));
+            head.querySelectorAll('[data-inside]').forEach((b) => b.addEventListener('click', () => {
+                searchInside = b.dataset.inside === '1';
                 deepSearch();
             }));
         }
@@ -695,6 +706,10 @@
     const rel = (e) => (e.folder !== undefined ? (e.folder ? `${e.folder}/${e.name}` : e.name) : (path ? `${path}/${e.name}` : e.name));
     const sh = (e) => e.share || share;
     const where = (e) => [sh(e), ...(e.folder ? e.folder.split('/') : [])].join(' › ');
+    // A picture of an album someone shared with the household comes through that album (hub_albums).
+    const thumbSrc = (e, large) => (e.shared
+        ? `/api/photos/shared/${encodeURIComponent(e.shared)}/thumb?${new URLSearchParams({ ref: refOf(e), ...(large ? { large: '1' } : {}) })}`
+        : `/api/thumb?share=${encodeURIComponent(sh(e))}&path=${encodeURIComponent(rel(e))}&v=${encodeURIComponent(e.modified_at || '')}`);
 
     function paintSelection() {
         $('items').querySelectorAll('[data-i]').forEach((el) => el.classList.toggle('selected', selected.has(shown[Number(el.dataset.i)]?.name)));
@@ -708,10 +723,11 @@
             const sel = shown.filter((e) => selected.has(e.name));
             const size = sel.filter((e) => e.type === 'file').reduce((s, e) => s + (e.size_bytes || 0), 0);
             $('sel-count').textContent = `${n} selected${size ? ` · ${bytes(size)}` : ''}`;
-            const canWrite = access() === 'write';
+            const others = !!(found && foundInfo.photos && foundInfo.view?.type === 'shared');   // someone else's album
+            const canWrite = access() === 'write' && !others;
             const photos = !!(found && foundInfo.photos);
-            const mine = photos && foundInfo.lib?.writable;
-            $('sel-rename').hidden = photos || !canWrite || n !== 1;
+            const mine = photos && foundInfo.lib?.writable && !others;
+            $('sel-rename').hidden = photos || !canWrite || (n > 1 && !!found);
             $('sel-delete').hidden = !canWrite;
             $('sel-fav').hidden = !mine;
             $('sel-album').hidden = !mine;
@@ -860,12 +876,41 @@
     function selectedEntries() { return shown.filter((e) => selected.has(e.name)); }
 
 
-    // ── Recent and starred: kept in this browser, shown like search results ─────
+    // ── Recent, starred and pinned: kept on the NAS (every device shows the same),
+    // with a copy in this browser for when the NAS cannot be asked ─────────────
     const listKey = (name) => `alvaos_files_${name}_${me?.user || ''}`;
-    function readList(name) {
+    function localList(name) {
         try { const v = JSON.parse(localStorage.getItem(listKey(name)) || '[]'); return Array.isArray(v) ? v : []; } catch (_e) { return []; }
     }
-    function writeList(name, items) { try { localStorage.setItem(listKey(name), JSON.stringify(items)); } catch (_e) { /* off */ } }
+    function readList(name) {
+        const kept = me?.lists?.[name];
+        return Array.isArray(kept) ? kept : localList(name);
+    }
+    const listSaves = {};
+    function writeList(name, items) {
+        try { localStorage.setItem(listKey(name), JSON.stringify(items)); } catch (_e) { /* off */ }
+        if (!me?.lists) return;
+        me.lists[name] = items;
+        clearTimeout(listSaves[name]);
+        listSaves[name] = setTimeout(() => {
+            api(`lists/${name}`, { method: 'PUT', json: { items } }).catch((err) => toast(err.message, 'error'));
+        }, 400);
+    }
+    // Lists from before they were kept on the NAS go up once, from the first browser that has them.
+    async function adoptLocalLists() {
+        if (!me?.lists) return;
+        const done = listKey('adopted');
+        try { if (localStorage.getItem(done)) return; } catch (_e) { return; }
+        try {
+            for (const name of ['recent', 'starred', 'pins']) {
+                const local = localList(name);
+                if ((me.lists[name] || []).length || !local.length) continue;
+                me.lists[name] = (await api(`lists/${name}`, { method: 'PUT', json: { items: local } })).items;
+            }
+            localStorage.setItem(done, '1');      // only once they are on the NAS; else next time again
+            renderSide();
+        } catch (_e) { /* the NAS could not take them now: tried again on the next start */ }
+    }
     const itemId = (e) => `${sh(e)}/${rel(e)}`;
     const slim = (e) => ({ name: e.name, type: e.type, share: sh(e), folder: rel(e).includes('/') ? rel(e).split('/').slice(0, -1).join('/') : '',
         size_bytes: e.size_bytes, modified_at: e.modified_at });
@@ -884,7 +929,7 @@
         toast(every ? 'Removed from Starred.' : list.length === 1 ? `"${list[0].name}" is in Starred now.` : `${list.length} items are in Starred now.`);
         if (found && foundInfo.list === 'starred') showList('starred');
     }
-    // Pinned folders: shortcuts in the side bar, kept in this browser like Starred.
+    // Pinned folders: shortcuts in the side bar, kept like Starred.
     const pinId = (x) => `${x.share}/${x.path || ''}`;
     const readPins = () => readList('pins').filter((x) => (me?.shares || []).some((s) => s.name === x.share));
     const isPinned = (shareName, folder) => readPins().some((x) => pinId(x) === `${shareName}/${folder || ''}`);
@@ -928,6 +973,7 @@
     }
 
     async function link(entry, inline) {
+        if (entry.shared) return (await api(`photos/shared/${encodeURIComponent(entry.shared)}/link`, { method: 'POST', json: { ref: refOf(entry), inline: !!inline } })).url;
         return (await api('link', { method: 'POST', json: { share: sh(entry), path: rel(entry), inline: !!inline } })).url;
     }
 
@@ -1070,6 +1116,7 @@
         if (one && one.type === 'folder') rows.push(`<button type="button" data-ctx="size">${icon('info')}How big is it?</button>`);
         if (!sel.length && !found) rows.push(`<button type="button" data-ctx="zip-here">${icon('archive')}Download this folder as ZIP</button>`);
         if (canWrite && one) rows.push(`<button type="button" data-ctx="rename">${icon('pen')}Rename</button>`);
+        if (canWrite && sel.length > 1 && !found) rows.push(`<button type="button" data-ctx="rename">${icon('pen')}Rename ${sel.length} items…</button>`);
         if (one && one.type === 'folder' && !shareOf(sh(one))?.from) rows.push(`<button type="button" data-ctx="people">${icon('user-plus')}Share with people…</button>`);
         if (one && !shareOf(sh(one))?.from) rows.push(`<button type="button" data-ctx="share">${icon('link')}Share link…</button>`);
         if (one && one.type === 'folder' && !found) rows.push(`<button type="button" data-ctx="pin">${icon('pin')}${isPinned(sh(one), rel(one)) ? 'Unpin from side bar' : 'Pin to side bar'}</button>`);
@@ -1080,7 +1127,9 @@
         if (canWrite && sel.length) rows.push('<hr>', `<button type="button" class="danger" data-ctx="delete">${icon('trash')}Delete</button>`);
         if (!sel.length && canWrite) rows.push(`<button type="button" data-ctx="upload">${icon('upload')}Upload files</button>`, `<button type="button" data-ctx="upload-folder">${icon('folder-up')}Upload a folder</button>`, `<button type="button" data-ctx="folder">${icon('folder-plus')}New folder</button>`);
         if (!rows.length) return;
-        menu.innerHTML = rows.join('');
+        // Someone else's shared album: look and download only.
+        const keep = sel.some((e) => e.shared) ? rows.filter((r) => /data-ctx="(open|download)"/.test(r)) : rows;
+        menu.innerHTML = keep.join('');
         menu.hidden = false;
         const w = menu.offsetWidth;
         const h = menu.offsetHeight;
@@ -1121,6 +1170,7 @@
         if (name === 'unzip' && sel.length === 1) unpack(sel[0]);
         if (name === 'size' && sel.length === 1) sizeOf(sel[0]);
         if (name === 'rename' && sel.length === 1) rename(sel[0]);
+        if (name === 'rename' && sel.length > 1 && !found) renameMany(sel);
         if (name === 'delete' && sel.length) remove(sel);
         if (name === 'move' && sel.length) moveDialog(sel);
         if (name === 'copy' && sel.length) moveDialog(sel, true);
@@ -1214,7 +1264,8 @@
         const id = ++searchId;
         $('status').textContent = 'Searching…';
         try {
-            const data = await api(`search?${new URLSearchParams(searchAll ? { everywhere: '1', q } : { share, path, q })}`);
+            const where = searchAll ? { everywhere: '1', q } : { share, path, q };
+            const data = await api(`search?${new URLSearchParams(searchInside ? { ...where, inside: '1' } : where)}`);
             if (id !== searchId || $('search').value.trim() !== q) return;
             found = (data.results || []).filter((e) => !e.name.startsWith('.'));
             foundInfo = { q, complete: !!data.complete };
@@ -1302,6 +1353,94 @@
         } catch (err) { toast(err.message, 'error'); }
     }
 
+    // Many at once: replace text in the names, or one name with a number for each.
+    function newNames(list, how) {
+        const split = (n, isFile) => { const dot = isFile ? n.lastIndexOf('.') : -1; return dot > 0 ? [n.slice(0, dot), n.slice(dot)] : [n, '']; };
+        if (how.mode === 'number') {
+            const width = String(how.start + list.length - 1).length;
+            return list.map((e, i) => {
+                const [, ext] = split(e.name, e.type === 'file');
+                const num = String(how.start + i).padStart(how.pad ? width : 1, '0');
+                return `${how.base}${how.base ? ' ' : ''}${num}${ext}`;
+            });
+        }
+        if (!how.find) return list.map((e) => e.name);
+        return list.map((e) => {
+            const [stem, ext] = split(e.name, e.type === 'file');
+            return stem.split(how.find).join(how.replace) + ext;
+        });
+    }
+
+    function renameMany(list) {
+        const wrap = $('dialog');
+        const ordered = [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        wrap.innerHTML = `<form class="dialog wide" novalidate><h2>Rename ${ordered.length} items</h2>
+            <label class="field">How<select id="rn-mode" class="sel"><option value="replace">Replace text in the names</option>
+                <option value="number">One name with a number for each</option></select></label>
+            <div id="rn-replace"><label class="field">Find<input id="rn-find" autocomplete="off" spellcheck="false"></label>
+                <label class="field">Replace with<input id="rn-with" autocomplete="off" spellcheck="false" placeholder="Leave empty to remove the text"></label></div>
+            <div id="rn-number" hidden><label class="field">Name<input id="rn-base" autocomplete="off" spellcheck="false" value="${esc(path.split('/').pop() || share)}"></label>
+                <label class="field">First number<input id="rn-start" type="number" min="0" value="1"></label>
+                <label class="check"><input type="checkbox" id="rn-pad" checked> Same length (01, 02, … 10)</label></div>
+            <p class="muted">File endings (.jpg, .pdf) stay as they are. Sorted by name.</p>
+            <div class="trash-list" id="rn-preview"></div>
+            <div class="notice" id="rn-error"></div>
+            <div class="actions"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Rename</button></div></form>`;
+        wrap.hidden = false;
+        const close = () => { wrap.hidden = true; wrap.innerHTML = ''; };
+        wrap.querySelector('[data-cancel]').onclick = close;
+        const how = () => ({ mode: $('rn-mode').value, find: $('rn-find').value, replace: $('rn-with').value,
+            base: $('rn-base').value.trim(), start: Math.max(0, Number($('rn-start').value) || 0), pad: $('rn-pad').checked });
+        const others = new Set(shown.map((e) => e.name).filter((n) => !ordered.some((e) => e.name === n)));
+        let names = [];
+        const paint = () => {
+            $('rn-replace').hidden = $('rn-mode').value !== 'replace';
+            $('rn-number').hidden = $('rn-mode').value !== 'number';
+            names = newNames(ordered, how());
+            const count = {};
+            names.forEach((n) => { count[n] = (count[n] || 0) + 1; });
+            const problem = (n) => (!n.trim() || n.includes('/') ? 'not a name' : count[n] > 1 ? 'twice' : others.has(n) ? 'already there' : '');
+            $('rn-preview').innerHTML = ordered.slice(0, 200).map((e, i) => {
+                const why = problem(names[i]);
+                return `<div class="trash-row"><div><small>${esc(e.name)}</small><strong${why ? ' class="bad"' : ''}>${esc(names[i])}${why ? ` · ${why}` : ''}</strong></div></div>`;
+            }).join('') + (ordered.length > 200 ? `<div class="muted">and ${ordered.length - 200} more</div>` : '');
+            const bad = names.find((n) => problem(n));
+            $('rn-error').textContent = bad !== undefined ? 'Some new names cannot be used; see the list.' : '';
+            wrap.querySelector('[type=submit]').disabled = bad !== undefined || names.every((n, i) => n === ordered[i].name);
+        };
+        wrap.querySelectorAll('input, select').forEach((el) => el.addEventListener('input', paint));
+        wrap.querySelector('form').onsubmit = async (e) => {
+            e.preventDefault();
+            const pairs = ordered.map((x, i) => [x.name, names[i]]).filter(([a, b]) => a !== b);
+            wrap.querySelector('[type=submit]').disabled = true;
+            try {
+                const res = await api('rename-many', { method: 'POST', json: { share, path, names: pairs } });
+                close();
+                toast(res.failed?.length ? `Some items were not renamed: ${res.failed[0]}` : `Renamed ${res.renamed.length} items.`, res.failed?.length ? 'error' : '');
+                selected = new Set(res.renamed);
+                load();
+            } catch (err) {
+                $('rn-error').textContent = err.message;
+                wrap.querySelector('[type=submit]').disabled = false;
+            }
+        };
+        paint();
+        $('rn-find').focus();
+    }
+
+    async function shareAlbum() {
+        const album = currentAlbum();
+        if (!album) return;
+        const on = !album.household;
+        if (on && !await ask({ title: `Share "${album.name}" with everyone here?`, text: 'Everyone who uses Photos on this NAS sees this album under its name and can look at and download its pictures. They cannot change it. New pictures you add are shared too.', okLabel: 'Share' })) return;
+        try {
+            await api(`photos/albums/${encodeURIComponent(album.id)}`, { method: 'PATCH', json: { household: on } });
+            album.household = on;
+            toast(on ? `"${album.name}" is shared with everyone here.` : `"${album.name}" is only yours again.`);
+            render();
+        } catch (err) { toast(err.message, 'error'); }
+    }
+
     async function newFolder() {
         const name = await ask({ title: 'New folder', value: 'New folder', okLabel: 'Create' });
         if (!name) return;
@@ -1356,6 +1495,9 @@
                 <option value="0">As much as the folder has room for</option><option value="1">Up to 1 GB in all</option>
                 <option value="5" selected>Up to 5 GB in all</option><option value="20">Up to 20 GB in all</option><option value="100">Up to 100 GB in all</option></select></label>` : ''}
             <p id="ln-what">Anyone with the link can ${entry.type === 'folder' ? 'look at and download what is in this folder' : 'look at and download this file'}. They cannot change anything.</p>
+            <label class="field" id="ln-dl-field">It can be downloaded<select id="ln-dl" class="sel">
+                <option value="0" selected>As often as people like</option><option value="1">Once</option><option value="5">5 times</option>
+                <option value="10">10 times</option><option value="50">50 times</option></select></label>
             <label class="field">Works for<select id="ln-days" class="sel">
                 <option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option>
                 <option value="90">90 days</option><option value="0">Until I remove it</option></select></label>
@@ -1367,6 +1509,7 @@
         wrap.querySelector('[data-cancel]').onclick = close;
         $('ln-mode')?.addEventListener('change', () => {
             $('ln-max-field').hidden = $('ln-mode').value !== 'upload';
+            $('ln-dl-field').hidden = $('ln-mode').value === 'upload';
             $('ln-what').textContent = $('ln-mode').value === 'upload'
                 ? 'Anyone with the link can add files to this folder. They cannot see, open or change what is in it; files with the same name are kept side by side.'
                 : 'Anyone with the link can look at and download what is in this folder. They cannot change anything.';
@@ -1374,10 +1517,10 @@
         wrap.querySelector('form').onsubmit = async (e) => {
             e.preventDefault();
             try {
-                const link = await api('links', { method: 'POST', json: { share: sh(entry), path: rel(entry), kind: entry.type, mode: $('ln-mode')?.value || 'view', max_gb: Number($('ln-max')?.value || 0), days: Number($('ln-days').value), password: $('ln-pass').value } });
+                const link = await api('links', { method: 'POST', json: { share: sh(entry), path: rel(entry), kind: entry.type, mode: $('ln-mode')?.value || 'view', max_gb: Number($('ln-max')?.value || 0), max_downloads: Number($('ln-dl').value), days: Number($('ln-days').value), password: $('ln-pass').value } });
                 const url = fullUrl(link.url);
                 wrap.innerHTML = `<div class="dialog"><h2>Link ready</h2>
-                    <p>${link.expires_at ? `Works until ${esc(when(link.expires_at))}` : 'Works until you remove it'}${link.has_password ? ', with a password' : ''}. You find it again under Shared links.</p>
+                    <p>${link.expires_at ? `Works until ${esc(when(link.expires_at))}` : 'Works until you remove it'}${link.has_password ? ', with a password' : ''}${link.max_downloads ? `, ${link.max_downloads === 1 ? 'for one download' : `for ${link.max_downloads} downloads`}` : ''}. You find it again under Shared links.</p>
                     <div class="linkbox"><input readonly value="${esc(url)}" id="ln-url"><button type="button" class="btn primary" id="ln-copy">${icon('copy')}Copy</button></div>
                     <div class="actions"><button type="button" class="btn" data-done>Done</button></div></div>`;
                 $('ln-url').select();
@@ -1661,6 +1804,7 @@
             // Own photos and the photo libraries (chosen on the admin's Hub page), together.
             const { sources } = await api('photos/sources');
             const library = api('photos/library').catch(() => null);        // albums and hearts (not for a read-only place)
+            const sharedAlbums = api('photos/shared').catch(() => ({ albums: [] }));   // the others' albums for the household
             const [parts, phones] = await Promise.all([
                 Promise.all(sources.map((src) => api(`media?${new URLSearchParams({ share: src.share, path: src.path })}`)
                     .catch(() => ({ results: [], complete: true })))),   // e.g. a Photos folder not made yet
@@ -1677,7 +1821,8 @@
             })));
             found = all;
             const lib = libraryOf(await library);
-            foundInfo = { q: '', complete: parts.every((p) => p.complete), photos: true, sources, all, albums, lib, view: { type: 'all' }, selecting: false };
+            foundInfo = { q: '', complete: parts.every((p) => p.complete), photos: true, sources, all, albums, lib, view: { type: 'all' }, selecting: false,
+                shared: (await sharedAlbums).albums || [] };
             favs = new Set(lib.favourites);
             selected = new Set();
             render();
@@ -1731,6 +1876,13 @@
             const album = foundInfo.lib.albums.find((a) => a.id === v.id);
             const set = new Set(album?.items || []);
             return all.filter((e) => set.has(refOf(e)));
+        }
+        if (v.type === 'shared') {
+            const album = (foundInfo.shared || []).find((a) => a.id === v.id);
+            return (album?.items || []).map((ref) => {
+                const [shareName, ...parts] = ref.split('/');
+                return { name: parts[parts.length - 1], type: 'file', share: shareName, folder: parts.slice(0, -1).join('/'), shared: album.id };
+            });
         }
         if (v.type === 'phone') {
             const a = foundInfo.albums[v.i];
@@ -1853,6 +2005,43 @@
         badge.title = n ? 'Files that people put into your upload links' : '';
     }
 
+    function linkUse(l) {
+        const opened = l.opens ? `opened ${l.opens === 1 ? 'once' : `${l.opens} times`}${l.last_opened ? `, last ${ago(l.last_opened)}` : ''}` : 'not opened yet';
+        const dl = l.max_downloads ? `${l.downloads || 0} of ${l.max_downloads} downloads` : l.downloads ? `${l.downloads} download${l.downloads === 1 ? '' : 's'}` : '';
+        return [opened, dl].filter(Boolean).join(' · ');
+    }
+
+    // ── Activity: who added, changed, deleted or shared what (backend hub_activity) ──
+    const DID = { upload: 'added', folder: 'made the folder', rename: 'renamed', move: 'moved', copy: 'copied',
+        delete: 'deleted', restore: 'got back from the trash', link: 'made a link to', unlink: 'ended the link to',
+        share: 'shared', unshare: 'stopped sharing', drop: 'added' };
+    function activityRow(e) {
+        const who = e.user ? (e.user === me?.user ? 'You' : e.user) : 'Someone with a link';
+        const shown = e.names.slice(0, 3).map((n, i) => (e.new?.[i] ? `"${n}" → "${e.new[i]}"` : `"${n}"`)).join(', ');
+        const more = e.count > 3 ? ` and ${e.count - 3} more` : '';
+        const where = [e.share, ...(e.path ? e.path.split('/') : [])].join(' › ');
+        const to = e.to ? ` to ${[e.to.share, ...(e.to.path ? e.to.path.split('/') : [])].join(' › ')}` : e.action === 'drop' ? ' through an upload link' : '';
+        return `<div class="trash-row"><div><strong>${esc(who)} ${esc(DID[e.action] || e.action)} ${esc(e.action === 'share' ? `"${e.names[0]}" with ${(e.new || []).join(', ')}` : shown + more)}${esc(to)}</strong>
+            <small>${esc(where)} · ${esc(ago(e.at))}</small></div>
+            <div><button type="button" class="btn" data-go="${esc(JSON.stringify([e.share, e.path]))}">${icon('folder')}<span class="hide-phone">Open</span></button></div></div>`;
+    }
+    $('activity-nav').addEventListener('click', async () => {
+        closeSide();
+        const wrap = $('dialog');
+        wrap.hidden = false;
+        wrap.innerHTML = '<div class="dialog"><p>Loading…</p></div>';
+        let events = [];
+        let error = '';
+        try { events = (await api('activity')).events || []; } catch (err) { error = err.message; }
+        wrap.innerHTML = `<div class="dialog wide"><h2>Activity</h2><p>What was added, changed, deleted or shared lately in the folders you can open, here and from computers connected as a drive. Changes over the Windows network drive are not in it.</p>
+            <div class="trash-list">${error ? esc(error) : events.length ? events.map(activityRow).join('') : '<div class="empty" style="padding:30px 0">Nothing happened yet.</div>'}</div>
+            <div class="actions"><button type="button" class="btn primary" data-close>Done</button></div></div>`;
+        const close = () => { wrap.hidden = true; wrap.innerHTML = ''; };
+        wrap.querySelector('[data-close]').onclick = close;
+        wrap.onclick = (e) => { if (e.target === wrap) close(); };
+        wrap.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => { const [s2, p2] = JSON.parse(b.dataset.go); close(); go(s2, p2); }; });
+    });
+
     $('links-nav').addEventListener('click', async () => {
         closeSide();
         const wrap = $('dialog');
@@ -1863,10 +2052,18 @@
             try { links = (await api('links')).links || []; } catch (err) { error = err.message; }
             wrap.innerHTML = `<div class="dialog wide"><h2>Shared links</h2><p>Links you made. Anyone with a link can open what it points to until it expires or you remove it.</p>
                 <div class="trash-list">${error ? esc(error) : links.length ? links.map((l) => `<div class="trash-row"><div><strong>${icon(l.kind === 'folder' ? 'folder' : 'file')} ${esc(l.name)}</strong>
-                <small>${l.new_files ? `<strong>${l.new_files} new ${l.new_files === 1 ? 'file' : 'files'}</strong> · ` : ''}${l.mode === 'upload' ? `Upload only${l.max_bytes ? ` (${bytes(l.received || 0)} of ${bytes(l.max_bytes)})` : l.received ? ` (${bytes(l.received)} received)` : ''} · ` : ''}${esc([l.share, ...l.path.split('/').slice(0, -1)].join(' › '))} · ${l.expires_at ? `until ${esc(when(l.expires_at))}` : 'no end date'}${l.has_password ? ' · password' : ''}${me?.role === 'admin' && l.owner !== me.user ? ` · by ${esc(l.owner)}` : ''}</small></div>
+                <small>${l.new_files ? `<strong>${l.new_files} new ${l.new_files === 1 ? 'file' : 'files'}</strong> · ` : ''}${l.mode === 'upload' ? `Upload only${l.max_bytes ? ` (${bytes(l.received || 0)} of ${bytes(l.max_bytes)})` : l.received ? ` (${bytes(l.received)} received)` : ''} · ` : ''}${esc([l.share, ...l.path.split('/').slice(0, -1)].join(' › '))} · ${l.expires_at ? `until ${esc(when(l.expires_at))}` : 'no end date'}${l.has_password ? ' · password' : ''}${l.mode !== 'upload' ? ` · ${linkUse(l)}` : ''}${me?.role === 'admin' && l.owner !== me.user ? ` · by ${esc(l.owner)}` : ''}</small></div>
                 <div style="display:flex;gap:6px"><button type="button" class="btn" data-copy="${esc(l.url)}">${icon('copy')}<span class="hide-phone">Copy</span></button><button type="button" class="btn danger" data-del="${esc(l.id)}">Remove</button></div></div>`).join('') : '<div class="empty" style="padding:30px 0">No shared links yet. Right-click a file or folder and choose "Share link".</div>'}</div>
-                <div class="actions"><button type="button" class="btn primary" data-close>Done</button></div></div>`;
+                <div class="actions">${links.some((l) => l.owner === me?.user) ? '<button type="button" class="btn danger" data-end-all>End all my links</button>' : ''}<button type="button" class="btn primary" data-close>Done</button></div></div>`;
             wrap.querySelector('[data-close]').onclick = () => { wrap.hidden = true; wrap.innerHTML = ''; };
+            const endAll = wrap.querySelector('[data-end-all]');
+            if (endAll) endAll.onclick = async () => {
+                const n = links.filter((l) => l.owner === me?.user).length;
+                if (!await ask({ title: 'End all your links?', text: `${n === 1 ? 'Your link stops' : `All ${n} of your links stop`} working at once, upload links too. Nothing in your files changes.`, okLabel: 'End all', danger: true })) { wrap.hidden = false; paint(); return; }
+                wrap.hidden = false;
+                try { const res = await api('links/end-all', { method: 'POST' }); toast(res.removed === 1 ? 'Your link does not work any more.' : `${res.removed} links do not work any more.`); } catch (err) { toast(err.message, 'error'); }
+                paint();
+            };
             if (links.some((l) => l.new_files)) { api('links/seen', { method: 'POST' }).then(() => showNewUploads(0), () => {}); }
             wrap.querySelectorAll('[data-copy]').forEach((b) => { b.onclick = () => copy(fullUrl(b.dataset.copy)); });
             wrap.querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => {
@@ -2265,7 +2462,9 @@
         try {
             const url = await link(entry, true);
             if (shown[viewing] !== entry) return;
-            if (kind === 'image' && PREVIEW_IMAGE.test(entry.name)) {
+            if (entry.shared && kind === 'image' && PREVIEW_IMAGE.test(entry.name)) $('viewer-body').innerHTML = `<img src="${esc(thumbSrc(entry, true))}" alt="${esc(entry.name)}">`;
+            else if (entry.shared && kind === 'video') $('viewer-body').innerHTML = `<video src="${esc(url)}" controls autoplay playsinline preload="metadata"></video>`;
+            else if (kind === 'image' && PREVIEW_IMAGE.test(entry.name)) {
                 // HEIC from a phone, TIFF: the NAS makes a JPEG of it.
                 $('viewer-body').innerHTML = `<img src="/api/preview?${new URLSearchParams({ share: sh(entry), path: rel(entry), v: entry.modified_at || '' })}" alt="${esc(entry.name)}">`;
                 $('viewer-body').querySelector('img').addEventListener('error', () => {
@@ -2666,6 +2865,7 @@
         $('signin').hidden = true;
         $('app').hidden = false;
         $('me-name').textContent = me.user;
+        adoptLocalLists();
         showNewUploads(me.new_uploads || 0);
         $('me-avatar').textContent = (me.user || '?').slice(0, 1).toUpperCase();
         $('nas-name').textContent = me.nas_name || '';

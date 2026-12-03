@@ -31,6 +31,9 @@
     let hasOwn = true;
     let writable = true;
     let problem = '';
+    let book = 'own';        // 'own' or 'shared:<folder>': the address book shown (hub_contacts.py)
+    let books = [];          // shared address books: [{id, name, writable, contacts}]
+    let own = { contacts: [], hasOwn: true, writable: true };
     let query = '';
     let openId = '';
     let draft = null;        // the contact being edited (a copy), or null
@@ -41,7 +44,29 @@
     const sortKey = (c) => (c.last || c.first || c.org || nameOf(c)).toLowerCase() + '\u0000' + (c.first || '').toLowerCase();
     const initial = (c) => (nameOf(c).trim()[0] || '?').toUpperCase();
     const colorOf = (c) => { let h = 0; for (const ch of nameOf(c)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return COLORS[h % COLORS.length]; };
-    const avatar = (c, big) => `<span class="ct-avatar${big ? ' big' : ''}" style="background:${colorOf(c)}" aria-hidden="true">${esc(initial(c))}</span>`;
+    let photoVersion = 0;    // bumped after a photo changed, so the browser asks for it again
+    const photoSrc = (c) => (typeof c.photo === 'string' ? c.photo
+        : `/api/contacts/photo/${encodeURIComponent(c.id)}?${new URLSearchParams({ book, v: String(photoVersion) })}`);
+    const avatar = (c, big) => (c.photo
+        ? `<img class="ct-avatar${big ? ' big' : ''}" src="${esc(photoSrc(c))}" alt="" aria-hidden="true">`
+        : `<span class="ct-avatar${big ? ' big' : ''}" style="background:${colorOf(c)}" aria-hidden="true">${esc(initial(c))}</span>`);
+    // A photo picked here: square, 256 pixels, JPEG (the NAS keeps up to 256 KB).
+    function squarePhoto(file) {
+        return new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = () => {
+                URL.revokeObjectURL(url);
+                const side = Math.min(img.naturalWidth, img.naturalHeight);
+                const canvas = document.createElement('canvas');
+                canvas.width = canvas.height = 256;
+                canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+                resolve(canvas.toDataURL('image/jpeg', 0.85));
+            };
+            img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That is not a picture.')); };
+            img.src = url;
+        });
+    }
     const label = (kinds, type) => (kinds.find((k) => k[0] === type) || [type, 'Other'])[1];
 
     function birthdayText(b) {
@@ -55,9 +80,11 @@
     async function refresh() {
         try {
             const data = await api('contacts');
-            items = data.contacts || [];
-            hasOwn = data.has_own !== false;
-            writable = data.writable !== false;
+            own = { contacts: data.contacts || [], hasOwn: data.has_own !== false, writable: data.writable !== false };
+            books = data.books || [];
+            if (book !== 'own' && !books.some((b) => b.id === book)) book = 'own';
+            if (book === 'own' && !own.hasOwn && books.length) book = books[0].id;
+            pick();
             problem = '';
         } catch (err) {
             problem = err.message;
@@ -65,6 +92,20 @@
         loaded = true;
         if (!items.some((c) => c.id === openId)) openId = '';
         render();
+    }
+
+    function pick() {
+        const b = books.find((x) => x.id === book);
+        items = b ? b.contacts : own.contacts;
+        hasOwn = b ? true : own.hasOwn;
+        writable = b ? b.writable : own.writable;
+    }
+    function renderBooks() {
+        const el = $c('#ct-books');
+        el.hidden = !books.length;
+        if (!books.length) return;
+        el.innerHTML = [...(own.hasOwn ? [{ id: 'own', name: 'Mine' }] : []), ...books].map((b) =>
+            `<button type="button" data-book="${esc(b.id)}" aria-pressed="${b.id === book}">${esc(b.name)}</button>`).join('');
     }
 
     // ── Drawing ────────────────────────────────────────────────────────────
@@ -81,6 +122,7 @@
                         <button type="button" data-do="sync">${icon('phone')}Sync with your phone…</button>
                     </div>
                 </div>
+                <div class="ct-books" id="ct-books" role="group" aria-label="Address books" hidden></div>
                 <button type="button" class="ct-new" id="ct-new">${icon('plus')}<span>New contact</span></button>
                 <nav class="ct-list" id="ct-list" aria-label="Contacts"></nav>
                 ${H.foot()}
@@ -89,6 +131,15 @@
             <input type="file" id="ct-file" accept=".vcf,text/vcard,text/x-vcard" hidden>`;
         $c('#ct-q').addEventListener('input', (e) => { query = e.target.value.trim().toLowerCase(); renderList(); });
         $c('#ct-new').addEventListener('click', () => startEdit(null));
+        $c('#ct-books').addEventListener('click', (e) => {
+            const b = e.target.closest('[data-book]');
+            if (!b || b.dataset.book === book) return;
+            book = b.dataset.book;
+            openId = '';
+            draft = null;
+            pick();
+            render();
+        });
         $c('#ct-list').addEventListener('click', (e) => {
             const b = e.target.closest('[data-id]');
             if (b) show(b.dataset.id);
@@ -99,11 +150,21 @@
             const b = e.target.closest('[data-do]');
             if (!b) return;
             if (b.dataset.do === 'import') $c('#ct-file').click();
-            if (b.dataset.do === 'export') window.location.href = '/api/contacts/export';
+            if (b.dataset.do === 'export') window.location.href = `/api/contacts/export?${new URLSearchParams({ book })}`;
             if (b.dataset.do === 'sync') syncHelp();
         });
         $c('#ct-file').addEventListener('change', importFile);
         $c('#ct-main').addEventListener('click', onMainClick);
+        $c('#ct-main').addEventListener('change', async (e) => {
+            if (e.target.name !== 'photo-file' || !draft) return;
+            const file = e.target.files[0];
+            if (!file) return;
+            try {
+                const kept = readForm();          // what was typed so far stays
+                draft = { ...kept, photo: await squarePhoto(file) };
+                render();
+            } catch (err) { toast(err.message, 'error'); }
+        });
         $c('#ct-main').addEventListener('submit', (e) => { e.preventDefault(); save(); });
         built = true;
     }
@@ -112,6 +173,7 @@
         if (!built) return;
         root.classList.toggle('open', !!openId || !!draft);
         $c('#ct-new').hidden = !writable || !hasOwn;
+        renderBooks();
         renderList();
         renderMain();
     }
@@ -193,6 +255,10 @@
                 <h2 class="ct-title">${c.id ? 'Edit contact' : 'New contact'}</h2><span class="ct-grow"></span>
                 <button type="button" class="btn" data-act="cancel">Cancel</button><button type="submit" class="btn primary" id="ct-save">Save</button></header>
             <div class="ct-card">
+                <div class="ct-photo-row">${avatar(c, true)}
+                    <button type="button" class="btn" data-act="photo-pick">${c.photo ? 'Change photo' : 'Add a photo'}</button>
+                    ${c.photo ? '<button type="button" class="btn ghost" data-act="photo-remove">Remove</button>' : ''}
+                    <input type="file" name="photo-file" accept="image/*" hidden></div>
                 <div class="ct-grid">
                     <label>First name<input name="first" value="${esc(c.first)}" maxlength="80" autocomplete="off"></label>
                     <label>Last name<input name="last" value="${esc(c.last)}" maxlength="80" autocomplete="off"></label>
@@ -230,8 +296,9 @@
         const btn = $c('#ct-save');
         btn.disabled = true;
         try {
-            const res = await api('contacts/item', { method: 'POST', json: { item } });
+            const res = await api('contacts/item', { method: 'POST', json: { book, item } });
             const saved = res.result;
+            if (typeof item.photo === 'string') photoVersion += 1;
             const at = items.findIndex((c) => c.id === saved.id);
             if (at >= 0) items[at] = saved; else items.push(saved);
             draft = null;
@@ -246,6 +313,8 @@
 
     async function onMainClick(e) {
         const b = e.target.closest('[data-act]');
+        if (b && b.dataset.act === 'photo-pick') { $c('[name="photo-file"]').click(); return; }
+        if (b && b.dataset.act === 'photo-remove' && draft) { draft = { ...readForm(), photo: '' }; render(); return; }
         if (!b) return;
         const act = b.dataset.act;
         const c = items.find((x) => x.id === openId);
@@ -253,11 +322,11 @@
         else if (act === 'cancel') { draft = null; render(); }
         else if (act === 'edit' && c) startEdit(c);
         else if (act === 'fav' && c) {
-            try { const res = await api('contacts/item', { method: 'POST', json: { item: { ...c, favourite: !c.favourite } } }); Object.assign(c, res.result); render(); } catch (err) { toast(err.message, 'error'); }
+            try { const res = await api('contacts/item', { method: 'POST', json: { book, item: { ...c, favourite: !c.favourite } } }); Object.assign(c, res.result); render(); } catch (err) { toast(err.message, 'error'); }
         } else if (act === 'delete' && c) {
             if (!confirmDelete) { confirmDelete = true; render(); setTimeout(() => { if (confirmDelete) { confirmDelete = false; if (built) renderMain(); } }, 4000); return; }
             confirmDelete = false;
-            try { await api('contacts/delete', { method: 'POST', json: { ids: [c.id] } }); items = items.filter((x) => x.id !== c.id); openId = ''; render(); toast('Contact deleted.'); } catch (err) { toast(err.message, 'error'); }
+            try { await api('contacts/delete', { method: 'POST', json: { book, ids: [c.id] } }); items = items.filter((x) => x.id !== c.id); openId = ''; render(); toast('Contact deleted.'); } catch (err) { toast(err.message, 'error'); }
         } else if (act === 'add') {
             draft = readForm();
             draft[b.dataset.key].push({ type: b.dataset.key === 'phones' ? 'mobile' : 'home', value: '' });
@@ -290,7 +359,7 @@
         if (!file) return;
         try {
             const text = await file.text();
-            const res = (await api('contacts/import', { method: 'POST', json: { text } })).result;
+            const res = (await api('contacts/import', { method: 'POST', json: { book, text } })).result;
             toast(`${res.added} added${res.skipped ? `, ${res.skipped} were there already` : ''}.`);
             await refresh();
         } catch (err) { toast(err.message, 'error'); }

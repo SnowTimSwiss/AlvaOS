@@ -199,7 +199,9 @@ def add_security_headers(response):
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
     response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
     response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
-    # The UI ships entirely self-hosted assets (no CDN), so a strict policy holds.
+    # The UI ships only self-hosted assets (no CDN), so everything but scripts and styles
+    # is restricted to this origin. Inline scripts stay allowed until the inline on*= handlers
+    # in the pages move to addEventListener.
     response.headers.setdefault(
         'Content-Security-Policy',
         "default-src 'self'; img-src 'self' data:; "
@@ -322,6 +324,10 @@ if __name__ == '__main__':
 
     # wg-quick state does not survive a reboot; bring the buddy tunnel back up.
     threading.Thread(target=buddy_backup_manager.start_tunnel_if_paired, daemon=True).start()
+    # Automatic sends to buddies, on each buddy's schedule; not while the NAS is on its battery.
+    from app_services import ups as ups_monitor
+    threading.Thread(target=buddy_backup_manager.serve_schedule, name='buddy-schedule', daemon=True,
+                     kwargs={'on_battery': lambda: bool((ups_monitor.status().get('live') or {}).get('on_battery'))}).start()
     # Serves the encrypted vaults buddies keep here, on the tunnel address only.
     threading.Thread(target=buddy_backup_manager.vault_store.serve_forever, name='buddy-vaults',
                      daemon=True).start()

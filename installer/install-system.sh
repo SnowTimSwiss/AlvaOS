@@ -2,7 +2,7 @@
 set -eE
 set -o pipefail
 
-# AlvaOS Installation Script 0.4.0
+# AlvaOS Installation Script
 # This script installs AlvaOS to the target system with whiptail TUI and Mirror support
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,7 +12,10 @@ PROGRESS=0
 TOTAL_STEPS=16
 
 # Log file for output redirection
-INSTALL_LOG="/tmp/alvaos-install.log"
+# A private directory, so nobody can plant a symlink or flag file under a fixed /tmp name.
+INSTALL_DIR="$(mktemp -d /tmp/alvaos-install.XXXXXX)"
+INSTALL_LOG="$INSTALL_DIR/install.log"
+BOOTNEXT_FLAG="$INSTALL_DIR/bootnext-set"
 touch "$INSTALL_LOG"
 
 # GUI Helpers
@@ -235,6 +238,17 @@ restore_pools_from_manifest() {
                 mountp=$(decode_plan_field "$f4")
                 devcount=$(decode_plan_field "$f5")
                 [ -z "$pid" ] && continue
+                if ! [[ "$pid" =~ ^[A-Za-z0-9_-]+$ ]]; then
+                    msg "The manifest has a pool ID with unsupported characters. It was not used:\n$pid"
+                    return 1
+                fi
+                case "${raid:-single}" in
+                    single|raid0|raid1|raid5|raid6|raid10) ;;
+                    *)
+                        msg "The manifest has an unknown RAID level for pool \"$pname\": $raid"
+                        return 1
+                        ;;
+                esac
                 if [ -z "${POOL_NAME[$pid]+x}" ]; then
                     POOL_IDS+=("$pid")
                 fi
@@ -393,6 +407,12 @@ restore_pools_from_manifest() {
             if [ -z "$source_rel" ] || [ "$source_rel" = "." ]; then
                 source_rel="pool-root"
             fi
+            case "/$source_rel/" in
+                */../*)
+                    msg "Snapshot path \"$source_path\" leaves the pool and was not restored."
+                    return 1
+                    ;;
+            esac
 
             target_parent="$pool_mount_dir/$(dirname "$source_rel")"
             mkdir -p "$target_parent"
@@ -497,8 +517,10 @@ rollback_from_snapshot() {
     fi
 
     local root_part
-    root_part=$(menu "Select Btrfs root partition for rollback" "${btrfs_entries[@]}")
-    [ -z "$root_part" ] && return 1
+    # Cancel is a normal choice, not a failed installation.
+    if ! root_part=$(menu "Select Btrfs root partition for rollback" "${btrfs_entries[@]}") || [ -z "$root_part" ]; then
+        return 0
+    fi
 
     mkdir -p /mnt
     if ! mount -o subvolid=5 "$root_part" /mnt >> "$INSTALL_LOG" 2>&1; then
@@ -528,8 +550,9 @@ rollback_from_snapshot() {
     done
 
     local selected
-    selected=$(menu "Select snapshot to rollback to" "${snapshot_menu[@]}")
-    [ -z "$selected" ] && return 1
+    if ! selected=$(menu "Select snapshot to rollback to" "${snapshot_menu[@]}") || [ -z "$selected" ]; then
+        return 0
+    fi
 
     local snapshot_path="$snapshot_base/$selected"
     local subvol_id
@@ -904,7 +927,7 @@ FSTAB_EOF
         -o Acquire::Retries=3 \
         -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
         linux-image-amd64 python3 python3-flask python3-waitress python3-psutil python3-requests python3-packaging python3-yaml python3-cryptography \
-        python3-pyotp python3-qrcode python3-pil python3-h11 samba-vfs-modules miniupnpc ffmpeg libheif-examples \
+        python3-pyotp python3-qrcode python3-pil python3-h11 samba-vfs-modules miniupnpc ffmpeg libheif-examples poppler-utils \
         systemd systemd-timesyncd network-manager openssh-server docker.io docker-compose btrfs-progs wireguard-tools nbd-client cryptsetup \
         curl wget vim sudo smartmontools hdparm nfs-kernel-server samba pciutils iproute2 iputils-ping >> "$INSTALL_LOG" 2>&1
 
@@ -929,7 +952,7 @@ FSTAB_EOF
         # remove the stick whenever convenient instead of shutting down and restarting by hand.
         ALVAOS_BOOTNUM=$(chroot /mnt efibootmgr 2>/dev/null | grep -m1 "AlvaOS" | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' || true)
         if [ -n "$ALVAOS_BOOTNUM" ] && chroot /mnt efibootmgr --bootnext "$ALVAOS_BOOTNUM" >> "$INSTALL_LOG" 2>&1; then
-            touch /tmp/alvaos-bootnext-set
+            touch "$BOOTNEXT_FLAG"
         fi
     else
         chroot /mnt env DEBIAN_FRONTEND=noninteractive apt-get install -y \
@@ -1060,11 +1083,12 @@ SSH_EOF
     chroot /mnt chown -R root:root /etc/alvaos >> "$INSTALL_LOG" 2>&1
     
     # Version file
+    INSTALLED_VERSION="$(cat /opt/alvaos/VERSION 2>/dev/null || true)"
     cat > /mnt/etc/alvaos/version.json << VERSION_EOF
 {
-  "alvaos_version": "0.4.0",
+  "alvaos_version": "$(json_escape "${INSTALLED_VERSION:-unknown}")",
   "build_date": "$(date +%Y-%m-%d)",
-  "installer_version": "0.4.0"
+  "installer_version": "$(json_escape "${INSTALLED_VERSION:-unknown}")"
 }
 VERSION_EOF
 
@@ -1089,7 +1113,7 @@ else
     ACCESS_LINE="Network mode: DHCP. The IP address is assigned automatically by your router and is NOT fixed yet, so it will be shown on the console login screen after boot (and via 'ip a'). Visit http://<that-ip>:8080 to complete setup."
 fi
 
-if [ -f /tmp/alvaos-bootnext-set ]; then
+if [ -f "$BOOTNEXT_FLAG" ]; then
     # EFI firmware was told to boot straight into AlvaOS next, regardless of BootOrder, so it's
     # safe to reboot immediately. The USB stick can be removed any time, before or after.
     msg "Installation Successful!\n\nPress Enter to reboot into AlvaOS. The USB installer stick can be removed at any time, but not before the system fully shut down.\n\n$ACCESS_LINE"

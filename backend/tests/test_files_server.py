@@ -765,3 +765,102 @@ def test_new_documents_are_made_next_to_nothing_that_is_there(office, monkeypatc
     assert office.post("/api/office/new", json={"share": "Anna", "path": "", "kind": "exe"}, headers=H).status_code == 400
     sign_in(office, "ben", "ben-pass")
     assert office.post("/api/office/new", json={"share": "Family", "path": "", "kind": "docx"}, headers=H).status_code == 403
+
+
+def test_recent_and_starred_follow_the_person_to_every_device(client, monkeypatch, tmp_path):
+    import hub_lists
+    monkeypatch.setattr(hub_lists, "LISTS_FILE", str(tmp_path / "lists.json"))
+    sign_in(client, "anna", "anna-pass")
+    assert client.get("/api/me").get_json()["lists"] == {"recent": [], "starred": [], "pins": []}
+    item = {"name": "a.pdf", "type": "file", "share": "Family", "folder": "", "size_bytes": 3}
+    assert client.put("/api/lists/starred", json={"items": [item]}).status_code == 403     # needs the page's header
+    got = client.put("/api/lists/starred", json={"items": [item]}, headers=H)
+    assert got.status_code == 200 and got.get_json()["items"] == [item]
+    assert client.get("/api/me").get_json()["lists"]["starred"] == [item]
+    assert client.put("/api/lists/other", json={"items": []}, headers=H).status_code == 400
+    sign_in(client, "ben", "ben-pass")
+    assert client.get("/api/me").get_json()["lists"]["starred"] == []
+
+
+def test_a_link_can_be_downloaded_a_set_number_of_times_and_counts_opens(client, monkeypatch):
+    monkeypatch.setattr(files_manager, "file_size", lambda path, user=None: 4)
+    monkeypatch.setattr(files_manager, "open_stream", lambda path, part=None, user=None: (iter([b"data"]), ""))
+    sign_in(client, "anna", "anna-pass")
+    bad = client.post("/api/links", json={"share": "Family", "path": "a.pdf", "max_downloads": 3}, headers=H)
+    assert bad.status_code == 400
+    made = client.post("/api/links", json={"share": "Family", "path": "a.pdf", "max_downloads": 1},
+                       headers=H).get_json()
+    token = made["url"].split("/")[-1]
+    visitor = fs.app.test_client()
+    assert visitor.get(f"/api/public/{token}").get_json()["downloads_left"] == 1
+    # a later part of the file (a video skipping ahead) does not count
+    assert visitor.get(f"/api/public/{token}/file", headers={"Range": "bytes=2-3"}).status_code == 206
+    assert visitor.get(f"/api/public/{token}/file").data == b"data"
+    assert visitor.get(f"/api/public/{token}/file").status_code == 410
+    assert visitor.get(f"/api/public/{token}").status_code == 410
+    listed = client.get("/api/links").get_json()["links"][0]
+    assert listed["downloads"] == 1 and listed["max_downloads"] == 1 and listed["opens"] == 1
+
+
+def test_end_all_my_links_removes_only_my_own(client):
+    sign_in(client, "ben", "ben-pass")
+    bens = client.post("/api/links", json={"share": "Family", "path": "b.pdf"}, headers=H).get_json()
+    sign_in(client, "anna", "anna-pass")
+    for name in ("a.pdf", "c.pdf"):
+        client.post("/api/links", json={"share": "Family", "path": name}, headers=H)
+    assert client.post("/api/links/end-all").status_code == 403          # needs the page's header
+    assert client.post("/api/links/end-all", headers=H).get_json()["removed"] == 2
+    visitor = fs.app.test_client()
+    assert visitor.get(f"/api/public/{bens['url'].split('/')[-1]}").status_code == 200
+
+
+def test_many_items_are_renamed_at_once_and_can_swap_names(client, monkeypatch):
+    folder = {"a.jpg", "b.jpg", "c.jpg", "keep.txt"}
+
+    def helper(args, timeout=600, user=None):
+        op, _path, old, new = args
+        assert op == "files-rename" and user == "anna"
+        if old not in folder or new in folder:
+            return None, f'"{new}" is already there.'
+        folder.discard(old)
+        folder.add(new)
+        return {}, ""
+
+    monkeypatch.setattr(files_manager, "run_helper", helper)
+    monkeypatch.setattr(files_manager, "list_entries", lambda path, user=None: ([{"name": n} for n in folder], ""))
+    sign_in(client, "anna", "anna-pass")
+
+    def ask(names):
+        return client.post("/api/rename-many", json={"share": "Family", "path": "", "names": names}, headers=H)
+
+    got = ask([["a.jpg", "b.jpg"], ["b.jpg", "a.jpg"], ["c.jpg", "Trip 3.jpg"]])
+    assert got.status_code == 200 and got.get_json()["failed"] == []
+    assert folder == {"a.jpg", "b.jpg", "Trip 3.jpg", "keep.txt"}
+    assert ask([["a.jpg", "keep.txt"]]).status_code == 409                    # never over an item that stays
+    assert ask([["a.jpg", "x"], ["b.jpg", "x"]]).status_code == 400           # two would get one name
+    assert ask([["a.jpg", "../x"]]).status_code == 400
+    assert ask([["gone.jpg", "x"]]).status_code == 409
+    assert client.post("/api/rename-many", json={"share": "Family", "path": "", "names": [["a.jpg", "z"]]}).status_code == 403
+    sign_in(client, "ben", "ben-pass")                                         # ben may only look at Family
+    assert ask([["a.jpg", "z.jpg"]]).status_code == 403
+
+
+def test_activity_shows_what_people_did_in_folders_i_can_open(client):
+    sign_in(client, "anna", "anna-pass")
+    client.post("/api/mkdir", json={"share": "Family", "path": "", "name": "Trips"}, headers=H)
+    client.post("/api/mkdir", json={"share": "Anna", "path": "", "name": "Private"}, headers=H)
+    client.post("/api/delete", json={"share": "Family", "path": "", "names": ["old.txt"]}, headers=H)
+    mine = client.get("/api/activity").get_json()["events"]
+    assert [(e["action"], e["share"], e["names"]) for e in mine] == [
+        ("delete", "Family", ["old.txt"]), ("folder", "Anna", ["Private"]), ("folder", "Family", ["Trips"])]
+    sign_in(client, "ben", "ben-pass")                       # Ben sees Family only
+    bens = client.get("/api/activity").get_json()["events"]
+    assert {e["share"] for e in bens} == {"Family"} and bens[0]["user"] == "anna"
+
+
+def test_search_inside_documents_runs_its_own_helper_command_as_the_person(client):
+    sign_in(client, "anna", "anna-pass")
+    assert client.get("/api/search?share=Family&q=boiler&inside=1").status_code == 200
+    assert client.calls[-1] == (["files-search-text", "/mnt/alvaos/main/Family", "boiler"], "anna")
+    client.get("/api/search?share=Family&q=boiler")
+    assert client.calls[-1][0][0] == "files-search"

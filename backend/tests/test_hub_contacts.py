@@ -72,7 +72,7 @@ def test_old_cards_and_odd_ones_do_not_break_the_reader():
 
 def test_contacts_are_kept_in_the_personal_folder_as_the_person(book):
     sign_in(book, "anna", "anna-pass")
-    assert book.get("/api/contacts").get_json() == {"contacts": [], "has_own": True, "writable": True}
+    assert book.get("/api/contacts").get_json() == {"contacts": [], "has_own": True, "writable": True, "books": []}
     item = {"first": " Max ", "last": "Muster", "phones": [{"type": "mobile", "value": "079 1"}, {"value": " "}],
             "emails": [{"type": "bogus", "value": "max@example.org"}], "birthday": "1985-03-09"}
     saved = book.post("/api/contacts/item", json={"item": item}, headers=H)
@@ -206,3 +206,72 @@ def test_birthdays_of_the_contacts_show_in_the_calendar_read_only(book):
     assert refused.status_code == 404
     hub_apps.save({"apps": {"contacts": {"enabled": False}}}, ["anna", "ben"])
     assert [p["id"] for p in book.get("/api/calendar").get_json()["places"]] == ["own"]
+
+
+# ── Shared address books ─────────────────────────────────────────────────────
+
+def test_a_shared_address_book_is_a_shared_folder_and_read_only_stays_so(book):
+    hub_apps.save({"apps": {"contacts": {"libraries": ["Family"]}}}, ["anna", "ben"], shares=["Family"])
+    sign_in(book, "anna", "anna-pass")
+    saved = book.post("/api/contacts/item", json={"book": "shared:Family", "item": {"first": "Grandma"}}, headers=H)
+    assert saved.status_code == 200
+    assert ("/mnt/alvaos/main/Family", ".alvaos/contacts/contacts.json") in book.files
+    got = book.get("/api/contacts").get_json()
+    assert got["contacts"] == [] and [(b["id"], b["writable"]) for b in got["books"]] == [("shared:Family", True)]
+    assert got["books"][0]["contacts"][0]["first"] == "Grandma"
+    sign_in(book, "ben", "ben-pass")                          # Family: read only for Ben
+    assert book.get("/api/contacts").get_json()["books"][0]["writable"] is False
+    refused = book.post("/api/contacts/item", json={"book": "shared:Family", "item": {"first": "X"}}, headers=H)
+    assert refused.status_code == 403
+    assert book.post("/api/contacts/item", json={"book": "shared:Nope", "item": {"first": "X"}},
+                     headers=H).status_code == 404
+
+
+def test_a_phone_syncs_a_shared_address_book_too(book):
+    hub_apps.save({"apps": {"contacts": {"libraries": ["Family"]}}}, ["anna", "ben"], shares=["Family"])
+    home = ok(book.open("/dav/anna/", method="PROPFIND", headers={**ANNA, "Depth": "1"}, data=PROPFIND_BOOKS))
+    assert "/dav/anna/contacts.shared-Family/" in home and "Family · Contacts" in home
+    card = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:g-1\r\nN:Muster;Grandma;;;\r\nFN:Grandma Muster\r\nEND:VCARD\r\n"
+    put = book.open("/dav/anna/contacts.shared-Family/g-1.vcf", method="PUT", headers=ANNA, data=card)
+    assert put.status_code == 201, put.get_data(as_text=True)
+    listing = ok(book.open("/dav/anna/contacts.shared-Family/", method="PROPFIND", headers={**ANNA, "Depth": "1"}))
+    assert "g-1.vcf" in listing
+    assert book.open("/dav/anna/contacts.shared-Nope/", method="PROPFIND", headers=ANNA).status_code == 404
+    assert "Grandma" not in ok(book.open("/dav/anna/contacts/", method="PROPFIND",
+                                         headers={**ANNA, "Depth": "1"}, data=PROPFIND_BOOKS))
+
+
+# ── Photos ───────────────────────────────────────────────────────────────────
+
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 40 + b"\xff\xd9"
+
+
+def test_a_phones_photo_is_kept_and_written_back():
+    b64 = base64.b64encode(JPEG).decode()
+    card3 = f"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Anna\r\nPHOTO;ENCODING=b;TYPE=JPEG:{b64[:30]}\r\n {b64[30:]}\r\nEND:VCARD\r\n"
+    card4 = f"BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Anna\r\nPHOTO:data:image/jpeg;base64,{b64}\r\nEND:VCARD\r\n"
+    for card in (card3, card4):
+        assert hub_vcard.cards(card)[0]["photo"] == f"data:image/jpeg;base64,{b64}"
+    web = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Anna\r\nPHOTO;VALUE=uri:https://example.org/a.jpg\r\nEND:VCARD\r\n"
+    assert "photo" not in hub_vcard.cards(web)[0]
+    fake = base64.b64encode(b"<svg onload=alert(1)>").decode()
+    assert "photo" not in hub_vcard.cards(f"BEGIN:VCARD\r\nFN:A\r\nPHOTO;ENCODING=b:{fake}\r\nEND:VCARD\r\n")[0]
+    out = hub_vcard.vcard_of({"first": "Anna", "photo": f"data:image/jpeg;base64,{b64}"}, "u1")
+    assert hub_vcard.cards(out)[0]["photo"] == f"data:image/jpeg;base64,{b64}"
+
+
+def test_the_page_gets_photos_on_their_own_and_a_save_keeps_them(book):
+    sign_in(book, "anna", "anna-pass")
+    photo = "data:image/jpeg;base64," + base64.b64encode(JPEG).decode()
+    made = book.post("/api/contacts/item", json={"item": {"first": "Max", "photo": photo}}, headers=H).get_json()["result"]
+    assert made["photo"] is True
+    listed = book.get("/api/contacts").get_json()["contacts"][0]
+    assert listed["photo"] is True
+    got = book.get(f"/api/contacts/photo/{made['id']}")
+    assert got.status_code == 200 and got.mimetype == "image/jpeg" and got.data == JPEG
+    book.post("/api/contacts/item", json={"item": {**listed, "favourite": True}}, headers=H)   # photo: true = keep
+    assert book.get(f"/api/contacts/photo/{made['id']}").data == JPEG
+    book.post("/api/contacts/item", json={"item": {**listed, "photo": ""}}, headers=H)          # removed
+    assert book.get(f"/api/contacts/photo/{made['id']}").status_code == 404
+    bad = book.post("/api/contacts/item", json={"item": {"first": "X", "photo": "data:image/svg+xml;base64,PHN2Zz4="}}, headers=H)
+    assert bad.status_code == 400

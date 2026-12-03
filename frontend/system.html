@@ -507,6 +507,15 @@
                         <div class="set-action"></div>
                     </div>
                     <div id="link-body"></div>
+                    <details class="set-details" id="link-relay-box">
+                        <summary>Own relay (advanced)</summary>
+                        <p class="set-desc">Instead of the public relays, AlvaOS Link can use a relay you run yourself (<a href="https://www.iroh.computer/docs/concepts/relay" target="_blank" rel="noopener">iroh-relay</a>, reachable over HTTPS). Phones and buddies learn it by themselves. Leave it empty for the public relays.</p>
+                        <div class="set-row">
+                            <div class="set-text"><label class="set-label" for="link-relay">Relay address</label><div class="set-desc" id="link-relay-now"></div></div>
+                            <div class="set-value"><input type="url" id="link-relay" placeholder="https://relay.example.org" autocomplete="off" spellcheck="false"></div>
+                            <div class="set-action"><button type="button" class="btn-secondary" id="link-relay-save">Save</button></div>
+                        </div>
+                    </details>
                 </section>
             </div>
 

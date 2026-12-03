@@ -191,7 +191,8 @@ def test_buddies_are_neighbours_on_the_loopback_network(tmp_path):
             reader, writer = await asyncio.open_connection(alias_of_b, ports_a["api"])
             writer.write(b"GET / HTTP/1.0\r\n\r\n")
             await writer.drain()
-            body = (await asyncio.wait_for(reader.read(1000), 10)).split(b"\r\n\r\n")[1]
+            # HTTP/1.0: the answer ends when the connection closes; one read() may hold only the headers.
+            body = (await asyncio.wait_for(reader.read(), 10)).split(b"\r\n\r\n", 1)[1]
             assert json.loads(body)["you"] == alias_of_a
             writer.close()
 
@@ -275,6 +276,10 @@ def test_the_control_api_needs_its_token_and_manages_the_peers(tmp_path, monkeyp
             assert off["running"] is False and off["enabled"] is False
             on = await call(link_client.set_enabled, True)
             assert on["running"] is True
+            assert "https://" in (await call(link_client.set_relay, "http://relay.example.org"))["error"]
+            own = await call(link_client.set_relay, "https://relay.example.org")
+            assert own["own_relay"] == "https://relay.example.org" and nas.state.config["relay"] == "https://relay.example.org"
+            assert (await call(link_client.set_relay, ""))["own_relay"] == ""
             monkeypatch.setattr(link_client, "_token", lambda: "wrong")
             assert (await call(link_client.status))["error"] == "Not allowed."
         finally:
@@ -357,3 +362,9 @@ def test_a_paired_phone_may_open_the_ports_of_apps_in_the_hubs_window_and_nothin
             echo.server.close()
             other.server.close()
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("url, ok", [("", True), ("https://relay.example.org", True), ("https://relay.example.org:8443/", True),
+                                     ("http://relay.example.org", False), ("https://x/../y", False), ("relay.example.org", False)])
+def test_an_own_relay_is_an_https_address(url, ok):
+    assert (ld.relay_problem(url) == "") is ok

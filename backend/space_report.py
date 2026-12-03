@@ -61,8 +61,13 @@ class SpaceScanner:
             previous = self._reports.get(pool_id) or {}
             self._reports[pool_id] = {**previous, "started_at": datetime.now(UTC).isoformat()}
         if background:
-            threading.Thread(target=self._scan, args=(pool_id, mount_point), daemon=True,
-                             name=f"space-{pool_id}").start()
+            try:
+                threading.Thread(target=self._scan, args=(pool_id, mount_point), daemon=True,
+                                 name=f"space-{pool_id}").start()
+            except RuntimeError:
+                with self._lock:
+                    self._running = None
+                return False, "The space check could not be started. Try again in a moment."
         else:
             self._scan(pool_id, mount_point)
         return True, ""

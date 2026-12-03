@@ -14,6 +14,7 @@ class "copy", so "Get files" on the Backup page and "Previous versions" in
 Files can use them while the disk is there.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -71,7 +72,29 @@ def backup_disk_pool(path: str | None = None) -> str:
 def slug(source_path: str) -> str:
     """A folder name for one source: /mnt/alvaos/main/Family -> main__Family."""
     parts = [p for p in source_path.split('/') if p][2:] or ['root']
+    joined = '__'.join(parts)
+    name = re.sub(r'[^A-Za-z0-9._-]', '_', joined)
+    if name == joined and len(name) <= 200:
+        return name
+    # "Family Photos" and "Family_Photos" must not share a copy folder.
+    return name[:180] + '-' + hashlib.sha256(source_path.encode()).hexdigest()[:8]
+
+
+def _old_slug(source_path: str) -> str:
+    """The folder name before beta-v0.9: two sources could get the same one."""
+    parts = [p for p in source_path.split('/') if p][2:] or ['root']
     return re.sub(r'[^A-Za-z0-9._-]', '_', '__'.join(parts))[:200]
+
+
+def copy_folder(base: str, source: str, sources: list[str]) -> str:
+    """Where one source's copies go: its folder of before when it has one there and no
+    other source shares that name (else its copies would be made again and the old ones
+    never thinned out), otherwise a name of its own."""
+    old = _old_slug(source)
+    if old != slug(source) and os.path.isdir(os.path.join(base, old)) \
+            and not any(_old_slug(other) == old for other in sources if other != source):
+        return os.path.join(base, old)
+    return os.path.join(base, slug(source))
 
 
 class BackupCopier:
@@ -202,8 +225,14 @@ class BackupCopier:
                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env={'LC_ALL': 'C'})
         if sender.stdout:
             sender.stdout.close()   # the receiver owns it now; a dying receiver stops the sender
-        _, recv_err = receiver.communicate(timeout=24 * 3600)
-        _, send_err = sender.communicate(timeout=60)
+        try:
+            _, recv_err = receiver.communicate(timeout=24 * 3600)
+            _, send_err = sender.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            for proc in (sender, receiver):
+                proc.kill()
+                proc.wait()
+            return 'The copy took too long and was stopped.'
         if sender.returncode != 0:
             return (send_err or b'').decode(errors='replace').strip() or 'Sending failed.'
         if receiver.returncode != 0:
@@ -239,7 +268,7 @@ class BackupCopier:
                 name = os.path.basename(str(newest.get('snapshot_path') or ''))
                 if not source or not SNAPSHOT_NAME_RE.match(name):
                     continue
-                target_dir = os.path.join(mount, COPY_DIR, slug(source))
+                target_dir = copy_folder(os.path.join(mount, COPY_DIR), source, list(by_source))
                 self.run([CMD['MKDIR'], '-p', target_dir], timeout=30)
                 have = set(self._copies(target_dir))
                 if name not in have:
@@ -276,10 +305,13 @@ class BackupCopier:
         drop = names[:-KEEP_COPIES] if len(names) > KEEP_COPIES else []
         for name in drop:
             path = os.path.join(target_dir, name)
-            self.run([BTRFS, 'subvolume', 'delete', path], timeout=300)
-            entries = self.backup._load_json(self.backup.snapshots_file, [])
-            self.backup._save_snapshots([e for e in entries if isinstance(e, dict)
-                                         and os.path.normpath(str(e.get('snapshot_path') or '')) != path])
+            result, err = self.run([BTRFS, 'subvolume', 'delete', path], timeout=300)
+            if not (result and result.returncode == 0) and os.path.exists(path):
+                continue   # still there: keep its entry, the next run retries
+            with self.backup._job_lock:
+                entries = self.backup._load_json(self.backup.snapshots_file, [])
+                self.backup._save_snapshots([e for e in entries if isinstance(e, dict)
+                                             and os.path.normpath(str(e.get('snapshot_path') or '')) != path])
 
     def needs_copy(self) -> bool:
         settings = self.settings()

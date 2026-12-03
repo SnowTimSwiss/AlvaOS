@@ -43,8 +43,9 @@ APPS: list[dict[str, Any]] = [
      'description': 'Everyone\'s own calendars and tasks, and family calendars in shared folders.',
      'needs': [], 'personal': '.alvaos/calendar', 'libraries': True},
     {'id': 'contacts', 'name': 'Contacts', 'icon': 'contact',
-     'description': 'Everyone\'s address book. Phones and computers sync it by themselves (CardDAV).',
-     'needs': [], 'personal': '.alvaos/contacts', 'libraries': False},
+     'description': 'Everyone\'s address book, and shared ones for the household. Phones and computers sync them '
+                    'by themselves (CardDAV).',
+     'needs': [], 'personal': '.alvaos/contacts', 'libraries': True},
     {'id': 'chat', 'name': 'Chat', 'icon': 'message-circle',
      'description': 'Chat with an AI model, like ChatGPT. It cannot see or change anything on the NAS.',
      'needs': [], 'personal': '.alvaos/chat', 'libraries': False, 'models': True, 'off_at_first': True},
@@ -60,6 +61,7 @@ MODEL_RE = re.compile(r'^[A-Za-z0-9._:/@+-]{1,120}$')
 MODEL_REF_RE = re.compile(r'^[a-z0-9][a-z0-9-]{0,31}(/[A-Za-z0-9._:/@+-]{1,120})?$')
 ACCESS_MODES = ('all', 'only', 'except')
 MAX_REFS = 500
+MAX_DAILY_LIMIT = 10000   # Chat: messages a person may send a day (0: no limit)
 KEEP_DAYS = 30            # chats go after this many days without use, unless pinned or kept
 MAX_KEEP_DAYS = 3650
 APP_IDS = [a['id'] for a in APPS]
@@ -144,8 +146,11 @@ def _clean_models(entry: dict[str, Any]) -> dict[str, Any]:
     who = entry.get('search_people')
     search_people = sorted({str(p) for p in who if USER_RE.match(str(p))}) if isinstance(who, list) else None
     days = entry.get('keep_days', KEEP_DAYS)
+    limit = entry.get('daily_limit', 0)
+    limit = limit if isinstance(limit, int) and not isinstance(limit, bool) and 0 <= limit <= MAX_DAILY_LIMIT else 0
     days = days if isinstance(days, int) and not isinstance(days, bool) and 0 <= days <= MAX_KEEP_DAYS else KEEP_DAYS
-    return {'access': access, 'people_access': people, 'keep_days': days, 'search_people': search_people}
+    return {'access': access, 'people_access': people, 'keep_days': days, 'search_people': search_people,
+            'daily_limit': limit}
 
 
 def _clean_location(raw: Any) -> dict[str, Any]:
@@ -222,7 +227,8 @@ def save(payload: dict[str, Any], known_people: Iterable[str], path: str | None 
             if not isinstance(libs, list) or not set(map(str, libs)) <= share_names:
                 return None, 'Choose shared folders that exist.'
             entry['libraries'] = sorted({str(n) for n in libs})
-        if any(k in change for k in ('access', 'people_access', 'keep_days', 'search_people')) and not app.get('models'):
+        if any(k in change for k in ('access', 'people_access', 'keep_days', 'search_people', 'daily_limit')) \
+                and not app.get('models'):
             return None, f'{app["name"]} uses no AI models.'
         if 'access' in change:
             rule = _clean_rule(change['access'])
@@ -255,6 +261,11 @@ def save(payload: dict[str, Any], known_people: Iterable[str], path: str | None 
                 entry['search_people'] = sorted({str(p) for p in who})
             else:
                 return None, 'Choose everyone or a list of people for web search.'
+        if 'daily_limit' in change:
+            limit = change['daily_limit']
+            if not isinstance(limit, int) or isinstance(limit, bool) or not 0 <= limit <= MAX_DAILY_LIMIT:
+                return None, 'Choose how many messages each person may send a day.'
+            entry['daily_limit'] = limit
         if 'keep_days' in change:
             days = change['keep_days']
             if not isinstance(days, int) or isinstance(days, bool) or not 0 <= days <= MAX_KEEP_DAYS:

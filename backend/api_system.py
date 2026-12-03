@@ -40,6 +40,7 @@ from alerts_manager import (
     mark_notification_dismissed, mark_all_notifications_read, get_notifications_feed,
 )
 
+from api_auth import is_valid_timezone
 from app_services import (
     VERSION, watchdog_manager, power_ups_manager,
 )
@@ -300,8 +301,11 @@ def alerts_settings():
         return jsonify({'error': 'Invalid payload'}), 400
 
     telegram = state.get('telegram', {})
+    for flag in ('enabled', 'clear_pairing'):
+        if flag in telegram_payload and not isinstance(telegram_payload[flag], bool):
+            return jsonify({'error': f'{flag} must be true or false'}), 400
     if 'enabled' in telegram_payload:
-        telegram['enabled'] = bool(telegram_payload.get('enabled'))
+        telegram['enabled'] = telegram_payload['enabled']
 
     if 'bot_token' in telegram_payload:
         bot_token = str(telegram_payload.get('bot_token') or '').strip()
@@ -318,7 +322,7 @@ def alerts_settings():
             telegram['last_update_id'] = 0
             state['delivery']['last_critical_fingerprint'] = ''
 
-    if bool(telegram_payload.get('clear_pairing')):
+    if telegram_payload.get('clear_pairing'):
         _clear_telegram_chat_binding(state)
         _clear_pairing_state(state)
         state['delivery']['last_critical_fingerprint'] = ''
@@ -340,7 +344,9 @@ def alerts_email():
     if request.method == 'POST':
         payload = request.get_json(silent=True) or {}
         if isinstance(payload.get('report'), dict) and 'weekly' in payload['report']:
-            state['report']['weekly'] = bool(payload['report']['weekly'])
+            if not isinstance(payload['report']['weekly'], bool):
+                return jsonify({'error': 'weekly must be true or false'}), 400
+            state['report']['weekly'] = payload['report']['weekly']
         if isinstance(payload.get('email'), dict):
             email, problem = alert_delivery.apply_email_settings(state, payload['email'])
             if problem:
@@ -553,7 +559,9 @@ def tls_settings():
     """Turn "HTTPS only" on or off. On only from a page opened over HTTPS:
     then this device already trusts the NAS and nobody locks themselves out."""
     import tls_manager
-    only = bool((request.get_json(silent=True) or {}).get('https_only'))
+    only = (request.get_json(silent=True) or {}).get('https_only')
+    if not isinstance(only, bool):
+        return jsonify({'error': 'https_only must be true or false'}), 400
     if only and not request.is_secure:
         return jsonify({'error': 'Open AlvaOS with https:// first; then this device already trusts the NAS.'}), 409
     tls_manager.set_https_only(only)
@@ -612,10 +620,14 @@ def system_time():
             try:
                 warnings = []
                 if 'timezone' in data:
+                    if not is_valid_timezone(data['timezone']):
+                        return jsonify({'error': 'Unknown time zone'}), 400
                     res, err = run_sudo_command([CMD['TIMEDATECTL'], 'set-timezone', data['timezone']])
                     if err:
                         raise Exception(err)
                 if 'ntp' in data:
+                    if not isinstance(data['ntp'], bool):
+                        return jsonify({'error': 'ntp must be true or false'}), 400
                     ntp_val = 'true' if data['ntp'] else 'false'
                     res, err = run_sudo_command([CMD['TIMEDATECTL'], 'set-ntp', ntp_val])
                     if err:
@@ -779,7 +791,9 @@ def system_power_ups():
     payload: dict[str, Any] = {}
 
     if 'enabled' in data:
-        payload['enabled'] = bool(data.get('enabled'))
+        if not isinstance(data['enabled'], bool):
+            return jsonify({'error': 'enabled must be true or false'}), 400
+        payload['enabled'] = data['enabled']
 
     if 'charge_limit_percent' in data:
         try:
@@ -996,11 +1010,15 @@ def system_ssh_access():
     if request.method == 'GET':
         return jsonify(_read_ssh_access_state())
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required'}), 400
     current = _read_ssh_access_state()
-    enabled = bool(data.get('enabled', current['enabled']))
+    enabled = data.get('enabled', current['enabled'])
     port = data.get('port', current['port'])
-    password_login = bool(data.get('password_login', current['password_login']))
+    password_login = data.get('password_login', current['password_login'])
+    if not isinstance(enabled, bool) or not isinstance(password_login, bool):
+        return jsonify({'error': 'enabled and password_login must be true or false'}), 400
     keys = data.get('keys', current['keys'])
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         return jsonify({'error': 'Choose a port between 1 and 65535.'}), 400
@@ -1069,16 +1087,19 @@ def replace_host_name(line, old, new):
 @require_auth(require_admin=True)
 def set_hostname():
     """Set system hostname"""
-    data = request.get_json()
-    if not data or 'hostname' not in data:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or 'hostname' not in data:
         return jsonify({'error': 'Hostname required'}), 400
 
     new_hostname = data['hostname']
-
-    # Validation: allow letters, digits, hyphens, and dots (for FQDNs like nas.home.local)
-    if not re.match(r'^[a-zA-Z0-9]([a-zA-Z0-9\-.]*[a-zA-Z0-9])?$', new_hostname) or '..' in new_hostname or len(new_hostname) > 253:
+    if not isinstance(new_hostname, str):
         return jsonify({'error': 'Invalid hostname format'}), 400
 
+    # Validation: allow letters, digits, hyphens, and dots (for FQDNs like nas.home.local)
+    if not re.fullmatch(r'[a-zA-Z0-9]([a-zA-Z0-9\-.]*[a-zA-Z0-9])?', new_hostname) or '..' in new_hostname or len(new_hostname) > 253:
+        return jsonify({'error': 'Invalid hostname format'}), 400
+
+    hosts_warning = ''
     if platform.system() == 'Linux':
         # 0. Capture old hostname BEFORE changing it
         old_hostname = socket.gethostname()
@@ -1121,13 +1142,16 @@ def set_hostname():
                     text=True,
                     env={'LC_ALL': 'C'}
                 )
-                process.communicate(input=new_content)
+                _, tee_err = process.communicate(input=new_content)
+                if process.returncode != 0:
+                    hosts_warning = f'The name was set, but /etc/hosts could not be updated: {tee_err.strip()}'
         except Exception as e:  # noqa: BLE001 - the hosts file update is best effort, the hostname change goes on
-            print(f"Warning: Failed to update /etc/hosts: {e}")
-    else:
-        print(f"SIMULATION: Setting hostname to {new_hostname}")
+            hosts_warning = f'The name was set, but /etc/hosts could not be updated: {e}'
 
-    return jsonify({'success': True, 'hostname': new_hostname})
+    response = {'success': True, 'hostname': new_hostname}
+    if hosts_warning:
+        response['warning'] = hosts_warning
+    return jsonify(response)
 
 @bp.route('/api/v1/system/logs', methods=['GET'])
 @require_auth
@@ -1164,11 +1188,6 @@ def get_system_logs():
         logs = [f"Error fetching logs: {str(e)}"]
 
     return jsonify({'logs': logs})
-
-# ============================================================================
-# UPDATE MANAGEMENT ENDPOINTS (v0.3.0)
-# ============================================================================
-
 
 # ── Watchdog Routes ──────────────────────────────────────────────────────────
 

@@ -214,3 +214,16 @@
 .ch-config svg { width: 18px; height: 18px; }
 .ch-hello .btn { margin-top: 16px; display: inline-flex; text-decoration: none; }
 .ch-ask { margin-top: 12px; color: var(--muted); font-size: 0.9rem; }
+
+/* Pictures in a message */
+.ch-attached { display: flex; gap: 8px; flex-wrap: wrap; padding: 4px 4px 0; }
+.ch-att { position: relative; }
+.ch-att img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; }
+.ch-att button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--text); color: var(--bg, #fff); cursor: pointer; line-height: 20px; font-size: 15px; padding: 0; }
+.ch-msg.user:has(.ch-pics) { flex-direction: column; align-items: flex-end; }
+.ch-pics { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin-bottom: 6px; }
+.ch-pics img { max-width: 220px; max-height: 220px; border-radius: 12px; object-fit: cover; }
+.ch-file { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 0.85rem; }
+.ch-file svg { width: 15px; height: 15px; flex: none; }
+.ch-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-file button { border: 0; background: none; cursor: pointer; font-size: 15px; color: var(--muted, inherit); padding: 0 0 0 4px; }

@@ -312,6 +312,29 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
    NVIDIA's driver was installed before this version, Settings › Graphics
    offers "Install what apps need" (the container toolkit) first.
 
+## 12zzl. Files, Photos and Chat for 1.0 (night of 2026-11-28)
+
+1. Files › star a file and pin a folder in one browser; open the Hub on the phone (or another browser): Starred, Recent and the pinned folder are the same there. The first browser that had lists from before brings them along once.
+2. Files › select three files in one folder › Rename (or right-click › "Rename 3 items…"): replace text, then "One name with a number for each"; the preview shows the new names and marks names that are taken. Rename two files to each other's names (a.jpg ↔ b.jpg): both are swapped, nothing is lost.
+3. Share link for a file with "It can be downloaded: Once": the person with the link downloads it once; the second time the page says it was downloaded as often as it may. Shared links shows "opened 1 time … 1 of 1 downloads". A video in a folder link plays and can be skipped through without using up downloads. "End all my links" ends only your own links (an admin's other people's links stay).
+4. Files › Activity: upload, rename, move, delete and share something; each shows with your name and the folder; a second person who can open the same shared folder sees your changes, not those in your personal folder. Copy 200 files into a folder from the computer drive (WebDAV): it is one line ("added … and 197 more"), not 200. Changes over SMB are not in it (said on the page).
+5. Photos › an album › "Share with everyone here": another person opens Photos and sees the album with "from <name>"; pictures open (also HEIC and videos) and download; they cannot delete, heart or add to their albums from it. "Stop sharing": it is gone for them at once (within a minute).
+6. Hub page (admin) › Chat › "Each person may send 20 messages a day": Chat shows "You can send 20 more messages today"; after the 20th the next message says the limit is reached. Another person has their own 20.
+7. Assistant (admin pages): ask "How full are my disks?": the answer appears word by word; while it looks at something it says "Looking at storage pools". At the "ask" level confirm a proposed change: Notifications has a line "Assistant: …" with who confirmed it.
+8. Windows desktop app: Files as a drive still connects (now through the Windows API instead of `net use`); while it connects, Task Manager › Details › command line of `net.exe` no longer shows the token (there is no `net.exe` at all).
+10. Virtual machines: a machine that is off › Snapshots › Take a snapshot now; start it, change something in it, shut it down; Snapshots › Go back to this: the change is gone. While it runs, Snapshots says to shut it down first.
+11. Files › search › Inside documents: a word from a PDF, a Word file and a text file finds all three, with the words around it (list view); on an existing NAS PDFs are found only after `apt install poppler-utils` (new installs have it).
+12. Buddy Backup: a buddy with automatic sending on, every day at a time a few minutes from now: the send starts by itself at that time (Notifications: "Buddy backup completed"), and not again that day. Pull the network of the buddy: the next send fails, is tried once more an hour later, then waits for the next day. With a UPS on battery nothing is sent.
+13. Hub page › Contacts › Shared address books › Family: Contacts shows "Mine" and "Family"; a contact added in Family is seen by everyone who may open Family; someone who may only look cannot add. DAVx5 or an iPhone shows a second address book "Family · Contacts".
+14. Chat with a model that can see (llava, gpt-4o, Gemma 3, Qwen-VL): Picture › a phone photo: it shows small in the box; ask what is on it: the answer describes it; the chat reopens later with the picture. A model that cannot see answers with an error, nothing breaks.
+15. Chat › Add › a PDF invoice and a Word file: they show as chips ("reading…" for a moment); ask "How much is the invoice?": the answer uses the file. A scanned PDF without text says "No text was found".
+16. Calendar › an event in 20 minutes with "15 minutes before": a phone that syncs the calendar (DAVx5 with Etar, or an iPhone) reminds 15 minutes before. Set a reminder on the phone: the Hub's editor shows it.
+17. Settings › AlvaOS Link › Own relay: an `iroh-relay` on a VPS (https://relay.example.org): after Save, "In use now" shows it; the phone on mobile data still reaches the Hub. Empty and Save: the public relay is back.
+18. Virtual machines › New › Home Assistant OS: the card shows "Downloading …%", then Start works; the screen shows Home Assistant's address; http://<address>:8123 opens the onboarding. Pull the network during the download: "Try again" appears and finishes it.
+19. Contacts: a contact with a photo on the phone (synced over CardDAV) shows the photo in the Hub; add a photo to a contact in the Hub: the phone shows it after the next sync.
+20. Apps › Plex and Frigate install and open (Plex: claim code from plex.tv/claim in the field); with an Intel card turned on for the app, Plex transcodes in hardware (Plex Pass) and Frigate decodes with `preset-vaapi`.
+9. Backup disk with a folder whose name has a space ("Family Photos"): after the update the next copy is small (it goes on in the folder of before), not a full copy again.
+
 ## 12zzk. Security fixes: sign-in file, two-factor codes, web files
 
 1. Update from the previous version to this one: `ls -l /var/lib/alvaos/auth.json` shows `-rw-------` owned by `alvaos`, and the Web UI still signs in.

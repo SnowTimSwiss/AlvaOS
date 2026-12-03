@@ -74,6 +74,11 @@ def set_enabled(enabled: bool) -> dict[str, Any] | None:
     return _call('POST', '/config', {'enabled': bool(enabled)}, timeout=40)
 
 
+def set_relay(url: str) -> dict[str, Any] | None:
+    """An own relay (https://...), or '' for the default ones. {'error': ...} when refused."""
+    return _call('POST', '/config', {'relay': url}, timeout=40)
+
+
 def pair(peer_id: str, request: dict[str, Any]) -> dict[str, Any]:
     """Send the other NAS a pairing request through Link: {'op': 'buddy', 'secret', 'token'}.
     Answers its JSON, or {'error': ...}."""

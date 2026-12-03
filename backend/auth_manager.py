@@ -408,6 +408,8 @@ def _check_rate_limit(ip):
     now = time.time()
     entry = LOGIN_RATE_LIMIT.get(ip)
     if entry is None or now - entry['window_start'] > LOGIN_WINDOW_SECONDS:
+        for old_ip in [k for k, v in LOGIN_RATE_LIMIT.items() if now - v['window_start'] > LOGIN_WINDOW_SECONDS]:
+            del LOGIN_RATE_LIMIT[old_ip]
         LOGIN_RATE_LIMIT[ip] = {'count': 0, 'window_start': now}
         entry = LOGIN_RATE_LIMIT[ip]
     entry['count'] += 1
