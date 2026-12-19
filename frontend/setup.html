@@ -104,6 +104,8 @@
         }
 
         .field small.bad { color: var(--accent-danger); }
+        .field small:empty { display: none; }
+        .field small.caps-hint { color: var(--accent-warning); }
         .field small.good { color: var(--accent-success); }
 
         .row-text {
@@ -157,10 +159,109 @@
         .choice strong { display: block; font-size: 0.92rem; }
         .choice small { display: block; color: var(--text-secondary); font-size: 0.8rem; margin-top: 2px; }
         .choice .meta { font-size: 0.8rem; color: var(--text-secondary); white-space: nowrap; }
+        .choice .meta.size { font-size: 0.9rem; font-weight: 600; color: var(--text-primary); }
+        .choice-hint { display: block; margin-top: 8px; color: var(--text-secondary); font-size: 0.8rem; }
+
+        /* Disk health: a word with a dot, never only a colour. */
+        .health { white-space: nowrap; }
+        .health::before {
+            content: "";
+            display: inline-block;
+            width: 7px;
+            height: 7px;
+            margin-right: 5px;
+            border-radius: 50%;
+            vertical-align: 1px;
+            background: var(--text-tertiary);
+        }
+        .health.ok::before { background: var(--accent-success); }
+        .health.warn { color: var(--accent-warning); }
+        .health.warn::before { background: var(--accent-warning); }
+        .health.bad { color: var(--accent-danger); }
+        .health.bad::before { background: var(--accent-danger); }
+
         .erase-row { grid-template-columns: 1fr auto auto; cursor: default; }
-        .erase-row .erase-warn { grid-column: 1 / -1; color: var(--accent-danger); }
-        .erase-btn.danger { color: var(--accent-danger); border-color: var(--accent-danger); }
+        .erase-row:hover { border-color: var(--border-default); }
         .erase-hint { display: block; color: var(--text-secondary); font-size: 0.82rem; margin: -2px 0 8px; }
+        .pick-hint { display: block; color: var(--text-secondary); font-size: 0.82rem; margin: 8px 0 0; }
+        .erase-confirm {
+            grid-column: 1 / -1;
+            padding-top: 10px;
+            border-top: 1px solid var(--border-subtle);
+            font-size: 0.85rem;
+        }
+        .erase-confirm p { margin: 0 0 10px; line-height: 1.45; }
+        .erase-confirm label { display: block; font-weight: 600; margin-bottom: 6px; }
+        .erase-confirm input { width: 100%; font-family: var(--font-mono); letter-spacing: 0.08em; }
+        .erase-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+
+        /* A checkbox is a plain row, not a selected card. */
+        .check-row {
+            display: grid;
+            grid-template-columns: auto 1fr;
+            align-items: start;
+            gap: 12px;
+            padding: 4px 2px;
+            cursor: pointer;
+        }
+        .check-row input { width: auto; margin: 3px 0 0; accent-color: var(--accent-primary); }
+        .check-row strong { display: block; font-size: 0.92rem; font-weight: 600; }
+        .check-row small { display: block; color: var(--text-secondary); font-size: 0.8rem; margin-top: 2px; line-height: 1.4; }
+        .check-row-sep { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
+        #person-password-field { margin: 12px 0 0; }
+
+        /* Review: what happens when the button is pressed. */
+        .review-group {
+            padding: 14px 16px;
+            border-radius: var(--radius-default);
+            background: var(--bg-raised);
+            margin-bottom: 10px;
+        }
+        .review-head {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 6px;
+        }
+        .review-head h2 { font-size: 0.9rem; font-weight: 600; margin: 0; }
+        .review-group p { margin: 0; font-size: 0.88rem; line-height: 1.5; }
+        .review-group p + p { margin-top: 2px; }
+        .review-group .muted { color: var(--text-secondary); }
+        .review-disks { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+        .review-disks { gap: 8px; margin-top: 10px; }
+        .review-disks li { font-size: 0.86rem; overflow-wrap: anywhere; }
+        .review-disks li small { display: block; color: var(--text-secondary); font-size: 0.8rem; }
+        .review-safe { color: var(--accent-success); }
+        .review-risk { color: var(--accent-warning); }
+        .erase-ack {
+            margin-top: 16px;
+            padding: 12px 14px;
+            border: 1px solid color-mix(in srgb, var(--accent-danger) 45%, transparent);
+            border-radius: var(--radius-default);
+            background: var(--accent-danger-soft);
+        }
+        .erase-ack input { accent-color: var(--accent-danger); }
+
+        .run-list { list-style: none; margin: 16px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+        .run-list li { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; color: var(--text-secondary); }
+        .run-list li.working, .run-list li.done { color: var(--text-primary); }
+        .run-list li.failed { color: var(--accent-danger); }
+        .run-list .dot {
+            width: 18px;
+            height: 18px;
+            flex-shrink: 0;
+            border-radius: 50%;
+            border: 2px solid var(--track);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.7rem;
+            font-weight: 700;
+        }
+        .run-list li.working .dot { border-top-color: var(--accent-primary); animation: spin 0.9s linear infinite; }
+        .run-list li.done .dot { border-color: transparent; background: color-mix(in srgb, var(--accent-success) 18%, transparent); color: var(--accent-success); }
+        .run-list li.failed .dot { border-color: transparent; background: var(--accent-danger-soft); color: var(--accent-danger); }
 
         .note {
             font-size: 0.85rem;
@@ -175,6 +276,13 @@
         .note.warn {
             background: color-mix(in srgb, var(--accent-warning) 12%, transparent);
         }
+
+        .note.quiet { background: var(--bg-raised); color: var(--text-secondary); }
+
+        .empty-state { text-align: center; padding: 18px 8px 6px; }
+        .empty-state svg { width: 36px; height: 36px; color: var(--text-tertiary); }
+        .empty-state strong { display: block; margin: 10px 0 4px; font-size: 1rem; }
+        .empty-state p { margin: 0 auto; max-width: 30em; color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; }
 
         .error-box {
             font-size: 0.86rem;
@@ -197,44 +305,34 @@
             margin-bottom: 10px;
         }
 
-        .wizard-nav {
+        .wizard-nav { margin-top: 24px; }
+
+        .nav-main {
             display: flex;
             align-items: center;
-            justify-content: space-between;
             gap: 10px;
-            margin-top: 24px;
         }
 
-        .wizard-nav .spacer { flex: 1; }
+        .nav-main .spacer { flex: 1; }
 
-        .wizard-nav .btn-primary,
-        .wizard-nav .btn-secondary {
+        .nav-main .btn-primary,
+        .nav-main .btn-secondary {
             padding: 0.6rem 1.15rem;
         }
 
-        .btn-quiet {
-            background: none;
-            border: none;
-            color: var(--text-secondary);
-            font: inherit;
-            font-size: 0.88rem;
-            cursor: pointer;
-            padding: 0.6rem 0.4rem;
+        /* Ways out that are not the main way: quiet, under the buttons. */
+        .nav-quiet {
+            display: flex;
+            justify-content: flex-end;
+            flex-wrap: wrap;
+            gap: 4px 8px;
+            margin-top: 8px;
         }
 
-        .btn-quiet:hover { color: var(--text-primary); }
+        .nav-quiet:not(:has(button:not([hidden]))) { display: none; }
+        .nav-quiet .btn-quiet { font-size: 0.85rem; padding: 0.4rem 0.6rem; }
 
-        .btn-exit {
-            padding-left: 0;
-            font-size: 0.84rem;
-            text-decoration: underline;
-            text-underline-offset: 3px;
-            text-decoration-color: var(--border-default);
-        }
-
-        @media (max-width: 520px) {
-            .btn-exit { order: 3; flex: 1 1 100%; text-align: center; }
-        }
+        .btn-primary.btn-danger { background: var(--accent-danger); border-color: transparent; }
 
         .done-list {
             list-style: none;
@@ -274,9 +372,10 @@
         .done-list small { display: block; color: var(--text-secondary); font-size: 0.82rem; }
 
         .done-extras { margin-top: 18px; display: flex; flex-direction: column; gap: 8px; }
-        .done-extras .label { font-size: 0.82rem; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.04em; }
-        .done-extras a { display: block; padding: 10px 12px; border: 1px solid var(--border-default); border-radius: var(--radius-default); text-decoration: none; color: var(--text-primary); }
-        .done-extras a:hover { border-color: var(--accent-primary); }
+        .done-extras .label { font-size: 0.85rem; font-weight: 600; color: var(--text-primary); }
+        .done-extras a { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border-default); border-radius: var(--radius-default); text-decoration: none; color: var(--text-primary); }
+        .done-extras a:hover { border-color: var(--border-hover); background: var(--bg-raised); }
+        .done-extras .chev { width: 16px; height: 16px; flex-shrink: 0; color: var(--text-tertiary); }
         .done-extras small { display: block; color: var(--text-secondary); font-size: 0.82rem; margin-top: 2px; }
 
         .address {
@@ -297,7 +396,13 @@
             overflow-wrap: anywhere;
         }
 
-        .address .who { font-size: 0.78rem; color: var(--text-secondary); white-space: nowrap; }
+        .address .who { display: block; font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 2px; }
+        .address .copy { flex-shrink: 0; padding: 0.3rem 0.7rem; font-size: 0.82rem; }
+        .done-block { margin-bottom: 18px; }
+        .done-block > .label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 2px; }
+        .done-block > small { display: block; color: var(--text-secondary); font-size: 0.8rem; margin-top: 8px; }
+        .done-list .mark.warn { background: color-mix(in srgb, var(--accent-warning) 18%, transparent); color: var(--accent-warning); }
+        .done-list a { color: var(--accent-primary); }
 
         .busy {
             display: flex;
@@ -405,10 +510,7 @@
             display: flex;
             gap: 14px;
             align-items: flex-start;
-            padding: 14px 16px;
-            border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-lg);
-            background: color-mix(in srgb, var(--bg-body) 55%, transparent);
+            padding: 6px 4px;
             opacity: 0;
             animation: layer-in 0.6s ease forwards;
         }
@@ -439,8 +541,8 @@
             color: var(--text-tertiary);
         }
 
-        body.on-welcome .wizard-nav { justify-content: center; }
-        body.on-welcome .wizard-nav .spacer { display: none; }
+        body.on-welcome .nav-main { justify-content: center; }
+        body.on-welcome .nav-main .spacer { display: none; }
         body.on-welcome #btn-next { min-width: 220px; padding: 0.75rem 1.4rem; font-size: 1rem; }
 
         @media (prefers-reduced-motion: reduce) {
@@ -450,14 +552,15 @@
 
         @media (max-width: 520px) {
             .welcome h1 { font-size: 1.55rem; }
-            body.on-welcome #btn-next { min-width: 0; }
+            body.on-welcome #btn-next { min-width: 0; flex: 1; }
         }
 
         @media (max-width: 520px) {
             body { padding-top: 16px; }
             .wizard-card { padding: 20px 16px; }
-            .wizard-nav { flex-wrap: wrap; }
-            .wizard-nav .btn-primary { flex: 1 1 100%; order: -1; }
+            .nav-main .btn-primary { flex: 1; }
+            .nav-main .spacer { display: none; }
+            .nav-quiet { justify-content: center; }
         }
     </style>
 </head>
@@ -471,8 +574,8 @@
             AlvaOS
         </div>
 
-        <div class="wizard-progress" id="progress" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
-        <div class="wizard-step-label" id="step-label">Step 1 of 5</div>
+        <div class="wizard-progress" id="progress" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        <div class="wizard-step-label" id="step-label">Step 1 of 4</div>
 
         <div class="wizard-card">
             <div class="error-box" id="error" role="alert"></div>
@@ -487,14 +590,14 @@
                     </svg>
                 </div>
                 <h1>Welcome to AlvaOS</h1>
-                <p class="welcome-tagline">Your files, your apps and your backups. At home, and yours.</p>
+                <p class="welcome-tagline">Your files, apps and backups, at home and under your control.</p>
 
                 <ul class="welcome-points">
                     <li>
                         <span class="welcome-icon">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
                         </span>
-                        <span><strong>Storage that looks after itself</strong><small>Mirrored disks, regular checks and a calm warning before anything goes wrong.</small></span>
+                        <span><strong>Storage that looks after itself</strong><small>Regular checks, and a calm warning before anything goes wrong. Two disks keep a copy of each other.</small></span>
                     </li>
                     <li>
                         <span class="welcome-icon">
@@ -525,12 +628,13 @@
                 <div class="field">
                     <label for="password">Admin password</label>
                     <input type="password" id="password" autocomplete="new-password">
-                    <small id="password-hint">At least 8 characters. A short sentence is easy to remember and hard to guess.</small>
+                    <small id="password-hint">You sign in to AlvaOS with this. At least 8 characters; a short sentence is easy to remember and hard to guess.</small>
                 </div>
                 <div class="field">
-                    <label for="password-confirm">Type it again</label>
+                    <label for="password-confirm">Repeat password</label>
                     <input type="password" id="password-confirm" autocomplete="new-password">
-                    <small id="confirm-hint">&nbsp;</small>
+                    <small id="confirm-hint"></small>
+                    <small class="caps-hint" id="caps-hint" hidden>Caps Lock is on.</small>
                 </div>
                 <div class="field">
                     <span class="label">Time zone</span>
@@ -544,10 +648,10 @@
 
             <!-- 3. Storage -->
             <section class="step" data-step="storage">
-                <h1>Storage</h1>
-                <p class="lead" id="storage-lead">AlvaOS keeps your files on the disks you choose here.</p>
+                <h1>Choose your disks</h1>
+                <p class="lead" id="storage-lead">Your files live on these disks. AlvaOS never touches the disk it runs from.</p>
                 <div id="storage-body"></div>
-                <div class="busy" id="storage-busy" hidden>Looking for disks...</div>
+                <div class="busy" id="storage-busy" hidden>Looking for disks…</div>
             </section>
 
             <!-- 4. Shared folder -->
@@ -558,14 +662,14 @@
                     <div class="field">
                         <label for="share-name">Folder name</label>
                         <input type="text" id="share-name" value="Files" autocomplete="off" spellcheck="false" maxlength="63">
-                        <small id="share-name-hint">Letters, numbers, "-" and "_", no spaces.</small>
+                        <small id="share-name-hint">Letters, numbers, - and _ only, no spaces.</small>
                     </div>
                     <div class="field">
                         <span class="label">Who can open it?</span>
                         <div class="choice-list">
                             <label class="choice">
                                 <input type="radio" name="share-access" value="person" checked>
-                                <span><strong>Me, with a name and password</strong><small>Recommended. Add more people later in Storage &rsaquo; People.</small></span>
+                                <span><strong>Only me, with a name and password</strong><small>Recommended. You can add family members later.</small></span>
                                 <span></span>
                             </label>
                             <label class="choice">
@@ -577,48 +681,63 @@
                     </div>
                     <div id="person-fields">
                         <div class="field">
-                            <label for="person-name">Your name for signing in</label>
+                            <label for="person-name">Your name for the shared folder</label>
                             <input type="text" id="person-name" autocomplete="off" spellcheck="false" maxlength="32" placeholder="e.g. alex">
-                            <small id="person-name-hint">Lowercase letters and numbers.</small>
+                            <small id="person-name-hint">Your computer asks for it when it opens the folder. It is also how you sign in to the Hub, for files and photos in the browser and on your phone.</small>
                         </div>
-                        <label class="choice" style="grid-template-columns:auto 1fr;">
+                        <label class="check-row">
                             <input type="checkbox" id="person-same-password" checked>
-                            <span><strong>Use the admin password</strong><small>One password to remember. You can change it later.</small></span>
+                            <span><strong>Use the admin password</strong><small id="same-password-hint">One password to remember. You can change it later.</small></span>
                         </label>
-                        <div class="field" id="person-password-field" hidden style="margin-top:12px;">
+                        <div class="field" id="person-password-field" hidden>
                             <label for="person-password">Password for the folder</label>
                             <input type="password" id="person-password" autocomplete="new-password">
                             <small>At least 8 characters.</small>
                         </div>
                     </div>
-                    <label class="choice" style="grid-template-columns:auto 1fr; margin-top:16px;">
+                    <label class="check-row check-row-sep">
                         <input type="checkbox" id="share-backup" checked>
-                        <span><strong>Keep a restore point every day</strong><small>If a file is deleted or overwritten, get yesterday's version back. Uses little space.</small></span>
+                        <span><strong>Keep a restore point every day</strong><small>Get a deleted or overwritten file back. Kept for a month, then thinned out to one a week and one a month, back to a year.</small></span>
                     </label>
                 </div>
-                <div class="busy" id="share-busy" hidden>Creating the folder...</div>
+            </section>
+
+            <!-- 4b. Check before erasing -->
+            <section class="step" data-step="review">
+                <h1>Almost done</h1>
+                <p class="lead" id="review-lead">Check that this is right. Nothing has been erased yet.</p>
+                <div id="review-body"></div>
+                <label class="check-row erase-ack" id="erase-ack" hidden>
+                    <input type="checkbox" id="erase-ok">
+                    <span><strong id="erase-ok-text">I understand that everything on these disks will be erased.</strong><small>Files on them cannot be brought back.</small></span>
+                </label>
+                <ol class="run-list" id="run-list" hidden></ol>
             </section>
 
             <!-- 5. Done -->
             <section class="step" data-step="done">
                 <h1>Your NAS is ready</h1>
-                <p class="lead">Here is what was set up.</p>
+                <p class="lead">Here is what was set up. AlvaOS keeps an eye on your disks from now on and tells you on the dashboard if something needs you.</p>
                 <ul class="done-list" id="done-list"></ul>
                 <div id="done-addresses"></div>
                 <div class="done-extras">
                     <span class="label">More you can turn on later</span>
-                    <a href="/files.html"><strong>AlvaOS Hub</strong><small>Files, photos, calendar and more for everyone at home, in the browser and on the phone. Add the people first: Storage › Users.</small></a>
-                    <a href="/system.html#assistant"><strong>An assistant</strong><small>Ask about your NAS in your own words. Off until you choose an AI service.</small></a>
-                    <a href="/system.html#security"><strong>Encrypted connection</strong><small>Trust this NAS once on each device and open it with https://.</small></a>
+                    <a href="/files.html"><span><strong>AlvaOS Hub</strong><small>Files, photos, calendar and more for everyone at home, in the browser and on the phone.</small></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+                    <a href="/system.html#assistant"><span><strong>An assistant</strong><small>Ask about your NAS in your own words. Off until you choose an AI service.</small></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+                    <a href="/system.html#security"><span><strong>Secure address (HTTPS)</strong><small>Stops other devices on your network from reading along. Takes a minute per device.</small></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
                 </div>
             </section>
 
             <div class="wizard-nav">
-                <button type="button" class="btn-secondary" id="btn-back" hidden>Back</button>
-                <button type="button" class="btn-quiet btn-exit" id="btn-exit" hidden title="Your NAS is set up enough to sign in. Storage, shares and backups are on the dashboard.">Set up the rest myself</button>
-                <span class="spacer"></span>
-                <button type="button" class="btn-quiet" id="btn-skip" hidden>Skip for now</button>
-                <button type="button" class="btn-primary" id="btn-next">Get started</button>
+                <div class="nav-main">
+                    <button type="button" class="btn-secondary" id="btn-back" hidden>Back</button>
+                    <span class="spacer"></span>
+                    <button type="button" class="btn-primary" id="btn-next">Get started</button>
+                </div>
+                <div class="nav-quiet">
+                    <button type="button" class="btn-quiet" id="btn-skip" hidden>Skip for now</button>
+                    <button type="button" class="btn-quiet" id="btn-exit" hidden title="Your NAS is set up enough to sign in. Storage, shares and backups are on the dashboard.">Set up the rest myself</button>
+                </div>
             </div>
         </div>
 
