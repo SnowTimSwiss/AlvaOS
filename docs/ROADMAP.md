@@ -10,11 +10,20 @@ check it on a real machine is in [TESTING.md](TESTING.md).
 - [~] Done, but still needs a run on real hardware or a real phone
 - [ ] Not done yet
 
-Current version: **beta-v0.8.1**
+Current version: **v1.0.0-rc1** (release candidate: design refresh, first look before the real 1.0)
 
 ---
 
 ## Next
+
+### Design and first setup (1.0)
+- [x] One calm look on every page (palette, cards, tabs, titles, sentence case), checked in light and dark, computer and phone
+- [x] One way to show sizes (decimal), one word per thing (pool, share, user, restore point, Remote access)
+- [x] First setup with a review screen: nothing is erased before "I understand…"
+- [x] Preview server with made-up data to check the pages without a NAS
+- [~] A run of the new first setup on real disks
+- [ ] Reset the admin password (console or installer), then "Forgot the password?" on the sign-in page
+- [ ] A health overview before the disks step (system, virtualization), like HexOS
 
 ### Files
 - [x] "You use 42 of 100 GB" everywhere (Files, Photos, Calendar, Contacts and Chat)
