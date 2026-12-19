@@ -2454,7 +2454,7 @@ def public_upload_finish(token):
 
 @app.get('/alvaos-ca.crt')
 def authority_certificate():
-    """The NAS's own authority, to trust on a phone (see Settings › Security)."""
+    """The NAS's own authority, to trust on a phone (see Settings › Sign-in & security)."""
     import tls_manager
     try:
         with open(tls_manager.paths()['ca.crt'], 'rb') as f:
@@ -2506,7 +2506,7 @@ def public_links_need_files():
 
 @app.before_request
 def send_to_https():
-    """While "HTTPS only" is on (Settings › Security), plain HTTP is
+    """While "HTTPS only" is on (Settings › Sign-in & security), plain HTTP is
     redirected; the certificate stays reachable for new devices."""
     if (request.remote_addr or '') in ('127.0.0.1', '::1'):
         return None

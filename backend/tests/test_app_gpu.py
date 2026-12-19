@@ -37,7 +37,7 @@ def test_nvidia_cards_need_the_driver_and_the_container_toolkit():
     assert plan["deploy"]["resources"]["reservations"]["devices"][0]["driver"] == "nvidia"
     assert "devices" not in plan
     plan, why = gm.app_plan(SPEC, nvidia, GROUPS, installed=toolkit(False))
-    assert plan is None and "Settings › Graphics" in why
+    assert plan is None and "Settings › Power & hardware" in why
     plan, why = gm.app_plan(SPEC, [card("nvidia", "nouveau")], GROUPS, installed=toolkit(True))
     assert plan is None and "not ready" in why
 

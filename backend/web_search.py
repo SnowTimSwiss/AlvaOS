@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Web search for Chat in the Hub, through DuckDuckGo: nothing to install,
-no account, no key. The admin turns it on in Settings › AI.
+no account, no key. The admin turns it on in Settings › Assistant.
 
 The NAS asks DuckDuckGo, reads the first pages that come back and gives the
 model the text with numbers, so it can answer with sources ([1], [2]).

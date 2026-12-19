@@ -1,14 +1,14 @@
-// Settings › Graphics: graphics cards, their driver, and installing what is
+// Settings › Power & hardware › Graphics card: graphics cards, their driver, and installing what is
 // missing (backend/gpu_manager.py).
 (function () {
     const $ = (id) => document.getElementById(id);
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const PILLS = {
-        ready: ['ok', 'Ready'],
-        partial: ['warn', 'Video drivers missing'],
+        ready: ['on', 'Ready'],
+        partial: ['warn', 'Needs video drivers'],
         missing: ['warn', 'Needs a driver'],
-        restart: ['warn', 'Restart needed'],
-        unknown: ['', 'Unknown'],
+        restart: ['warn', 'Needs a restart'],
+        unknown: ['off', 'Unknown'],
     };
     let state = null;
     let polling = 0;
@@ -37,11 +37,12 @@
                 <div class="gpu-head">
                     <div>
                         <strong>${esc(card.vendor_name)} ${esc(card.model)}</strong>
-                        <span>${card.driver ? `Driver: ${esc(card.driver)}` : 'No driver'}${card.render_node ? ` · ${esc(card.render_node)}` : ''}${card.screen ? ' · shows the console' : ''}</span>
                     </div>
-                    <span class="pill ${tone}">${esc(label)}</span>
+                    <span class="set-status" data-tone="${tone}"><span class="set-status-dot" aria-hidden="true"></span><span class="set-status-text">${esc(label)}</span></span>
                 </div>
                 <p class="set-desc">${esc(card.advice)}</p>
+                <details class="set-details"><summary>Details</summary>
+                    <p class="set-desc">${card.driver ? `Driver: ${esc(card.driver)}` : 'No driver'}${card.render_node ? ` · ${esc(card.render_node)}` : ''}${card.screen ? ' · shows the console' : ''}</p></details>
                 ${nvidiaNote}
                 <div class="gpu-actions">
                     ${busy ? '<span class="gpu-busy" role="status">Installing… this takes a few minutes.</span>' : ''}

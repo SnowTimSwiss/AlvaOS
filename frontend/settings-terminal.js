@@ -1,4 +1,4 @@
-// Settings › Terminal: a shell on the NAS in the browser, as the AlvaOS
+// Settings › Command line: a shell on the NAS in the browser, as the AlvaOS
 // service account, never as root (backend/admin_terminal.py,
 // docs/ADMIN-TERMINAL.md). xterm.js is loaded only when it is opened.
 (function () {

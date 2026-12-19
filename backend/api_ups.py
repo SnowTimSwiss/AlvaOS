@@ -1,4 +1,4 @@
-"""A UPS on USB (Settings › Power › Battery backup). See ups_nut.py."""
+"""A UPS on USB (Settings › Power & hardware › Power cuts). See ups_nut.py."""
 
 from flask import Blueprint, jsonify, request
 

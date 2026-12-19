@@ -1,4 +1,4 @@
-// Settings › Power: let hard disks sleep. SSDs and the system disk are not
+// Settings › Power & hardware: let hard disks sleep. SSDs and the system disk are not
 // affected; the line under the setting says how many disks it applies to.
 (function () {
     const select = document.getElementById('disk-sleep-select');

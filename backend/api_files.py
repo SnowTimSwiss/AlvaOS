@@ -100,7 +100,7 @@ def _start_office(settings):
 
 
 def _chat_service():
-    """The AI services Chat can use (Settings › AI), without their keys."""
+    """The AI services Chat can use (Settings › Assistant), without their keys."""
     import hub_chat
     return hub_chat.summary()
 

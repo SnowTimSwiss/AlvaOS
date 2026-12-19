@@ -10,11 +10,59 @@
     <link rel="stylesheet" href="notifications.css">
     <style>
         /* ── Settings: groups of rows (name + explanation | value | action) ── */
-        .settings-head { margin-bottom: 18px; }
-        .settings-head h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 4px; }
-        .settings-head p { color: var(--text-secondary); font-size: 0.95rem; margin: 0; }
 
-        .tab-panel .set-group + .set-group { margin-top: 14px; }
+
+        /* ── Settings layout: section nav on the left (desktop), pill row on phones ── */
+        .settings-layout { display: block; }
+        .settings-nav .settings-nav-label { display: none; }
+        .settings-panels { min-width: 0; padding-bottom: 8px; }
+        @media (min-width: 981px) {
+            .settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 32px; align-items: start; }
+            .settings-nav {
+                flex-direction: column; flex-wrap: nowrap; gap: 2px; margin: 0;
+                position: sticky; top: 0; align-self: start;
+            }
+            .settings-nav .tab-btn { width: 100%; justify-content: flex-start; border-radius: var(--radius-default, 10px); padding: 9px 12px; }
+            .settings-nav .settings-nav-label {
+                display: block; margin: 16px 12px 4px; padding-top: 14px; border-top: 1px solid var(--border-subtle);
+                font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);
+            }
+        }
+        .tab-panel .set-group { margin-bottom: 14px; }
+        .tab-panel > .set-group:last-child { margin-bottom: 0; }
+
+        /* ── One status component: dot + word. Green On/Ready, grey Off, amber Needs attention ── */
+        .set-status { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9rem; color: var(--text-primary); white-space: nowrap; }
+        .set-status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); flex-shrink: 0; }
+        .set-status[data-tone="on"] .set-status-dot { background: var(--accent-success); }
+        .set-status[data-tone="warn"] .set-status-dot { background: var(--accent-warning); }
+        .set-status[data-tone="bad"] .set-status-dot { background: var(--accent-danger); }
+        .set-status[data-tone="off"] { color: var(--text-secondary); }
+
+        /* ── Rows: a value-less row keeps the action column aligned ── */
+        .set-action .select-input, .set-action input[type="number"] { max-width: 100%; }
+        .set-value input[type="url"] { width: 260px; max-width: 100%; }
+        .set-group-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 0 8px; }
+        .set-group-foot-note { margin: 4px 0 8px; }
+        .set-field { padding: 14px 0 4px; border-top: 1px solid var(--border-subtle); display: grid; gap: 6px; }
+        .set-field textarea { width: 100%; font-family: var(--font-mono); font-size: 0.85rem; }
+        .set-empty { padding: 8px 0 14px; display: grid; gap: 6px; justify-items: start; }
+        .set-empty p { margin: 0; }
+        #link-body > p.set-desc { margin: 6px 0 12px; }
+        .set-hint-link { background: none; border: none; padding: 0; color: var(--accent-primary); cursor: pointer; font: inherit; text-decoration: underline; }
+
+        /* One disclosure style: chevron instead of the native marker. */
+        .set-details summary { list-style: none; display: flex; align-items: center; gap: 6px; }
+        .set-details summary::-webkit-details-marker { display: none; }
+        .set-details summary::before {
+            content: ""; width: 7px; height: 7px; flex-shrink: 0; margin-right: 4px;
+            border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+            transform: rotate(-45deg); transition: transform 0.15s;
+        }
+        .set-details[open] > summary::before { transform: rotate(45deg); }
+
+        .gpu-head .set-status, .gpu-head .set-status .set-status-text { font-size: 0.9rem; color: var(--text-primary); }
+        .gpu-head .set-status[data-tone="off"] .set-status-text { color: var(--text-secondary); }
         #term-start[hidden], #term-box[hidden] { display: none; }
         .term-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 10px; }
         .term-status { flex: 1; min-width: 160px; color: var(--text-secondary); font-size: 0.86rem; }
@@ -39,11 +87,9 @@
         }
 
         .set-group-title {
-            font-size: 0.78rem;
+            font-size: 1.02rem;
             font-weight: 600;
-            letter-spacing: 0.04em;
-            text-transform: uppercase;
-            color: var(--text-secondary);
+            color: var(--text-primary);
             margin: 12px 0 4px;
         }
 
@@ -81,8 +127,7 @@
             overflow-wrap: anywhere;
         }
 
-        .set-action { display: flex; gap: 8px; justify-content: flex-end; min-width: 90px; }
-        .set-action:empty { min-width: 0; }
+        .set-action { display: flex; gap: 8px; justify-content: flex-end; min-width: 100px; }
         .set-action .btn-secondary { white-space: nowrap; }
 
         .set-details {
@@ -166,6 +211,9 @@
             .set-row .set-text { grid-column: 1 / -1; }
             .set-row .set-value { justify-content: flex-start; text-align: left; }
             .set-action { min-width: 0; }
+            .set-action:empty { display: none; }
+            .set-value:empty { display: none; }
+            .set-value input[type="url"] { width: 100%; }
         }
         .sessions-list { display: flex; flex-direction: column; }
         .session-row {
@@ -187,7 +235,7 @@
         .session-main small { display: block; font-size: 0.8rem; color: var(--text-secondary); }
         .session-here {
             font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; margin-left: 6px;
-            color: var(--accent-success); background: color-mix(in srgb, var(--accent-success) 15%, transparent);
+            color: var(--text-secondary); background: var(--bg-raised);
         }
         @media (max-width: 760px) {
             .session-row { grid-template-columns: auto 1fr; }
@@ -269,26 +317,28 @@
 
         <main class="content-scroll" id="main-content" tabindex="-1">
             <div id="update-banner-slot"></div>
-            <div class="settings-head">
+            <header class="page-head">
                 <h1>Settings</h1>
-                <p>Everything about this NAS itself: its name, time, sign-in, notifications and power.</p>
-            </div>
+                <p>Name, sign-in, notifications, power and more.</p>
+            </header>
 
-            <div class="tab-bar">
-                <button class="tab-btn active" data-tab="network"><i data-lucide="globe" aria-hidden="true"></i> Network</button>
-                <button class="tab-btn" data-tab="time"><i data-lucide="clock-3" aria-hidden="true"></i> Time</button>
-                <button class="tab-btn" data-tab="security"><i data-lucide="shield-check" aria-hidden="true"></i> Security</button>
-                <button class="tab-btn" data-tab="alerts"><i data-lucide="bell" aria-hidden="true"></i> Notifications</button>
-                <button class="tab-btn" data-tab="power"><i data-lucide="power" aria-hidden="true"></i> Power</button>
-                <button class="tab-btn" data-tab="graphics"><i data-lucide="monitor" aria-hidden="true"></i> Graphics</button>
-                <button class="tab-btn" data-tab="link"><i data-lucide="laptop" aria-hidden="true"></i> AlvaOS Link</button>
-                <button class="tab-btn" data-tab="assistant"><i data-lucide="bot" aria-hidden="true"></i> AI</button>
-                <button class="tab-btn" data-tab="logs"><i data-lucide="activity" aria-hidden="true"></i> Diagnostics</button>
-                <button class="tab-btn" data-tab="terminal"><i data-lucide="terminal" aria-hidden="true"></i> Terminal</button>
-            </div>
+            <div class="settings-layout">
+            <nav class="tab-bar settings-nav" aria-label="Settings sections">
+                <button class="tab-btn active" data-tab="general"><i data-lucide="sliders-horizontal" aria-hidden="true"></i> General</button>
+                <button class="tab-btn" data-tab="security"><i data-lucide="shield-check" aria-hidden="true"></i> Sign-in &amp; security</button>
+                <button class="tab-btn" data-tab="notifications"><i data-lucide="bell" aria-hidden="true"></i> Notifications</button>
+                <button class="tab-btn" data-tab="remote"><i data-lucide="globe" aria-hidden="true"></i> Remote access</button>
+                <button class="tab-btn" data-tab="power"><i data-lucide="power" aria-hidden="true"></i> Power &amp; hardware</button>
+                <button class="tab-btn" data-tab="assistant"><i data-lucide="bot" aria-hidden="true"></i> Assistant</button>
+                <span class="settings-nav-label" aria-hidden="true">Advanced</span>
+                <button class="tab-btn" data-tab="diagnostics"><i data-lucide="activity" aria-hidden="true"></i> Diagnostics</button>
+                <button class="tab-btn" data-tab="terminal"><i data-lucide="terminal" aria-hidden="true"></i> Command line</button>
+            </nav>
 
-            <!-- ============ NETWORK ============ -->
-            <div class="tab-panel active" id="tab-network">
+            <div class="settings-panels">
+
+            <!-- ============ GENERAL ============ -->
+            <div class="tab-panel active" id="tab-general">
                 <section class="set-group">
                     <h2 class="set-group-title">Name and address</h2>
                     <div class="set-row">
@@ -316,10 +366,7 @@
                         </dl>
                     </details>
                 </section>
-            </div>
 
-            <!-- ============ TIME ============ -->
-            <div class="tab-panel" id="tab-time">
                 <section class="set-group">
                     <h2 class="set-group-title">Date and time</h2>
                     <div class="set-row">
@@ -333,14 +380,14 @@
                         <div class="set-action"><button id="change-time-btn" class="btn-secondary">Change</button></div>
                     </div>
                     <div class="set-row">
-                        <div class="set-text"><div class="set-label">Set automatically</div><div class="set-desc">Keeps the clock right using time servers on the internet (NTP).</div></div>
-                        <div class="set-value" id="ntp-display">-</div>
+                        <div class="set-text"><div class="set-label"><label for="ntp-toggle">Set the clock automatically</label></div><div class="set-desc">Keeps the clock right using time servers on the internet.</div></div>
+                        <div class="set-value"><label class="toggle"><input type="checkbox" id="ntp-toggle" disabled><span class="toggle-slider"></span></label></div>
                         <div class="set-action"></div>
                     </div>
                 </section>
             </div>
 
-            <!-- ============ SECURITY ============ -->
+            <!-- ============ SIGN-IN & SECURITY ============ -->
             <div class="tab-panel" id="tab-security">
                 <section class="set-group">
                     <h2 class="set-group-title">Signing in</h2>
@@ -350,83 +397,85 @@
                         <div class="set-action"><button type="button" id="change-password-btn" class="btn-secondary">Change</button></div>
                     </div>
                     <div class="set-row">
-                        <div class="set-text"><div class="set-label">Two-step sign-in</div><div class="set-desc">Also asks for a code from an authenticator app (2FA).</div></div>
-                        <div class="set-value"><span class="status-dot" id="tfa-status-dot" style="background:var(--text-secondary);" aria-hidden="true"></span><span id="tfa-status-text" role="status" aria-live="polite">Checking...</span></div>
+                        <div class="set-text"><div class="set-label">Two-step sign-in</div><div class="set-desc">Also asks for a code from an authenticator app.</div></div>
+                        <div class="set-value"><span class="set-status" id="tfa-status" data-tone="off" role="status" aria-live="polite"><span class="set-status-dot" aria-hidden="true"></span><span class="set-status-text">Checking…</span></span></div>
                         <div class="set-action">
                             <button id="tfa-enable-btn" class="btn-secondary" style="display:none;">Turn on</button>
-                            <button id="tfa-install-btn" class="btn-secondary" style="display:none;">Install support</button>
+                            <button id="tfa-install-btn" class="btn-secondary" style="display:none;">Add two-step sign-in</button>
                             <button id="tfa-disable-btn" class="btn-secondary" style="display:none;">Turn off</button>
                         </div>
                     </div>
                     <div class="set-row">
-                        <div class="set-text"><div class="set-label">Encrypted connection (HTTPS)</div><div class="set-desc" id="tls-desc">Open AlvaOS with https:// so nobody on the network can read along. Each device trusts this NAS once.</div></div>
-                        <div class="set-value"><span class="status-dot" id="tls-dot" style="background:var(--text-secondary);" aria-hidden="true"></span><span id="tls-status" role="status" aria-live="polite">Checking...</span></div>
-                        <div class="set-action"><button id="tls-setup-btn" class="btn-secondary">Set up devices</button></div>
-                    </div>
-                    <div class="set-row">
-                        <div class="set-text"><div class="set-label">Command line (SSH)</div><div class="set-desc">Off unless you need SSH. Sign in as <code>root</code> with the admin password (if allowed below) or an admin key. Keys in a person's own <code>~/.ssh/authorized_keys</code> keep working.</div></div>
-                        <div class="set-value"><span class="status-dot" id="ssh-status-dot" style="background:var(--text-secondary);" aria-hidden="true"></span><span id="ssh-status-text" role="status" aria-live="polite">Checking...</span></div>
-                        <div class="set-action">
-                            <button id="ssh-enable-btn" class="btn-secondary" style="display:none;">Turn on</button>
-                            <button id="ssh-disable-btn" class="btn-secondary" style="display:none;">Turn off</button>
-                        </div>
-                    </div>
-                    <div class="set-row">
-                        <div class="set-text"><div class="set-label"><label for="ssh-port">SSH port</label></div><div class="set-desc">Use a different port if another service already uses 22.</div></div>
-                        <div class="set-value"><input id="ssh-port" type="number" min="1" max="65535" value="22" style="width:100px"></div>
-                        <div class="set-action"></div>
-                    </div>
-                    <div class="set-row">
-                        <div class="set-text"><div class="set-label"><label for="ssh-password-login">Password sign-in</label></div><div class="set-desc">Turn off after adding an admin key below.</div></div>
-                        <div class="set-value"><label class="toggle"><input id="ssh-password-login" type="checkbox" checked><span class="toggle-slider"></span></label></div>
-                        <div class="set-action"></div>
-                    </div>
-                    <div class="set-row">
-                        <div class="set-text"><div class="set-label"><label for="ssh-admin-keys">Admin public keys</label></div><div class="set-desc">Ed25519 public keys for <code>root</code>, one per line. Never paste a private key.</div></div>
-                        <div class="set-value" style="flex:1"><textarea id="ssh-admin-keys" rows="3" autocomplete="off" spellcheck="false" style="width:100%;max-width:440px"></textarea></div>
-                        <div class="set-action"><button id="ssh-save-settings" class="btn-secondary" type="button">Save SSH settings</button></div>
+                        <div class="set-text"><div class="set-label">Secure address (HTTPS)</div><div class="set-desc" id="tls-desc">Open AlvaOS with https:// so nobody on the network can read along. Each device trusts this NAS once.</div></div>
+                        <div class="set-value"><span class="set-status" id="tls-status" data-tone="off" role="status" aria-live="polite"><span class="set-status-dot" aria-hidden="true"></span><span class="set-status-text">Checking…</span></span></div>
+                        <div class="set-action"><button id="tls-setup-btn" class="btn-secondary">Set up a device</button></div>
                     </div>
                 </section>
 
                 <section class="set-group" id="sessions-card">
-                    <div class="set-group-head">
-                        <h2 class="set-group-title">Signed in</h2>
-                        <button type="button" class="btn-secondary" id="sessions-revoke-others" hidden>Sign out everywhere else</button>
-                    </div>
+                    <h2 class="set-group-title">Signed in</h2>
                     <p class="set-group-desc">Every browser and app that is signed in to this NAS. If you see one you do not recognise, sign it out and change the password.</p>
-                    <div id="sessions-list" class="sessions-list"><div class="metric-sub">Loading...</div></div>
+                    <div id="sessions-list" class="sessions-list"><div class="metric-sub">Loading…</div></div>
+                    <div class="set-group-foot"><button type="button" class="btn-quiet" id="sessions-revoke-others" hidden>Sign out everywhere else</button></div>
                 </section>
             </div>
 
             <!-- ============ NOTIFICATIONS ============ -->
-            <div class="tab-panel" id="tab-alerts">
+            <div class="tab-panel" id="tab-notifications">
                 <section class="set-group">
                     <h2 class="set-group-title">Where AlvaOS tells you about problems</h2>
                     <div class="set-row">
-                        <div class="set-text"><div class="set-label">On this NAS</div><div class="set-desc">The dashboard and the bell at the top. Always on.</div></div>
-                        <div class="set-value"><span class="status-dot online" aria-hidden="true"></span>On</div>
+                        <div class="set-text"><div class="set-label">On this NAS</div><div class="set-desc">The bell at the top and the dashboard. Always on.</div></div>
+                        <div class="set-value"></div>
                         <div class="set-action"></div>
                     </div>
                     <div class="set-row">
                         <div class="set-text"><div class="set-label">Telegram</div><div class="set-desc" id="telegram-summary-chat">Problems that need action are sent to your phone right away.</div></div>
-                        <div class="set-value"><span class="status-dot" id="telegram-summary-dot" style="background:var(--text-secondary);" aria-hidden="true"></span><span id="telegram-summary-status" role="status" aria-live="polite">Checking...</span></div>
+                        <div class="set-value"><span class="set-status" id="telegram-summary" data-tone="off" role="status" aria-live="polite"><span class="set-status-dot" aria-hidden="true"></span><span class="set-status-text">Checking…</span></span></div>
                         <div class="set-action"><button id="configure-telegram-btn" class="btn-secondary">Set up</button></div>
                     </div>
                     <div class="set-row">
                         <div class="set-text"><div class="set-label">Email</div><div class="set-desc" id="email-summary">Problems that need action are emailed to you.</div></div>
-                        <div class="set-value"><span class="status-dot" id="email-summary-dot" style="background:var(--text-secondary);" aria-hidden="true"></span><span id="email-summary-status" role="status" aria-live="polite">Checking...</span></div>
+                        <div class="set-value"><span class="set-status" id="email-summary-state" data-tone="off" role="status" aria-live="polite"><span class="set-status-dot" aria-hidden="true"></span><span class="set-status-text">Checking…</span></span></div>
                         <div class="set-action"><button id="configure-email-btn" class="btn-secondary">Set up</button></div>
                     </div>
                     <div class="set-row">
-                        <div class="set-text"><div class="set-label"><label for="weekly-report-toggle">Weekly report</label></div><div class="set-desc">Every Sunday morning: all is well, or what to look at. Sent by email and Telegram.</div></div>
-                        <div class="set-value"><label class="toggle"><input type="checkbox" id="weekly-report-toggle"><span class="toggle-slider"></span></label></div>
+                        <div class="set-text"><div class="set-label"><label for="weekly-report-toggle">Weekly report</label></div><div class="set-desc" id="weekly-desc">Every Sunday morning: all is well, or what to look at.</div></div>
+                        <div class="set-value"><label class="toggle"><input type="checkbox" id="weekly-report-toggle" disabled><span class="toggle-slider"></span></label></div>
                         <div class="set-action"></div>
                     </div>
-                    <p class="set-group-desc" style="margin: 10px 0 6px;">AlvaOS checks every five minutes. A problem is sent once, when it is still there at the next check, and again only if it comes back after it was gone.</p>
+                    <p class="set-group-desc set-group-foot-note">AlvaOS checks every 5 minutes and sends each problem once.</p>
                 </section>
             </div>
 
-            <!-- ============ POWER ============ -->
+            <!-- ============ REMOTE ACCESS ============ -->
+            <div class="tab-panel" id="tab-remote">
+                <section class="set-group">
+                    <h2 class="set-group-title">Remote access</h2>
+                    <p class="set-group-desc">Your phone and your buddy's NAS can reach this NAS from anywhere. Nothing to set up in the router.</p>
+                    <div class="set-row">
+                        <div class="set-text"><div class="set-label"><label for="link-enabled">Reach this NAS from outside</label></div><div class="set-desc" id="link-summary">Checking…</div></div>
+                        <div class="set-value"><label class="toggle"><input type="checkbox" id="link-enabled"><span class="toggle-slider"></span></label></div>
+                        <div class="set-action"></div>
+                    </div>
+                    <div id="link-body"></div>
+                    <details class="set-details">
+                        <summary>How it works</summary>
+                        <p class="set-desc">Remote access is built on <a href="https://www.iroh.computer" target="_blank" rel="noopener">iroh</a>: phones and buddies find this NAS by its key, and only the ones you paired can connect. The connection is encrypted from end to end. When a direct way is not possible (a strict router or mobile network), it goes through a public relay server that only passes on encrypted packets and never stores your files. It is on by default; switch it off if this NAS should only be reachable at home.</p>
+                    </details>
+                    <details class="set-details" id="link-relay-box">
+                        <summary>Own relay (advanced)</summary>
+                        <p class="set-desc">Instead of the public relays, AlvaOS can use a relay you run yourself (<a href="https://www.iroh.computer/docs/concepts/relay" target="_blank" rel="noopener">iroh-relay</a>, reachable over HTTPS). Phones and buddies learn it by themselves. Leave it empty for the public relays.</p>
+                        <div class="set-row">
+                            <div class="set-text"><label class="set-label" for="link-relay">Relay address</label><div class="set-desc" id="link-relay-now"></div></div>
+                            <div class="set-value"><input type="url" id="link-relay" placeholder="https://relay.example.org" autocomplete="off" spellcheck="false"></div>
+                            <div class="set-action"><button type="button" class="btn-secondary" id="link-relay-save">Save relay</button></div>
+                        </div>
+                    </details>
+                </section>
+            </div>
+
+            <!-- ============ POWER & HARDWARE ============ -->
             <div class="tab-panel" id="tab-power">
                 <section class="set-group">
                     <h2 class="set-group-title">Restart and shut down</h2>
@@ -447,7 +496,8 @@
                     <div class="set-row">
                         <div class="set-text"><div class="set-label"><label for="disk-sleep-select">Let hard disks sleep</label></div>
                             <div class="set-desc" id="disk-sleep-desc">Saves power and noise when nobody uses the NAS. The first access after a sleep takes a few seconds.</div></div>
-                        <div class="set-value">
+                        <div class="set-value"></div>
+                        <div class="set-action">
                             <select id="disk-sleep-select" class="select-input">
                                 <option value="0">Never</option>
                                 <option value="10">After 10 minutes</option>
@@ -456,23 +506,22 @@
                                 <option value="60">After 1 hour</option>
                             </select>
                         </div>
-                        <div class="set-action"></div>
                     </div>
                 </section>
 
                 <section class="set-group">
-                    <h2 class="set-group-title">Battery backup</h2>
+                    <h2 class="set-group-title">Power cuts</h2>
                     <div class="set-row" id="nut-row">
-                        <div class="set-text"><div class="set-label">UPS</div><div class="set-desc" id="nut-desc">Looking for a UPS...</div></div>
+                        <div class="set-text"><div class="set-label">UPS</div><div class="set-desc" id="nut-desc">Looking for a UPS…</div></div>
                         <div class="set-value" id="nut-summary"></div>
                         <div class="set-action" id="nut-action"></div>
                     </div>
-                    <div class="set-row">
+                    <div class="set-row" id="battery-row" hidden>
                         <div class="set-text"><div class="set-label">Laptop battery</div><div class="set-desc">A NAS on an old laptop: its own battery bridges a power cut, and AlvaOS shuts down before it is empty.</div></div>
                         <div class="set-value" id="ups-summary">-</div>
                         <div class="set-action"><button id="configure-ups-btn" class="btn-secondary">Set up</button></div>
                     </div>
-                    <details class="set-details">
+                    <details class="set-details" id="battery-details" hidden>
                         <summary>Laptop battery details</summary>
                         <dl class="set-kv">
                             <div><dt>Battery</dt><dd class="mono-text" id="ups-device">-</dd></div>
@@ -485,89 +534,103 @@
                         </dl>
                     </details>
                 </section>
+
+                <section class="set-group" id="graphics-group">
+                    <h2 class="set-group-title">Graphics card</h2>
+                    <p class="set-group-desc">A graphics card lets apps convert video while it plays (Jellyfin, Immich) and run AI models (Ollama) much faster. A NAS works fine without one.</p>
+                    <div id="gpu-body"><p class="set-desc">Looking for graphics cards…</p></div>
+                </section>
             </div>
 
             <!-- ============ ASSISTANT ============ -->
-            <div class="tab-panel" id="tab-graphics">
-                <section class="set-group">
-                    <h2 class="set-group-title">Graphics cards</h2>
-                    <p class="set-group-desc">A graphics card lets apps convert video while it plays (Jellyfin, Immich) and run AI models (Ollama) much faster. A NAS works fine without one.</p>
-                    <div id="gpu-body"><p class="set-desc">Looking for graphics cards...</p></div>
-                </section>
-            </div>
-
-            <div class="tab-panel" id="tab-link">
-                <section class="set-group">
-                    <h2 class="set-group-title">AlvaOS Link</h2>
-                    <p class="set-group-desc">The AlvaOS app on your phone, and a second NAS for Buddy Backup, can reach this NAS from anywhere. Nothing to set in the router, no account, and it works behind any internet connection. It is on by default; switch it off if this NAS should only be reachable at home.</p>
-                    <p class="set-group-desc">AlvaOS Link is built on <a href="https://www.iroh.computer" target="_blank" rel="noopener">iroh</a>: phones and buddies find this NAS by its key, and only the ones you paired can connect, each proven by its own key. The connection is encrypted from end to end. When a direct way is not possible (a strict router or mobile network), it goes through a public relay server. The relay only passes on encrypted packets: it cannot read or change anything, and it never stores your files.</p>
-                    <div class="set-row">
-                        <div class="set-text"><div class="set-label"><label for="link-enabled">Reach this NAS from outside</label></div><div class="set-desc" id="link-summary">Checking...</div></div>
-                        <div class="set-value"><label class="toggle"><input type="checkbox" id="link-enabled"><span class="toggle-slider"></span></label></div>
-                        <div class="set-action"></div>
-                    </div>
-                    <div id="link-body"></div>
-                    <details class="set-details" id="link-relay-box">
-                        <summary>Own relay (advanced)</summary>
-                        <p class="set-desc">Instead of the public relays, AlvaOS Link can use a relay you run yourself (<a href="https://www.iroh.computer/docs/concepts/relay" target="_blank" rel="noopener">iroh-relay</a>, reachable over HTTPS). Phones and buddies learn it by themselves. Leave it empty for the public relays.</p>
-                        <div class="set-row">
-                            <div class="set-text"><label class="set-label" for="link-relay">Relay address</label><div class="set-desc" id="link-relay-now"></div></div>
-                            <div class="set-value"><input type="url" id="link-relay" placeholder="https://relay.example.org" autocomplete="off" spellcheck="false"></div>
-                            <div class="set-action"><button type="button" class="btn-secondary" id="link-relay-save">Save</button></div>
-                        </div>
-                    </details>
-                </section>
-            </div>
-
             <div class="tab-panel" id="tab-assistant">
-                <section class="set-group">
+                <section class="set-group" id="ai-empty" hidden>
+                    <h2 class="set-group-title">Assistant</h2>
+                    <div class="set-empty">
+                        <p><strong>No AI service yet.</strong></p>
+                        <p class="set-desc">Ollama at home is free and keeps everything in your house. The assistant and chat in the Hub both use an AI service.</p>
+                        <button type="button" class="btn-primary" id="ai-empty-add">Choose an AI service</button>
+                    </div>
+                </section>
+
+                <section class="set-group" id="ai-services-group">
                     <div class="set-group-head">
                         <h2 class="set-group-title">AI services</h2>
                         <button type="button" class="btn-secondary" id="ai-add">Add a service</button>
                     </div>
-                    <p class="set-group-desc">The AI services this NAS may use, each with the models you add: Ollama at home, OpenAI, OpenRouter or another service that speaks the OpenAI API. Chat in the AlvaOS Hub offers these models; who may use which is set on the <a href="files.html">Hub page</a>. Keys stay on this NAS.</p>
+                    <p class="set-group-desc">Chat in the Hub offers the models of these services; who may use which is set on the <a href="files.html">Hub page</a>. Keys stay on this NAS.</p>
                     <div class="ai-services" id="ai-services"></div>
-                    <div class="set-row" style="margin-top: 14px;">
-                        <div class="set-text"><div class="set-label"><label for="ai-search">Web search in Chat</label></div><div class="set-desc" id="ai-search-desc">People can let Chat search the web first and answer with sources. Through DuckDuckGo: nothing to install, no account, no key. What is searched goes to DuckDuckGo; the pages found are read by this NAS. Who may use it: on the <a href="files.html">Hub page</a>.</div></div>
-                        <div class="set-value"><label class="toggle"><input type="checkbox" id="ai-search"><span class="toggle-slider"></span></label></div>
-                        <div class="set-action"><button type="button" class="btn-secondary" id="ai-search-test">Try it</button></div>
-                    </div>
                 </section>
+
+                <div id="ai-more">
                 <section class="set-group">
                     <h2 class="set-group-title">Assistant</h2>
-                    <p class="set-group-desc">Ask about this NAS in your own words, from the button at the top of every page. The assistant looks at the real state of disks, backups, apps and updates. It only looks, unless you let it suggest changes that you confirm one by one.</p>
+                    <p class="set-group-desc">Ask about this NAS in your own words, from the button at the top of every page. It looks at the real state of disks, backups, apps and updates, and only changes something if you let it suggest changes that you confirm one by one.</p>
                     <div class="set-row">
-                        <div class="set-text"><div class="set-label"><label for="ai-enabled">Assistant</label></div><div class="set-desc" id="ai-summary">Off. Needs an AI service, set up above.</div></div>
+                        <div class="set-text"><div class="set-label"><label for="ai-enabled">Assistant</label></div><div class="set-desc" id="ai-summary">Off.</div></div>
                         <div class="set-value"><label class="toggle"><input type="checkbox" id="ai-enabled"><span class="toggle-slider"></span></label></div>
                         <div class="set-action"></div>
                     </div>
                     <form class="pw-form ai-settings" id="ai-form" novalidate>
                         <label class="pw-field">Model
                             <select id="ai-model"></select>
-                            <small>A model that can use tools answers best, like llama3.1, qwen3 or gpt-4o-mini.</small></label>
+                            <small>A model that can use tools answers best.</small></label>
                         <fieldset class="ai-level">
                             <legend>What it may do</legend>
                             <label class="choice"><input type="radio" name="ai-level" value="read" checked><div><strong>Only look</strong><span>It reads how the NAS is doing, also the logs (passwords and keys masked), and explains where to change things.</span></div></label>
-                            <label class="choice"><input type="radio" name="ai-level" value="ask"><div><strong>Suggest changes, I confirm each one</strong><span>For example make a backup now, make a shared folder, give someone access, set a space limit, check a pool, restart or update an app, install an AlvaOS update. Nothing happens until you press "Do it" in the chat.</span></div></label>
+                            <label class="choice"><input type="radio" name="ai-level" value="ask"><div><strong>Suggest changes, I confirm each one</strong><span>For example make a backup now, make a shared folder or install an update. Nothing happens until you press "Do it" in the chat.</span></div></label>
                         </fieldset>
                         <div class="pw-error" id="ai-error" role="alert"></div>
                         <div class="pw-ok" id="ai-ok" role="status"></div>
-                        <div class="modal-actions">
-                            <button type="button" class="btn-secondary" id="ai-test">Try it</button>
-                            <button type="submit" class="btn-primary" id="ai-save">Save</button>
-                        </div>
+                        <div class="set-group-foot"><button type="button" class="btn-secondary" id="ai-test">Try the assistant</button></div>
                     </form>
                     <p class="set-group-desc" style="margin-top: 12px;" id="ai-privacy">What you ask and what the assistant looks at (disk names, folder names, usage, app names) is sent to the AI service. With Ollama on your own network nothing leaves your home. Passwords, keys and the contents of your files are never sent.</p>
                 </section>
+                <section class="set-group">
+                    <h2 class="set-group-title">Web search</h2>
+                    <div class="set-row">
+                        <div class="set-text"><div class="set-label"><label for="ai-search">Web search in Chat</label></div><div class="set-desc" id="ai-search-desc">Chat can search the web first and answer with sources, through DuckDuckGo: no account, no key. What is searched goes to DuckDuckGo. Who may use it is set on the <a href="files.html">Hub page</a>.</div></div>
+                        <div class="set-value"><label class="toggle"><input type="checkbox" id="ai-search"><span class="toggle-slider"></span></label></div>
+                        <div class="set-action"><button type="button" class="btn-secondary" id="ai-search-test">Try a search</button></div>
+                    </div>
+                </section>
+                </div>
             </div>
 
             <!-- ============ DIAGNOSTICS ============ -->
+            <div class="tab-panel" id="tab-diagnostics">
+                <section class="set-group">
+                    <div class="set-group-head">
+                        <h2 class="set-group-title">Services</h2>
+                        <button id="watchdog-check-btn" class="btn-secondary">Check now</button>
+                    </div>
+                    <p class="set-group-desc">AlvaOS checks file sharing and apps every 5 minutes and restarts what has stopped. <span id="watchdog-last-run"></span></p>
+                    <div id="watchdog-service-list" class="set-list">
+                        <div class="metric-sub">Loading…</div>
+                    </div>
+                    <div id="watchdog-recovery-log" style="margin-top:14px; display:none;">
+                        <div class="set-label" style="margin-bottom:6px;">Recently restarted</div>
+                        <div id="watchdog-recovery-items" class="set-list"></div>
+                    </div>
+                </section>
+
+                <section class="set-group">
+                    <details class="set-details set-details-top" id="logs-details">
+                        <summary>System logs</summary>
+                        <p class="set-group-desc" style="margin-top: 8px;">The latest messages from AlvaOS, for troubleshooting or a bug report.</p>
+                        <div id="log-viewer" class="log-viewer">Loading logs…</div>
+                    </details>
+                </section>
+            </div>
+
+            <!-- ============ COMMAND LINE ============ -->
             <div class="tab-panel" id="tab-terminal">
                 <section class="set-group">
                     <h2 class="set-group-title">Terminal</h2>
-                    <p class="set-group-desc">A command line on this NAS, for when you know what you are doing. It runs as the AlvaOS service account, not as root: what needs root goes through AlvaOS's own checked helper. Commands can still damage data in the shared folders. Nothing you type is kept.</p>
+                    <p class="set-group-desc">A command line on this NAS for experts. Commands can change or delete files in your shared folders. Nothing you type is kept.</p>
                     <div id="term-start" class="set-row">
                         <div class="set-text"><div class="set-label">Open a terminal</div><div class="set-desc">Closes after 30 minutes without typing, and when you sign out.</div></div>
+                        <div class="set-value"></div>
                         <div class="set-action"><button type="button" class="btn-primary" id="term-open">Open terminal</button></div>
                     </div>
                     <div id="term-box" hidden>
@@ -581,32 +644,40 @@
                         <div id="term-screen" class="term-screen"></div>
                     </div>
                 </section>
-            </div>
-
-            <div class="tab-panel" id="tab-logs">
-                <section class="set-group">
-                    <div class="set-group-head">
-                        <h2 class="set-group-title">Services</h2>
-                        <button id="watchdog-check-btn" class="btn-secondary">Check now</button>
-                    </div>
-                    <p class="set-group-desc">AlvaOS checks file sharing and apps every five minutes and restarts what has stopped. <span id="watchdog-last-run"></span></p>
-                    <div id="watchdog-service-list" class="set-list">
-                        <div class="metric-sub">Loading...</div>
-                    </div>
-                    <div id="watchdog-recovery-log" style="margin-top:14px; display:none;">
-                        <div class="set-label" style="margin-bottom:6px;">Recently restarted</div>
-                        <div id="watchdog-recovery-items" class="set-list"></div>
-                    </div>
-                </section>
 
                 <section class="set-group">
-                    <details class="set-details set-details-top" id="logs-details">
-                        <summary>System logs</summary>
-                        <p class="set-group-desc" style="margin-top: 8px;">The latest messages from AlvaOS, for troubleshooting or a bug report.</p>
-                        <div id="log-viewer" class="log-viewer">Loading logs...</div>
-                    </details>
+                    <h2 class="set-group-title">SSH</h2>
+                    <div class="set-row">
+                        <div class="set-text"><div class="set-label">Sign in from another computer (SSH)</div><div class="set-desc">Off unless you need it.</div></div>
+                        <div class="set-value"><span class="set-status" id="ssh-status" data-tone="off" role="status" aria-live="polite"><span class="set-status-dot" aria-hidden="true"></span><span class="set-status-text">Checking…</span></span></div>
+                        <div class="set-action">
+                            <button id="ssh-enable-btn" class="btn-secondary" style="display:none;">Turn on</button>
+                            <button id="ssh-disable-btn" class="btn-secondary" style="display:none;">Turn off</button>
+                        </div>
+                    </div>
+                    <div id="ssh-options" hidden>
+                        <div class="set-row">
+                            <div class="set-text"><div class="set-label"><label for="ssh-port">Port</label></div><div class="set-desc">Use a different port if another service already uses 22.</div></div>
+                            <div class="set-value"></div>
+                            <div class="set-action"><input id="ssh-port" type="number" min="1" max="65535" value="22" style="width:100px"></div>
+                        </div>
+                        <div class="set-row">
+                            <div class="set-text"><div class="set-label"><label for="ssh-password-login">Sign in with the admin password</label></div><div class="set-desc">Sign in as <code>root</code>. Turn off after adding an admin key below.</div></div>
+                            <div class="set-value"></div>
+                            <div class="set-action"><label class="toggle"><input id="ssh-password-login" type="checkbox" checked><span class="toggle-slider"></span></label></div>
+                        </div>
+                        <div class="set-field">
+                            <label class="set-label" for="ssh-admin-keys">Admin public keys</label>
+                            <div class="set-desc">Ed25519 public keys for <code>root</code>, one per line. Never paste a private key. Keys in a person's own <code>~/.ssh/authorized_keys</code> keep working.</div>
+                            <textarea id="ssh-admin-keys" rows="3" autocomplete="off" spellcheck="false"></textarea>
+                        </div>
+                        <div class="set-group-foot"><button id="ssh-save-settings" class="btn-primary" type="button">Save SSH settings</button></div>
+                    </div>
                 </section>
             </div>
+
+            </div><!-- /settings-panels -->
+            </div><!-- /settings-layout -->
 
             <footer
                 style="margin-top:2rem; padding-top:1rem; border-top:1px solid var(--border-subtle); color:var(--text-secondary); font-size:0.8rem;">

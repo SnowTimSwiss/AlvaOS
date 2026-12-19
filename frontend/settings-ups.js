@@ -1,4 +1,4 @@
-// Settings › Power › Battery backup: a UPS on USB, run by NUT
+// Settings › Power & hardware › Power cuts: a UPS on USB, run by NUT
 // (backend/ups_nut.py). Find it, set it up, see whether the NAS runs on mains
 // or on battery, and choose when it shuts down.
 (function () {
@@ -38,7 +38,7 @@
         value.innerHTML = '';
         if (job.running) {
             desc.textContent = `${job.step || 'Setting up'}… This takes a minute or two.`;
-            value.innerHTML = '<span class="pill">Setting up</span>';
+            value.innerHTML = '<span class="set-status" data-tone="warn"><span class="set-status-dot" aria-hidden="true"></span><span class="set-status-text">Setting up</span></span>';
             if (!polling) polling = setTimeout(load, 3000);
             return;
         }
@@ -46,16 +46,16 @@
             const [tone, text] = liveText(live || {});
             desc.innerHTML = `${esc(settings.name || 'UPS')}. Shuts down ${settings.shutdown_after_minutes ? `after ${esc(settings.shutdown_after_minutes)} minutes on battery` : 'when the battery runs low'}.`
                 + (live && live.replace_battery ? ' <strong>The UPS says its battery is worn out.</strong>' : '');
-            value.innerHTML = `<span class="pill ${tone}">${esc(text)}</span>`;
+            value.innerHTML = `<span class="set-status" data-tone="${tone === 'ok' ? 'on' : tone === 'bad' ? 'bad' : 'warn'}"><span class="set-status-dot" aria-hidden="true"></span><span class="set-status-text">${esc(text)}</span></span>`;
             action.innerHTML = '<button type="button" class="btn-secondary" id="nut-change">Change</button>';
             $('nut-change').onclick = changeDialog;
         } else if (detected.length) {
             desc.textContent = `${detected[0].name} is connected. Set it up, and the NAS shuts down cleanly in a power cut.`;
-            action.innerHTML = '<button type="button" class="btn-primary" id="nut-setup">Set up</button>';
+            action.innerHTML = '<button type="button" class="btn-primary" id="nut-setup">Set up UPS</button>';
             $('nut-setup').onclick = setUpDialog;
         } else {
             desc.textContent = 'Connect a UPS with its USB cable. AlvaOS then shuts down cleanly in a power cut and starts again when the power is back.';
-            value.innerHTML = '<span class="set-desc">No UPS found</span>';
+            value.innerHTML = '<span class="set-status" data-tone="off"><span class="set-status-dot" aria-hidden="true"></span><span class="set-status-text">No UPS found</span></span>';
             action.innerHTML = '<button type="button" class="btn-secondary" id="nut-look">Look again</button>';
             $('nut-look').onclick = load;
         }
@@ -77,11 +77,11 @@
                 ${list.length > 1 ? `<label class="nut-field">UPS<select id="nut-device">${list.map((d, i) => `<option value="${i}">${esc(d.name)}</option>`).join('')}</select></label>`
         : `<p class="nut-device">${esc(list[0].name)}</p>`}
                 <div class="nut-field"><span>Shut the NAS down</span><div class="choice-list">${choices(0)}</div></div>
-                <p class="field-hint">AlvaOS installs NUT (Network UPS Tools) for this. For the NAS to start again by itself when the power is back, set "Restore on AC power loss" to "Power on" in its BIOS.</p>
+                <p class="field-hint">AlvaOS installs what it needs for this. For the NAS to start again by itself when the power is back, set "Restore on AC power loss" to "Power on" in its BIOS.</p>
                 <div class="nut-error" id="nut-err" role="alert"></div>`,
             actions: `
                 <button type="button" class="btn-secondary" data-close>Cancel</button>
-                <button type="button" class="btn-primary" id="nut-go">Set up</button>`,
+                <button type="button" class="btn-primary" id="nut-go">Set up UPS</button>`,
         });
         dlg.$('#nut-go').onclick = async () => {
             const device = list[Number(dlg.$('#nut-device')?.value || 0)];
@@ -108,7 +108,7 @@
             actions: `
                 <button type="button" class="btn-danger-quiet" id="nut-off">Turn off</button>
                 <button type="button" class="btn-secondary" data-close>Cancel</button>
-                <button type="button" class="btn-primary" id="nut-save">Save</button>`,
+                <button type="button" class="btn-primary" id="nut-save">Save UPS settings</button>`,
         });
         const run = async (body, done) => {
             try {
@@ -122,7 +122,7 @@
         };
         dlg.$('#nut-save').onclick = () => run({ action: 'change', shutdown_after_minutes: chosen(dlg) }, 'Saved.');
         dlg.$('#nut-off').onclick = async () => {
-            if (!await window.showConfirm('Turn the UPS off?\nThe NAS no longer shuts down by itself in a power cut. NUT stays installed.')) return;
+            if (!await window.showConfirm('Turn the UPS off?\nThe NAS no longer shuts down by itself in a power cut.')) return;
             run({ action: 'off' }, 'The NAS no longer watches the UPS.');
         };
     }
