@@ -50,7 +50,7 @@
                 else if (Number(data?.summary?.warning) > 0) level = 'warn';
             }
         } catch (_e) { /* offline: app.js shows the reconnect overlay */ }
-        if (level === 'ok' && localStorage.getItem('alvaos_update_available') === 'true') level = 'info';
+        // An update is news, not a state of the NAS: the number on Updates says it.
         if (ownStatus) setStatus(level);
     }
 

@@ -1,72 +1,71 @@
-﻿/* AlvaOS Global Styles - {{VERSION}} */
+/* AlvaOS Global Styles - {{VERSION}} */
 :root {
-    /* 
-       Palette: GitHub Dark Dimmed 
-       Philosophy: Calm, High Contrast Text, Low Noise Borders
+    /*
+       Palette: calm, neutral greys with one soft blue. Dark is not black:
+       surfaces get lighter as they rise (body < card < raised), borders stay quiet.
+       Every text colour here is at least 4.5:1 on the cards (checked).
     */
 
     /* Backgrounds */
-    --bg-body: #0d1117;
-    --bg-primary: #0d1117;
-    /* Alias for body */
-    --bg-sidebar: #010409;
-    --bg-card: #161b22;
-    --bg-header: rgba(13, 17, 23, 0.85);
-    /* Glassmorphic */
-    --bg-surface: #161b22;
-    /* Alias for compatibility */
-    --bg-hover: rgba(177, 186, 196, 0.12);
+    --bg-body: #0f1115;
+    --bg-primary: #0f1115;                     /* alias for body */
+    --bg-sidebar: #0f1115;                     /* the sidebar is part of the page, not a block */
+    --bg-card: #171a20;
+    --bg-raised: #1e222a;                      /* menus, hovered cards, chips */
+    --bg-header: rgba(15, 17, 21, 0.86);
+    --bg-surface: #171a20;                     /* alias for compatibility */
+    --bg-hover: rgba(255, 255, 255, 0.06);
 
     /* Borders */
-    --border-default: #30363d;
-    --border-subtle: #30363d;
-    --border-hover: #8b949e;
-    --bg-border: #30363d;
-    /* Used in some components */
+    --border-default: #2a2f38;
+    --border-subtle: #232831;
+    --border-hover: #4a5260;
+    --bg-border: #2a2f38;
 
     /* Accents */
-    --accent-primary: #58a6ff;
-    --accent-success: #238636;
-    --accent-warning: #d29922;
-    --accent-danger: #f85149;
-    --brand-glow: rgba(88, 166, 255, 0.22);
+    --accent-primary: #6ea8fe;
+    --accent-success: #4cc38a;
+    --accent-warning: #e6b450;
+    --accent-danger: #f0716f;
+    --brand-glow: rgba(110, 168, 254, 0.2);
 
     /* Text */
-    --text-primary: #e6edf3;
-    --text-secondary: #8b949e;
-    --text-tertiary: #7d8590;                  /* 4.6:1 on cards: small print stays readable */
+    --text-primary: #e8eaee;
+    --text-secondary: #9aa1ad;                 /* 6.7:1 on cards */
+    --text-tertiary: #848b97;                  /* 5.1:1 on cards: small print stays readable */
 
-    /* Spacing System */
+    /* Spacing: a 4/8 grid */
     --space-xs: 4px;
     --space-sm: 8px;
     --space-md: 16px;
     --space-lg: 24px;
     --space-xl: 32px;
 
-    /* Radius */
-    --radius-default: 6px;
-    --radius-btn: 6px;
-    --radius-lg: 8px;
+    /* Radius: soft, not round */
+    --radius-default: 10px;                    /* inputs, small boxes */
+    --radius-btn: 8px;
+    --radius-lg: 14px;                         /* cards */
 
     /* Local-first font stacks. The UI should stay fully usable without internet access. */
-    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, Helvetica, Arial, sans-serif;
     --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 
     /* Derived tokens: everything that used to be a fixed rgba() */
-    --track: rgba(255, 255, 255, 0.06);        /* empty part of bars */
+    --track: rgba(255, 255, 255, 0.07);        /* empty part of bars */
     --track-soft: rgba(255, 255, 255, 0.025);  /* chart backgrounds */
     --hairline: rgba(255, 255, 255, 0.05);
-    --accent-primary-soft: rgba(88, 166, 255, 0.1);
-    --accent-primary-ring: rgba(88, 166, 255, 0.2);
-    --accent-danger-soft: rgba(248, 81, 73, 0.1);
-    --on-accent: #0d1117;                      /* text on amber/blue badges */
-    --accent-solid: #1f6feb;                   /* filled buttons: white text at 4.6:1 */
-    --scrim: rgba(1, 4, 9, 0.75);              /* behind dialogs and drawers */
+    --accent-primary-soft: rgba(110, 168, 254, 0.12);
+    --accent-primary-ring: rgba(110, 168, 254, 0.24);
+    --accent-danger-soft: rgba(240, 113, 111, 0.12);
+    --on-accent: #0f1115;                      /* text on amber/blue badges */
+    --accent-solid: #2f6fed;                   /* filled buttons: white text at 4.6:1 */
+    --scrim: rgba(5, 6, 8, 0.72);              /* behind dialogs and drawers */
+    --card-shadow: none;                       /* dark: depth comes from lighter surfaces */
     --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35);
     --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.4);
     --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.6);
     /* Consoles and logs stay dark in both themes, like code blocks. */
-    --console-bg: #0d1117;
+    --console-bg: #0f1115;
     --console-fg: #c9d1d9;
 
     color-scheme: dark;
@@ -75,41 +74,43 @@
 /* Light theme. Set by theme.js on <html> when the device prefers light, or
    when the person picked it in the account menu. Only tokens change here. */
 :root[data-theme="light"] {
-    --bg-body: #f6f8fa;
-    --bg-primary: #f6f8fa;
-    --bg-sidebar: #ffffff;
+    --bg-body: #f5f6f8;
+    --bg-primary: #f5f6f8;
+    --bg-sidebar: #f5f6f8;
     --bg-card: #ffffff;
-    --bg-header: rgba(246, 248, 250, 0.88);
+    --bg-raised: #f0f2f5;
+    --bg-header: rgba(245, 246, 248, 0.88);
     --bg-surface: #ffffff;
-    --bg-hover: rgba(208, 215, 222, 0.32);
+    --bg-hover: rgba(16, 24, 40, 0.05);
 
-    --border-default: #d0d7de;
-    --border-subtle: #d8dee4;
-    --border-hover: #8c959f;
-    --bg-border: #d0d7de;
+    --border-default: #e1e4ea;
+    --border-subtle: #eaecf0;
+    --border-hover: #aab1bc;
+    --bg-border: #e1e4ea;
 
-    --accent-primary: #0969da;
+    --accent-primary: #2563eb;                 /* 5.2:1 on white */
     --accent-success: #1a7f37;
-    --accent-warning: #805700;
-    --accent-danger: #cf222e;
-    --brand-glow: rgba(9, 105, 218, 0.18);
+    --accent-warning: #8a5a00;
+    --accent-danger: #c93434;
+    --brand-glow: rgba(37, 99, 235, 0.16);
 
-    --text-primary: #1f2328;
-    --text-secondary: #59636e;
-    --text-tertiary: #656d76;
+    --text-primary: #16191f;
+    --text-secondary: #5b6472;
+    --text-tertiary: #646b78;
 
-    --track: rgba(31, 35, 40, 0.08);
-    --track-soft: rgba(31, 35, 40, 0.03);
-    --hairline: rgba(31, 35, 40, 0.08);
-    --accent-primary-soft: rgba(9, 105, 218, 0.08);
-    --accent-primary-ring: rgba(9, 105, 218, 0.25);
-    --accent-danger-soft: rgba(207, 34, 46, 0.08);
+    --track: rgba(16, 24, 40, 0.08);
+    --track-soft: rgba(16, 24, 40, 0.03);
+    --hairline: rgba(16, 24, 40, 0.07);
+    --accent-primary-soft: rgba(37, 99, 235, 0.08);
+    --accent-primary-ring: rgba(37, 99, 235, 0.25);
+    --accent-danger-soft: rgba(201, 52, 52, 0.08);
     --on-accent: #ffffff;
-    --accent-solid: #0969da;
-    --scrim: rgba(31, 35, 40, 0.45);
-    --shadow-sm: 0 1px 3px rgba(31, 35, 40, 0.12);
-    --shadow-md: 0 8px 24px rgba(31, 35, 40, 0.14);
-    --shadow-lg: 0 20px 50px rgba(31, 35, 40, 0.2);
+    --accent-solid: #2563eb;
+    --scrim: rgba(16, 24, 40, 0.4);
+    --card-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+    --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.1);
+    --shadow-md: 0 8px 24px rgba(16, 24, 40, 0.12);
+    --shadow-lg: 0 20px 50px rgba(16, 24, 40, 0.18);
 
     color-scheme: light;
 }
@@ -158,6 +159,11 @@ textarea:focus-visible {
     box-sizing: border-box;
 }
 
+/* "hidden" always wins, also over a class that sets display. */
+[hidden] {
+    display: none !important;
+}
+
 body {
     font-family: var(--font-sans);
     background-color: var(--bg-body);
@@ -171,12 +177,12 @@ body {
 /* --- Layout Shell --- */
 
 .sidebar {
-    width: 250px;
+    width: 240px;
     background: var(--bg-sidebar);
-    border-right: 1px solid var(--border-default);
+    border-right: 1px solid var(--border-subtle);
     display: flex;
     flex-direction: column;
-    padding: var(--space-md);
+    padding: var(--space-md) 12px;
     flex-shrink: 0;
 }
 
@@ -193,7 +199,7 @@ body {
     align-items: center;
     justify-content: space-between;
     padding: 0 var(--space-lg);
-    border-bottom: 1px solid var(--border-default);
+    border-bottom: 1px solid var(--border-subtle);
     background: var(--bg-header);
     backdrop-filter: blur(8px);
     flex-shrink: 0;
@@ -202,7 +208,18 @@ body {
 .content-scroll {
     flex: 1;
     overflow-y: auto;
-    padding: var(--space-lg);
+    /* Content stays a readable width on big screens instead of stretching edge to edge. */
+    padding: var(--space-lg) max(var(--space-xl), calc((100% - 1240px) / 2)) var(--space-xl);
+}
+
+a.btn-primary,
+a.btn-secondary,
+a.btn-quiet {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    text-decoration: none;
 }
 
 /* --- Navigation --- */
@@ -212,16 +229,14 @@ body {
     align-items: center;
     gap: 11px;
     margin-bottom: var(--space-lg);
-    padding: 10px 12px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-lg);
-    background: var(--bg-card);
+    padding: 8px 10px;
+    border-radius: var(--radius-default);
     color: var(--text-primary);
     text-decoration: none;
 }
 
 .brand:hover {
-    border-color: var(--border-hover);
+    background: var(--bg-hover);
 }
 
 .brand-mark {
@@ -271,13 +286,14 @@ body {
     display: flex;
     align-items: center;
     gap: 12px;
+    min-height: 40px;
     padding: 8px 12px;
     color: var(--text-secondary);
     text-decoration: none;
     border-radius: var(--radius-default);
     margin-bottom: 2px;
     transition: color 0.15s, background 0.15s;
-    font-size: 0.95rem;
+    font-size: 0.94rem;
     font-weight: 500;
 }
 
@@ -289,21 +305,22 @@ body {
 .nav-link.active {
     color: var(--text-primary);
     background: var(--accent-primary-soft);
-    border-left: 3px solid var(--accent-primary);
-    border-top-left-radius: 2px;
-    border-bottom-left-radius: 2px;
+    font-weight: 600;
 }
 
 .nav-link .lucide {
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
     color: var(--text-secondary);
     flex-shrink: 0;
 }
 
-.nav-link:hover .lucide,
-.nav-link.active .lucide {
+.nav-link:hover .lucide {
     color: currentColor;
+}
+
+.nav-link.active .lucide {
+    color: var(--accent-primary);
 }
 
 .nav-badge {
@@ -361,6 +378,11 @@ body {
     100% {
         transform: translateX(-20%);
     }
+}
+
+/* The topbar names the page only on a phone; on wide screens the page heading does. */
+@media (min-width: 981px) {
+    .topbar .page-title { visibility: hidden; }
 }
 
 .page-title {
@@ -524,8 +546,9 @@ body {
 .card {
     background: var(--bg-card);
     border: 1px solid var(--border-default);
-    border-radius: var(--radius-default);
-    padding: var(--space-md);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--card-shadow);
+    padding: 20px;
     margin-bottom: var(--space-md);
 }
 
@@ -537,11 +560,9 @@ body {
 }
 
 .card-title {
-    font-size: 0.9rem;
+    font-size: 1rem;
     font-weight: 600;
-    color: var(--text-secondary);
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    color: var(--text-primary);
 }
 
 .metric-sub {
@@ -684,12 +705,17 @@ button {
 .btn-primary {
     background: var(--accent-solid, var(--accent-primary));
     color: white;
-    border: none;
+    border: 1px solid transparent;
     padding: 0.5rem 1rem;
     border-radius: var(--radius-btn);
     cursor: pointer;
     font-weight: 600;
     font-size: 0.9rem;
+    transition: filter 0.15s, background 0.15s;
+}
+
+.btn-primary:hover:not(:disabled) {
+    filter: brightness(1.08);
 }
 
 .btn-secondary {
@@ -700,6 +726,58 @@ button {
     border-radius: var(--radius-btn);
     cursor: pointer;
     font-size: 0.9rem;
+    font-weight: 500;
+    transition: border-color 0.15s, background 0.15s;
+}
+
+.btn-secondary:hover:not(:disabled) {
+    border-color: var(--border-hover);
+    background: var(--bg-raised);
+}
+
+/* The least important action in a group: text only until hovered. */
+.btn-quiet {
+    background: none;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-btn);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 500;
+    text-decoration: none;
+}
+
+.btn-quiet:hover:not(:disabled) {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+/* The heading of a page: what it is and one sentence about it. */
+.page-head {
+    margin-bottom: var(--space-lg);
+}
+
+.page-head h1 {
+    font-size: 1.75rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    line-height: 1.25;
+    margin-bottom: 6px;
+}
+
+.page-head p {
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+    max-width: 68ch;
+}
+
+/* Section headings inside a page: sentence case, quiet, never shouting. */
+.section-heading {
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--text-primary);
 }
 
 /* A button that cannot be pressed right now has to look like it. */
@@ -885,23 +963,40 @@ option {
 /* Tabs */
 .tab-bar {
     display: flex;
-    gap: 8px;
+    gap: 4px;
     margin-bottom: 24px;
-    padding-bottom: 12px;
-    border-bottom: 1px solid var(--border-default);
     flex-wrap: wrap;
+}
+
+/* On a phone the tabs scroll sideways instead of wrapping into a pile. */
+@media (max-width: 760px) {
+    .tab-bar {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        margin-left: -4px;
+        margin-right: -4px;
+        padding: 0 4px 2px;
+    }
+
+    .tab-bar::-webkit-scrollbar { display: none; }
+
+    .tab-btn { white-space: nowrap; flex-shrink: 0; }
 }
 
 .tab-btn {
     background: transparent;
     border: none;
-    padding: 8px 16px;
+    padding: 8px 14px;
     color: var(--text-secondary);
-    border-radius: var(--radius-default);
+    border-radius: 999px;
     cursor: pointer;
-    font-size: 0.95rem;
+    font-size: 0.92rem;
     font-weight: 500;
-    transition: all 0.2s;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: color 0.15s, background 0.15s;
 }
 
 .tab-btn:hover {
@@ -910,10 +1005,14 @@ option {
 }
 
 .tab-btn.active {
-    background: var(--bg-hover);
+    background: var(--accent-primary-soft);
     color: var(--text-primary);
-    border-bottom: 2px solid var(--accent-primary);
-    border-radius: 4px 4px 0 0;
+    font-weight: 600;
+}
+
+.tab-btn.active .lucide,
+.tab-btn.active svg {
+    color: var(--accent-primary);
 }
 
 .table-scroll {
@@ -1280,9 +1379,16 @@ option {
     padding: 20px 22px;
     background: var(--bg-card);
     border: 1px solid var(--border-default);
-    border-left: 3px solid var(--sl-color);
     border-radius: var(--radius-lg);
-    margin-bottom: 10px;
+    box-shadow: var(--card-shadow);
+    margin-bottom: 12px;
+}
+
+/* Something to do: a faint tint of its colour, never a loud frame. */
+.status-line[data-level="warn"],
+.status-line[data-level="bad"] {
+    background: color-mix(in srgb, var(--sl-color) 7%, var(--bg-card));
+    border-color: color-mix(in srgb, var(--sl-color) 35%, var(--border-default));
 }
 
 .status-line[data-level="loading"] { --sl-color: var(--text-tertiary); }
@@ -1470,10 +1576,11 @@ option {
     background: var(--bg-card);
     border: 1px solid var(--border-default);
     border-radius: var(--radius-lg);
+    box-shadow: var(--card-shadow);
     color: var(--text-primary);
     text-decoration: none;
     min-height: 150px;
-    transition: border-color 0.15s ease;
+    transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .overview-card:hover {
@@ -1492,13 +1599,21 @@ option {
 .overview-head {
     display: flex;
     align-items: center;
-    gap: 9px;
-    margin-bottom: 4px;
+    gap: 10px;
+    margin-bottom: 6px;
 }
 
+/* A friendly icon tile, like an app icon: each area is recognised at a glance. */
 .overview-icon {
     display: inline-flex;
-    color: var(--text-secondary);
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    color: var(--accent-primary);
+    background: var(--accent-primary-soft);
+    flex-shrink: 0;
 }
 
 .overview-icon svg,
@@ -1508,9 +1623,9 @@ option {
 }
 
 .overview-title {
-    font-size: 0.85rem;
+    font-size: 0.95rem;
     font-weight: 600;
-    color: var(--text-secondary);
+    color: var(--text-primary);
 }
 
 .overview-state {
@@ -1645,8 +1760,9 @@ details.live {
 }
 
 .live-value {
-    font-family: var(--font-mono);
-    font-size: 0.88rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    font-size: 0.9rem;
     text-align: right;
     white-space: nowrap;
 }
@@ -1672,8 +1788,8 @@ details.live {
 }
 
 .live-meta {
-    font-size: 0.72rem;
-    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-variant-numeric: tabular-nums;
     color: var(--text-tertiary);
     white-space: nowrap;
     overflow: hidden;
@@ -2327,7 +2443,7 @@ body.ai-open .feedback-fab-wrap { display: none; }
 /* The floating Feedback button must not cover the last buttons of a page. */
 body.has-feedback-fab .content-scroll { padding-bottom: 72px; }
 
-/* Settings › Graphics */
+/* Settings › Power & hardware › Graphics card */
 .gpu-card { border: 1px solid var(--border-default); border-radius: 10px; padding: 12px 14px; margin-top: 10px; }
 .gpu-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .gpu-head div { display: grid; gap: 2px; min-width: 0; }
@@ -2343,7 +2459,7 @@ body.has-feedback-fab .content-scroll { padding-bottom: 72px; }
 .gpu-error { border: 1px solid var(--accent-danger); }
 .ai-ran code { font-size: 0.72rem; padding: 1px 5px; border-radius: 4px; background: var(--bg-hover, rgba(127, 127, 127, 0.12)); }
 
-/* Settings › AI: the AI services and their models */
+/* Settings › Assistant: the AI services and their models */
 .ai-services { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .ai-svc { border: 1px solid var(--border-default); border-radius: var(--radius-default); padding: 12px 14px; background: var(--bg-surface, transparent); }
 .ai-svc-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
@@ -2426,7 +2542,7 @@ body:has(#getting-started:not([hidden]) .gs-head) #status-line[data-level="setup
 .gpu-name span { overflow: hidden; text-overflow: ellipsis; }
 .gpu-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .gpu-k { font-size: 0.75rem; color: var(--text-secondary); }
-.gpu-v { font-family: var(--font-mono); font-size: 0.85rem; font-weight: 500; white-space: nowrap; }
+.gpu-v { font-variant-numeric: tabular-nums; font-size: 0.88rem; font-weight: 600; white-space: nowrap; }
 .gpu-cell .live-bar { margin-top: 2px; }
 @media (max-width: 700px) { .gpu-row { grid-template-columns: 1fr 1fr; } .gpu-name { grid-column: 1 / -1; } }
 .gpu-row.needs { border-color: color-mix(in srgb, var(--accent-warning) 50%, var(--border-default)); }
@@ -2442,9 +2558,9 @@ body:has(#getting-started:not([hidden]) .gs-head) #status-line[data-level="setup
 
 /* A dashboard that fits on one screen: three cards in a row, lower cards, the details short. */
 @media (min-width: 1100px) { .overview-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.overview-grid { gap: 10px; margin: 12px 0; }
-.overview-card { min-height: 0; padding: 12px 16px; gap: 4px; }
-.overview-card .overview-value { font-size: 1.05rem; }
+.overview-grid { gap: 12px; margin: 12px 0; }
+.overview-card { min-height: 0; padding: 16px 18px; gap: 4px; }
+.overview-card .overview-value { font-size: 1.1rem; }
 .overview-card .overview-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.82rem; }
 .gs-more { margin: 6px 0 0; padding: 6px 0; background: none; border: 0; color: var(--accent-primary); font: inherit; font-size: 0.88rem; font-weight: 600; cursor: pointer; }
 .gs-more:hover { text-decoration: underline; }
@@ -2455,3 +2571,20 @@ body:has(#getting-started:not([hidden]) .gs-head) #status-line[data-level="setup
 .vm-snaps { list-style: none; margin: 12px 0 0; padding: 0; }
 .vm-snaps li { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--border-color, rgba(127,127,127,.2)); }
 .vm-snaps li span:last-child { display: flex; gap: 6px; }
+
+@media (max-width: 980px) {
+    .page-head h1 { font-size: 1.4rem; }
+}
+
+/* ── Dashboard, 1.0 ───────────────────────────────────────────────────────── */
+.overview-sub:empty { display: none; }
+.overview-card .overview-sub { margin-top: auto; padding-top: 2px; }
+.overview-card .ov-bar { margin: 4px 0 6px; }
+/* The live strip opens on a click: say so on hover. */
+details.live > summary { border-radius: var(--radius-lg); transition: background 0.15s; }
+details.live > summary:hover { background: var(--bg-hover); }
+details.live[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+#live-gpus-more { margin: 0 0 14px; }
+#live-gpus-more .gpu-row { background: var(--bg-raised); border-color: transparent; }
+/* The feedback button never covers the last line on a phone. */
+@media (max-width: 760px) { .content-scroll { padding-bottom: 84px; } }

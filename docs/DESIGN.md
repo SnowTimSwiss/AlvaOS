@@ -80,29 +80,23 @@ text on amber or blue badges `--on-accent`. Translucent accent tints
 compose editor stay dark in both themes (`--console-bg`, `--console-fg`),
 like code blocks.
 
-Dark palette:
+Dark palette (1.0): neutral greys, not black, and one soft blue. Surfaces get
+lighter as they rise; depth comes from that, not from shadows.
 
-- **Background:** `#0d1117`  
-- **Surface:** `#161b22`  
-- **Border:** `#30363d`  
+- **Background:** `#0f1115`, **Card:** `#171a20`, **Raised** (menus, hover): `#1e222a`
+- **Border:** `#2a2f38` (subtle `#232831`)
+- **Primary:** `#6ea8fe` (Alva Blue), filled buttons `#2f6fed` (white text 4.6:1)
+- **Success:** `#4cc38a`, **Warning:** `#e6b450`, **Danger:** `#f0716f`
+- **Text:** `#e8eaee` / `#9aa1ad` (6.7:1) / `#848b97` (5.1:1)
 
-- **Primary:** `#58a6ff` (Alva Blue – calm, technical)
-- **Success:** `#238636`
-- **Warning:** `#d29922`
-- **Danger:** `#f85149`
+Light palette: `#f5f6f8` background, white cards with a hairline border and a
+1px shadow, raised `#f0f2f5`, border `#e1e4ea`.
 
-### Text Colors (GitHub Dark Dimmed + Fresh)
-- **Primary:** `#e6edf3` (Bright/Blueish White)
-- **Secondary:** `#8b949e` (Grey)
-- **Tertiary:** `#484f58` (Dark Grey)
+- **Primary:** `#2563eb`, **Success:** `#1a7f37`, **Warning:** `#8a5a00`, **Danger:** `#c93434`
+- **Text:** `#16191f` / `#5b6472` / `#646b78`
 
-### Light palette
-- **Background:** `#f6f8fa`, **Surface:** `#ffffff`, **Border:** `#d0d7de`
-- **Primary:** `#0969da`, **Success:** `#1a7f37`, **Warning:** `#9a6700`, **Danger:** `#cf222e`
-- **Text:** `#1f2328` / `#59636e` / `#818b98`
-
-The light accents are darker than the dark ones so they keep their contrast
-on white.
+Every text colour is at least 4.5:1 on its background (WCAG AA). The light
+accents are darker than the dark ones so they keep their contrast on white.
 
 Color usage rules:
 - Red is reserved for **action-required states only**
@@ -149,29 +143,29 @@ Use cases:
 - Containers
 - Backup status
 
-Style:
-- Border-radius: `6px`
-- Background: `Surface`
-- Border: `1px solid Border`
+Style (decided for 1.0, after looking at HexOS, Umbrel and ZimaOS):
+- Radius `14px` for cards (`--radius-lg`), `10px` for inputs and small boxes, `8px` for buttons
+- Background `--bg-card`, `1px` border; in light mode also `--card-shadow` (1px)
+- Padding 16–20px, gap 12px between cards
+- A dashboard card starts with an icon tile (32px, accent on a soft accent
+  background), the title and its state (dot + word), then one headline, then at most one line
 
 Cards should:
 - Never feel cramped
-- Avoid unnecessary icons
+- Say one thing in their headline ("2.48 TB free of 4 TB"), not repeat it below
 - Clearly separate status from actions
-
-**Do we realy want it this way? is there a better way?**
 
 ---
 
 ### Buttons
 
-- **Primary**
-  - Used sparingly
-  - Only for main actions
-- **Secondary**
-  - Default for most interactions
-- **Ghost**
-  - For contextual or inline actions
+- **Primary** (`.btn-primary`): at most one per card or dialog, for the main action
+- **Secondary** (`.btn-secondary`): the default for everything else
+- **Quiet** (`.btn-quiet`): text only, for "Not now", "Skip", "Cancel"-like actions
+
+Labels are a verb and a noun in sentence case: "Create pool", "Install Jellyfin",
+"Delete restore point". Never "OK", "Submit", "Confirm" or Title Case. A dialog
+that deletes or erases names what goes in its button.
 
 No animated or flashy buttons.
 
@@ -276,34 +270,36 @@ No full configuration on mobile required.
 
 ## Navigation Model
 
-### Sidebar
+### Sidebar (decided)
 
-- Left-aligned
-- Collapsible sections
-- Stable ordering
+- Left, 240px, the same colour as the page (not a separate block); a drawer on phones
+- At the top the NAS's name and one status word (Online, Needs attention…)
+- Items 40px tall, 18px icons; the current page is a soft accent pill, no side bar
+- Stable order: Dashboard, Storage, Hub, Apps, Virtual machines, Backup, Updates, then Settings at the bottom
+- No collapsible groups: eight entries are few enough, and a fixed order is learned once
 
-Top-level sections:
-- Dashboard
-- Storage
-- Apps
-- Backup
-- Users
-- System
+### Top bar (decided)
 
+- Only the bell (notifications) and the account menu (appearance, password, log out)
+- The page names itself with a big heading (`.page-head`: `<h1>` and one sentence);
+  the top bar shows the page name only on phones, where that heading is smaller
+- No clock, no breadcrumbs, no search: a NAS has few pages and this keeps it quiet
 
-**Do we really want it like that? is there a better way?**
----
+### Page structure
 
-### Top Bar
+- `.page-head` first, then tabs (`.tab-bar`, pills; they scroll sideways on a phone), then cards
+- Content is at most 1240px wide and centred on big screens
+- Section headings in sentence case (`.section-heading`), never uppercase
 
-- Breadcrumbs
-- System status indicator
-- Clock
-- Quick search
+### Words (one name for each thing)
 
-No notifications spam.
-
-**Do we really want it like that? is there a better way?**
+- **Pool** (disks working together), **disk**, **share** (a shared folder), **user**
+- **Restore point** (never snapshot or subvolume on the simple path)
+- **Remote access** (the feature built on AlvaOS Link), **Hub**
+- Sizes in decimal units, like on the disk's box: a 4 TB disk is "4 TB"
+  (`alvaosFormatBytes` in `app.js`). Addresses for other devices use the NAS's
+  name (`alvaosNasHost`), not the browser's address bar
+- "…" (one character) for ellipses; calm sentences, no "Error:" or "Please"
 
 
 ---
@@ -317,12 +313,10 @@ Used for:
 - Disks
 - Backups
 
-Rules:
-- Sortable
-- Readable without scrolling horizontally
-- Actions grouped, not scattered
-
-**Do we really want it like that? is there a better way?**
+Rules (decided):
+- Prefer lists of rows or cards over wide tables; a table must fit without scrolling sideways
+- Each row has at most one visible action; the rest go into a "⋯" menu
+- On a phone, rows become stacked cards
 
 
 ---
@@ -349,3 +343,12 @@ This document is a **living guideline**.
 
 It defines direction, not rigidity.  
 Actual implementation decisions may evolve during frontend development.
+
+
+## Checking the design
+
+`python3 scripts/dev/preview_server.py` serves the admin pages with made-up
+data (a NAS called alvanas with two disks, four apps and three users), so every
+page can be looked at in a browser without a NAS. `--setup` shows a NAS that is
+not set up yet, for the first-setup wizard. Look at every change at desktop and
+phone width, in light and dark.
