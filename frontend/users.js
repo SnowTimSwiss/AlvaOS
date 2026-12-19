@@ -21,9 +21,9 @@ function usersEscapeHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
-async function usersConfirm(message) {
+async function usersConfirm(message, options = {}) {
     if (typeof window.showConfirm === 'function') {
-        return await window.showConfirm(message);
+        return await window.showConfirm(message, options);
     }
     return false;
 }
@@ -37,11 +37,11 @@ async function usersReadJson(response) {
     }
 }
 
-function usersApiError(response, payload, fallback, forbiddenMessage = 'Admin privileges required.') {
+function usersApiError(response, payload, fallback, forbiddenMessage = 'Only the admin can do this.') {
     const explicit = String(payload?.error || '').trim();
     if (explicit) return explicit;
     if (response?.status === 403) return forbiddenMessage;
-    if (response?.status === 404) return 'User not found';
+    if (response?.status === 404) return 'User not found.';
     return fallback;
 }
 
@@ -63,7 +63,7 @@ async function usersApi(path, options = {}) {
         response = await fetch(`${API_BASE}${path}`, requestOptions);
     } catch (error) {
         const detail = String(error?.message || '').trim();
-        usersNotify(detail ? `Network error: ${detail}` : 'Network error while contacting users API', 'error');
+        usersNotify(detail ? `No connection: ${detail}` : 'No connection to the NAS.', 'error');
         return null;
     }
 
@@ -96,24 +96,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
 async function loadUsers() {
     const container = document.getElementById('users-container');
-    if (container && !container.querySelector('.disk-row')) setUsersContainerMessage('Loading people...', 'users-loading');
+    if (container && !container.querySelector('.user-card')) setUsersContainerMessage('Loading users…', 'tab-loading');
 
     const [response, sharesResponse] = await Promise.all([usersApi('/users'), usersApi('/storage/shares')]);
     const data = await usersReadJson(response);
     const sharesData = sharesResponse && sharesResponse.ok ? await usersReadJson(sharesResponse) : null;
 
     if (!response) {
-        setUsersContainerMessage('Failed to load users.', 'users-error');
+        setUsersContainerMessage('Could not load the users.', 'tab-loading');
         return;
     }
 
     if (response.status === 403) {
-        setUsersContainerMessage('Access denied: Admin privileges required.', 'users-denied');
+        setUsersContainerMessage('Only the admin can see the users.', 'tab-loading');
         return;
     }
 
     if (!response.ok || !data) {
-        setUsersContainerMessage(usersApiError(response, data, 'Failed to load users.'), 'users-error');
+        setUsersContainerMessage(usersApiError(response, data, 'Could not load the users.'), 'tab-loading');
         return;
     }
 
@@ -128,18 +128,28 @@ function sharesOfUser(username, shares) {
         .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// "Can edit Documents and Photos · can read Media", in the words of the share cards.
+function usersAccessText(access, personal) {
+    const names = (role) => access.filter((a) => a.role === role && (!personal || a.name !== personal.name)).map((a) => a.name);
+    const list = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+    const edit = names('edit');
+    const read = names('read');
+    const parts = [];
+    if (edit.length) parts.push(`Can edit ${list(edit)}`);
+    if (read.length) parts.push(`${edit.length ? 'can' : 'Can'} read ${list(read)}`);
+    return parts.join(' · ');
+}
+
 function renderUsers(users, shares = []) {
     const container = document.getElementById('users-container');
     if (!container) return;
 
     if (!users.length) {
         container.innerHTML = `
-            <div class="pool-section" style="text-align: center; padding: 2.5rem 1.5rem;">
-                <div class="pool-name" style="margin-bottom: 6px;">No people yet</div>
-                <p style="color: var(--text-secondary); margin: 0 auto 16px; max-width: 460px;">
-                    Add the people in your home or team, then choose which shared folders each of them can open.
-                </p>
-                <button type="button" class="btn-primary" onclick="showCreateUserModal()">Add a person</button>
+            <div class="pool-section empty-state">
+                <div class="pool-name">No users yet</div>
+                <p>Add the people in your home or team, then choose which shared folders each of them can open.</p>
+                <button type="button" class="btn-primary" onclick="showCreateUserModal()">Add user</button>
             </div>`;
         return;
     }
@@ -150,24 +160,27 @@ function renderUsers(users, shares = []) {
         const username = String(user?.username || '').trim();
         const access = sharesOfUser(username, shares);
         const personal = shares.find((share) => share.personal_for === username);
-        const others = access.filter((a) => !personal || a.name !== personal.name);
-        const accessText = [
-            personal ? `Personal folder "${personal.name}"${personal.quota_bytes ? `: ${personal.used_bytes != null ? `${usersGb(personal.used_bytes)} of ` : 'up to '}${usersGb(personal.quota_bytes)}` : ''}` : '',
-            others.length ? `Can open ${others.map((a) => `${a.name} (${a.role})`).join(', ')}` : (personal ? '' : 'Not in any shared folder yet. Give access from the Shares tab.'),
-        ].filter(Boolean).join(' · ');
+        const others = usersAccessText(access, personal);
+        const lines = [
+            personal ? `Personal folder “${personal.name}”${personal.quota_bytes ? `: ${personal.used_bytes != null ? `${usersGb(personal.used_bytes)} of ` : 'up to '}${usersGb(personal.quota_bytes)}` : ''}` : '',
+            others || (personal ? '' : 'Not in any shared folder yet. Give access from the Shares tab.'),
+        ].filter(Boolean);
 
         const row = document.createElement('div');
-        row.className = 'disk-row user-row';
+        row.className = 'pool-card user-card';
+        row.style.cursor = 'default';
         row.dataset.user = username;
         row.innerHTML = `
-            <div class="avatar disk-row-icon">${usersEscapeHtml(username.slice(0, 1))}</div>
-            <div class="disk-row-name">${usersEscapeHtml(username)}</div>
-            ${user.system_exists === false ? '<span class="pill warn" title="The account exists in AlvaOS but not on the system. Remove and add the person again.">Account broken</span>' : ''}
-            ${user.files_ready === false && user.system_exists !== false ? '<span class="pill warn" title="Set the password once more so this person can also sign in to AlvaOS Files.">Set password for Files</span>' : ''}
-            <div class="disk-row-meta" style="font-family: inherit;">${usersEscapeHtml(accessText)}</div>
-            <div class="disk-row-actions">
+            <div class="pool-head">
+                <span class="avatar">${usersEscapeHtml(username.slice(0, 1))}</span>
+                <span class="pool-name">${usersEscapeHtml(username)}</span>
+                ${user.system_exists === false ? '<span class="pill warn" title="The account exists in AlvaOS but not on the system. Remove the user and add them again.">Account broken</span>' : ''}
+                ${user.files_ready === false && user.system_exists !== false ? '<span class="pill warn" title="Set the password once more so this user can also sign in to the Hub.">Set password again</span>' : ''}
+            </div>
+            <div class="pool-line">${lines.length ? lines.map((l) => usersEscapeHtml(l)).join('<br>') : ''}</div>
+            <div class="pool-actions">
                 <button type="button" class="btn-secondary reset-pass-btn">Change password</button>
-                <button type="button" class="btn-secondary btn-quiet delete-user-btn">Remove</button>
+                <button type="button" class="btn-danger-quiet delete-user-btn">Remove</button>
             </div>
         `;
         container.appendChild(row);
@@ -176,12 +189,10 @@ function renderUsers(users, shares = []) {
     });
 }
 
-const PERSONAL_LIMITS = [['', 'No limit'], ['10', '10 GB'], ['50', '50 GB'], ['100', '100 GB'], ['250', '250 GB'], ['500', '500 GB'], ['1000', '1 TB'], ['other', 'Other...']];
+const PERSONAL_LIMITS = [['', 'No limit'], ['10', '10 GB'], ['50', '50 GB'], ['100', '100 GB'], ['250', '250 GB'], ['500', '500 GB'], ['1000', '1 TB'], ['other', 'Other…']];
 
 function usersGb(bytes) {
-    const gb = Number(bytes || 0) / 1024 ** 3;
-    if (gb < 1) return gb === 0 ? '0 GB' : `${Math.max(1, Math.round(gb * 1024))} MB`;
-    return gb >= 1000 ? `${(gb / 1024).toFixed(gb >= 10240 ? 0 : 1)} TB` : `${gb >= 10 ? Math.round(gb) : gb.toFixed(1)} GB`;
+    return window.alvaosFormatBytes(bytes);
 }
 
 async function showCreateUserModal() {
@@ -194,10 +205,10 @@ async function showCreateUserModal() {
         pools = [];
     }
     const dlg = openDialog({
-        title: 'Add a person',
+        title: 'Add user',
         form: true,
         body: `
-            <p class="user-modal-text">They sign in with this name and password when they open a shared folder.</p>
+            <p class="user-modal-text">They sign in with this name and password to open shared folders and the Hub.</p>
             <div class="modal-row">
                 <label class="personal-field">Name
                     <input type="text" id="create-user-name-input" class="user-modal-input" placeholder="e.g. alex" autocomplete="off" />
@@ -207,19 +218,19 @@ async function showCreateUserModal() {
                     <span id="create-user-pass-error" class="user-modal-error" style="display:none;"></span></label>
             </div>
             ${pools.length ? `
-            <label class="personal-toggle"><input type="checkbox" id="personal-on" checked> A personal folder only they can open</label>
+            <label class="personal-toggle"><input type="checkbox" id="personal-on" checked> A personal folder only this user can open</label>
             <div class="personal-opts" id="personal-opts">
                 <div class="modal-row">
-                    <label class="personal-field">On pool<select id="personal-pool" class="user-modal-input"><option value="">Choose a pool...</option>${pools.map((p) => `<option value="${usersEscapeHtml(p.id)}">${usersEscapeHtml(p.name || p.id)}${p.free_bytes ? ` (${usersGb(p.free_bytes)} free)` : ''}</option>`).join('')}</select></label>
+                    <label class="personal-field">Pool<select id="personal-pool" class="user-modal-input">${pools.length === 1 ? '' : '<option value="">Choose a pool…</option>'}${pools.map((p) => `<option value="${usersEscapeHtml(p.id)}">${usersEscapeHtml(p.name || p.id)}${p.free_bytes ? ` (${usersGb(p.free_bytes)} free)` : ''}</option>`).join('')}</select></label>
                     <label class="personal-field">Space limit<select id="personal-limit" class="user-modal-input">${PERSONAL_LIMITS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
                 </div>
                 <label class="personal-field" id="personal-other-field" hidden>Limit in GB<input type="number" id="personal-other" class="user-modal-input" min="1" step="1" placeholder="e.g. 200"></label>
                 <div id="personal-error" class="user-modal-error" style="display:none;"></div>
-                <p class="user-modal-hint">The folder is called like the person. You can change the limit later under Storage › Shares.</p>
+                <p class="user-modal-hint">The folder gets the user's name. You can change the limit later on the Shares tab.</p>
             </div>` : ''}`,
         actions: `
             <button type="button" id="cancel-create-btn" class="btn-secondary" data-close>Cancel</button>
-            <button type="submit" id="confirm-create-btn" class="btn-primary">Add</button>`,
+            <button type="submit" id="confirm-create-btn" class="btn-primary">Add user</button>`,
     });
     const panel = dlg.dialog;
     dlg.form.addEventListener('submit', (event) => event.preventDefault());
@@ -259,7 +270,7 @@ async function showCreateUserModal() {
             setFieldError(panel.querySelector('#personal-error'), '');
 
             if (!username) {
-                setFieldError(nameError, 'A name is required');
+                setFieldError(nameError, 'Enter a name.');
                 return;
             }
             if (!USERNAME_PATTERN.test(username)) {
@@ -267,7 +278,7 @@ async function showCreateUserModal() {
                 return;
             }
             if (!password || password.length < 8) {
-                setFieldError(passError, 'Password must be at least 8 characters');
+                setFieldError(passError, 'Use at least 8 characters.');
                 return;
             }
             const personal = personalChoice();
@@ -282,8 +293,8 @@ async function showCreateUserModal() {
             }
 
             confirmBtn.disabled = true;
-            if (!confirmBtn.dataset.defaultLabel) confirmBtn.dataset.defaultLabel = confirmBtn.textContent || 'Create';
-            confirmBtn.textContent = 'Creating...';
+            if (!confirmBtn.dataset.defaultLabel) confirmBtn.dataset.defaultLabel = confirmBtn.textContent || 'Add user';
+            confirmBtn.textContent = 'Adding…';
             const created = await createUser(username, password, personal);
             confirmBtn.disabled = false;
             confirmBtn.textContent = confirmBtn.dataset.defaultLabel;
@@ -302,11 +313,11 @@ async function createUser(username, password, personal = null) {
 
     if (!response) return false;
     if (!response.ok) {
-        usersNotify(usersApiError(response, result, 'Failed to create user', 'Permission denied: Only admins can create users.'), 'error');
+        usersNotify(usersApiError(response, result, 'The user could not be added.', 'Only the admin can add users.'), 'error');
         return false;
     }
 
-    usersNotify(result?.message || 'User created', 'success');
+    usersNotify(result?.message || 'User added.', 'success');
     if (result?.warning) usersNotify(result.warning, 'warning');
     await loadUsers();
     return true;
@@ -314,7 +325,7 @@ async function createUser(username, password, personal = null) {
 
 async function deleteUser(username, row, access = []) {
     const loses = access.length ? ` They lose access to ${access.map((a) => a.name).join(', ')}.` : '';
-    const ok = await usersConfirm(`Remove ${username}?\n\n${username} can no longer open shared folders.${loses} Files in the shares are not deleted.`);
+    const ok = await usersConfirm(`Remove ${username}?\n\n${username} can no longer open shared folders.${loses} Files in the shares are not deleted.`, { confirmLabel: `Remove ${username}`, danger: true });
     if (!ok) return;
 
     setUserRowBusy(row, true);
@@ -327,11 +338,11 @@ async function deleteUser(username, row, access = []) {
 
     if (!response) return;
     if (!response.ok) {
-        usersNotify(usersApiError(response, result, 'Failed to delete user', 'Permission denied: Only admins can delete users.'), 'error');
+        usersNotify(usersApiError(response, result, 'The user could not be removed.', 'Only the admin can remove users.'), 'error');
         return;
     }
 
-    usersNotify(result?.message || 'User deleted', 'success');
+    usersNotify(result?.message || 'User removed.', 'success');
     await loadUsers();
 }
 
@@ -363,7 +374,7 @@ function showPasswordResetModal(username, row) {
         confirmBtn.addEventListener('click', async () => {
             const newPassword = String(passwordInput?.value || '');
             if (newPassword.length < 8) {
-                passError.textContent = 'Password must be at least 8 characters';
+                passError.textContent = 'Use at least 8 characters.';
                 passError.style.display = 'block';
                 return;
             }
@@ -371,8 +382,8 @@ function showPasswordResetModal(username, row) {
             passError.style.display = 'none';
 
             confirmBtn.disabled = true;
-            if (!confirmBtn.dataset.defaultLabel) confirmBtn.dataset.defaultLabel = confirmBtn.textContent || 'Update';
-            confirmBtn.textContent = 'Updating...';
+            if (!confirmBtn.dataset.defaultLabel) confirmBtn.dataset.defaultLabel = confirmBtn.textContent || 'Change password';
+            confirmBtn.textContent = 'Saving…';
             const updated = await updateUserPassword(username, newPassword, row);
             confirmBtn.disabled = false;
             confirmBtn.textContent = confirmBtn.dataset.defaultLabel;
@@ -393,11 +404,11 @@ async function updateUserPassword(username, password, row) {
 
     if (!response) return false;
     if (!response.ok) {
-        usersNotify(usersApiError(response, result, 'Failed to update password', 'Permission denied: Only admins can reset passwords.'), 'error');
+        usersNotify(usersApiError(response, result, 'The password was not changed.', 'Only the admin can change passwords.'), 'error');
         return false;
     }
 
-    usersNotify(`Password for ${username} changed. It works for the shared folders and AlvaOS Files.`, 'success');
+    usersNotify(`Password for ${username} changed. It works for the shared folders and the Hub.`, 'success');
     loadUsers();
     return true;
 }

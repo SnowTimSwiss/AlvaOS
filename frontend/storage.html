@@ -9,39 +9,6 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="notifications.css">
     <style>
-        .tab-nav {
-            display: flex;
-            gap: 8px;
-            margin-bottom: 24px;
-            padding-bottom: 12px;
-            border-bottom: 1px solid var(--border-default);
-            flex-wrap: wrap;
-        }
-
-        .tab-btn {
-            background: transparent;
-            border: none;
-            padding: 8px 16px;
-            color: var(--text-secondary);
-            cursor: pointer;
-            font-size: 0.95rem;
-            font-weight: 500;
-            border-radius: var(--radius-default);
-            transition: all 0.2s;
-        }
-
-        .tab-btn:hover {
-            background: var(--bg-hover);
-            color: var(--text-primary);
-        }
-
-        .tab-btn.active {
-            background: var(--bg-hover);
-            color: var(--text-primary);
-            border-bottom: 2px solid var(--accent-primary);
-            border-radius: 4px 4px 0 0;
-        }
-
         .tab-content {
             display: none;
         }
@@ -63,69 +30,143 @@
             }
         }
 
-        @media (max-width: 760px) {
-            .tab-nav {
-                flex-wrap: nowrap;
-                overflow-x: auto;
-                padding-bottom: 6px;
-            }
 
-            .tab-btn {
-                white-space: nowrap;
-            }
-        }
-
-        .user-row {
-            grid-column: 1 / -1;
-            margin-bottom: 12px;
-        }
-
-        .user-row:last-child {
-            margin-bottom: 0;
-        }
-
-        .user-row.is-busy {
-            opacity: 0.7;
-        }
-
-        .user-row-main {
+        .tab-head {
             display: flex;
-            align-items: center;
             justify-content: space-between;
-            gap: 16px;
-            flex-wrap: wrap;
-        }
-
-        .user-row-name {
-            font-weight: 600;
-            font-size: 1.05rem;
-        }
-
-        .user-row-state {
-            color: var(--text-secondary);
-            font-size: 0.85rem;
-            margin-top: 2px;
-        }
-
-        .user-row-created {
-            font-size: 0.75rem;
-            color: var(--text-secondary);
-            opacity: 0.7;
-        }
-
-        .user-row-actions {
-            display: flex;
             align-items: center;
             gap: 12px;
-            flex-wrap: wrap;
+            margin-bottom: 12px;
+        }
+        .tab-intro {
+            color: var(--text-secondary);
+            font-size: 0.9rem;
+            max-width: 68ch;
+            margin: 0 0 16px;
+        }
+        .tab-loading {
+            grid-column: 1 / -1;
+            padding: 2rem;
+            text-align: center;
+            color: var(--text-secondary);
+        }
+        .empty-state {
+            grid-column: 1 / -1;
+            text-align: center;
+            padding: 2.5rem 1.5rem;
+        }
+        .empty-state p {
+            color: var(--text-secondary);
+            margin: 6px auto 16px;
+            max-width: 460px;
         }
 
-        .user-delete-btn {
-            border-color: var(--accent-danger);
-            color: var(--accent-danger);
+        .user-card.is-busy {
+            opacity: 0.7;
+        }
+        .user-card .pool-head .avatar {
+            width: 36px;
+            height: 36px;
+        }
+        .user-card .pool-head .pill {
+            margin-left: auto;
         }
 
+        /* "⋯" menu: the rare actions of a card */
+        .more-menu {
+            position: relative;
+            margin-left: auto;
+        }
+        .more-menu > summary {
+            list-style: none;
+            cursor: pointer;
+            padding: 6px 10px;
+            border-radius: var(--radius-default);
+            color: var(--text-secondary);
+            line-height: 1;
+            font-size: 1.1rem;
+            user-select: none;
+        }
+        .more-menu > summary::-webkit-details-marker { display: none; }
+        .more-menu > summary:hover,
+        .more-menu[open] > summary {
+            background: var(--bg-hover);
+            color: var(--text-primary);
+        }
+        .more-menu-list {
+            position: absolute;
+            right: 0;
+            bottom: calc(100% + 4px);
+            z-index: 20;
+            min-width: 200px;
+            display: flex;
+            flex-direction: column;
+            padding: 4px;
+            background: var(--bg-raised);
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-default);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+        }
+        .more-menu-list button {
+            background: none;
+            border: none;
+            text-align: left;
+            color: var(--text-primary);
+            font: inherit;
+            font-size: 0.9rem;
+            padding: 8px 10px;
+            border-radius: var(--radius-default);
+            cursor: pointer;
+        }
+        .more-menu-list button:hover { background: var(--bg-hover); }
+        .more-menu-list button.danger { color: var(--accent-danger); }
 
+        /* Create pool: choose by outcome */
+        .layout-cards {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .layout-card {
+            display: grid;
+            grid-template-columns: auto 1fr auto;
+            align-items: center;
+            gap: 12px;
+            padding: 12px 14px;
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-default);
+            background: var(--bg-card);
+            cursor: pointer;
+        }
+        .layout-card:hover { border-color: var(--border-hover); }
+        .layout-card:has(input:checked) {
+            border-color: var(--accent-primary);
+            background: var(--accent-primary-soft);
+        }
+        .layout-card input { width: auto; margin: 0; accent-color: var(--accent-primary); }
+        .layout-card strong { display: block; font-size: 0.92rem; }
+        .layout-card small { display: block; color: var(--text-secondary); font-size: 0.8rem; margin-top: 2px; }
+        .layout-card .layout-meta { text-align: right; font-size: 0.85rem; white-space: nowrap; }
+        .layout-card .layout-meta strong { font-size: 1rem; }
+        .layout-card .layout-meta span { display: block; color: var(--text-secondary); font-size: 0.78rem; }
+        .layout-more { margin-top: 10px; }
+        .layout-more > summary { cursor: pointer; font-size: 0.85rem; color: var(--text-secondary); padding: 4px 0; }
+        .layout-more .layout-cards { margin-top: 8px; }
+        .layout-warn { color: var(--accent-warning); font-size: 0.8rem; margin-top: 6px; }
+        @media (max-width: 520px) {
+            .layout-card { grid-template-columns: auto 1fr; }
+            .layout-card .layout-meta { grid-column: 2; text-align: left; white-space: normal; }
+        }
+
+        .folder-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 0;
+        }
+        .folder-row + .folder-row { border-top: 1px solid var(--border-subtle); }
+        .folder-row .folder-name { font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+        .folder-row .folder-size { color: var(--text-secondary); font-size: 0.85rem; white-space: nowrap; }
 
         .user-modal-text {
             color: var(--text-secondary);
@@ -183,15 +224,6 @@
         }
 
 
-        @media (max-width: 760px) {
-            .user-row-actions {
-                width: 100%;
-            }
-
-            .user-row-actions .btn-secondary {
-                width: 100%;
-            }
-        }
         .share-limit-bar {
             height: 6px;
             border-radius: 3px;
@@ -211,6 +243,9 @@
             color: var(--text-secondary);
             margin-top: -6px;
         }
+        .share-card .address-box { margin-top: auto; }
+        .pool-actions > .btn-quiet:first-child,
+        .disk-row-actions > .btn-quiet:first-child { margin-left: -12px; }
         .address-box {
             display: flex;
             align-items: center;
@@ -420,8 +455,7 @@
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            font-family: var(--font-mono);
-            font-size: 0.78rem;
+            font-size: 0.8rem;
             color: var(--text-secondary);
             border: 1px solid var(--border-default);
             border-radius: 999px;
@@ -519,10 +553,16 @@
         .space-row.snap .space-bar span { background: var(--text-tertiary); }
         .space-sub { font-size: 0.8rem; color: var(--text-secondary); margin-top: 4px; line-height: 1.4; }
         .space-more { margin-top: 8px; }
-        .space-more summary { cursor: pointer; font-size: 0.85rem; color: var(--accent-primary); font-weight: 600; }
+        .space-more summary { cursor: pointer; font-size: 0.85rem; color: var(--text-secondary); list-style: none; display: inline-flex; align-items: center; gap: 6px; }
+        .space-more summary::-webkit-details-marker { display: none; }
+        .space-more summary::before { content: '›'; display: inline-block; transition: transform 0.15s; font-size: 1rem; line-height: 1; }
+        .space-more[open] summary::before { transform: rotate(90deg); }
+        .space-row.other .space-bar span { background: var(--text-tertiary); opacity: 0.6; }
+        .btn-link { background: none; border: none; padding: 0; font: inherit; color: var(--accent-primary); cursor: pointer; }
+        .btn-link:hover { text-decoration: underline; }
         .space-snap { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; padding: 6px 0; font-size: 0.85rem; }
         .space-snap .btn-secondary { padding: 0.3rem 0.65rem; font-size: 0.8rem; }
-        .space-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 0.8rem; color: var(--text-tertiary); }
+        .space-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 10px; font-size: 0.8rem; color: var(--text-tertiary); }
         @media (max-width: 520px) {
             .space-snap { grid-template-columns: 1fr auto; }
             .space-snap .btn-secondary { grid-column: 1 / -1; }
@@ -561,11 +601,9 @@
             margin-bottom: 16px;
         }
         .pool-section h3 {
-            font-size: 0.8rem;
+            font-size: 1rem;
             font-weight: 600;
-            color: var(--text-secondary);
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
+            color: var(--text-primary);
             margin: 0 0 14px;
             display: flex;
             align-items: center;
@@ -653,7 +691,7 @@
                 margin-left: 0;
                 width: 100%;
             }
-            .pool-actions button {
+            .pool-actions button:not(.btn-quiet) {
                 flex: 1 1 auto;
             }
             .usage-stats .v {
@@ -664,11 +702,9 @@
             margin-bottom: 24px;
         }
         .disk-group-title {
-            font-size: 0.8rem;
+            font-size: 1rem;
             font-weight: 600;
-            color: var(--text-secondary);
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
+            color: var(--text-primary);
             margin: 0 0 10px;
         }
         .disk-group-hint {
@@ -720,7 +756,6 @@
             grid-row: 2;
             font-size: 0.8rem;
             color: var(--text-secondary);
-            font-family: var(--font-mono);
             overflow-wrap: anywhere;
         }
         .disk-row-usage {
@@ -747,15 +782,6 @@
             border-color: var(--accent-danger);
             color: var(--accent-danger);
         }
-        .btn-quiet {
-            background: transparent;
-            border-color: transparent;
-            color: var(--text-secondary);
-        }
-        .btn-quiet:hover {
-            color: var(--text-primary);
-            border-color: var(--border-default);
-        }
         @media (max-width: 760px) {
             .disk-row {
                 padding: 12px;
@@ -765,11 +791,11 @@
             .disk-row-actions {
                 grid-column: 1 / -1;
             }
-            .disk-row-actions button {
+            .disk-row-actions button:not(.btn-quiet):not(.btn-danger-quiet) {
                 flex: 1 1 auto;
             }
         }
-        .disk-pick { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
+        .disk-pick { display: flex; flex-direction: column; gap: 8px; }
         .subvol-new { display: flex; gap: 8px; margin-bottom: 14px; }
         .subvol-new input { flex: 1; min-width: 0; }
         .subvol-list { display: grid; gap: 8px; }
@@ -780,7 +806,7 @@
         .smart-loading { margin: 0; }
         .smart-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
         .smart-tiles > div { background: var(--bg-primary); padding: 12px; border-radius: 6px; text-align: center; display: grid; gap: 2px; }
-        .smart-tiles span { font-size: 0.75rem; color: var(--text-secondary); text-transform: uppercase; }
+        .smart-tiles span { font-size: 0.8rem; color: var(--text-secondary); }
         .smart-tiles strong { font-size: 1.2rem; color: var(--text-primary); }
         .smart-note { margin: 0; padding: 14px 16px; background: var(--bg-primary); border-radius: 6px; color: var(--text-secondary); }
         .smart-note.warn { border-left: 4px solid var(--accent-warning); }
@@ -855,14 +881,13 @@
 
         <main class="content-scroll" id="main-content" tabindex="-1">
             <div id="update-banner-slot"></div>
-            <div style="margin-bottom: 24px;">
-                <h1 style="font-size: 1.5rem; font-weight: 600; margin-bottom: 4px;">Storage Management</h1>
-                <p style="color: var(--text-secondary); font-size: 0.95rem;">Pools hold your data, disks make up pools,
-                    and shares make folders reachable on your network.</p>
-            </div>
+            <header class="page-head">
+                <h1>Storage</h1>
+                <p>Your disks, the pools they form, the shared folders on them and the users who can open them.</p>
+            </header>
 
-            <!-- Tab Navigation (ID preserved for potential logic, usually class based) -->
-            <div class="tab-nav">
+            <!-- Tab Navigation -->
+            <div class="tab-bar tab-nav">
                 <button class="tab-btn active" data-tab="pools"><i data-lucide="database" aria-hidden="true"></i> Pools</button>
                 <button class="tab-btn" data-tab="disks"><i data-lucide="disc" aria-hidden="true"></i> Disks</button>
                 <button class="tab-btn" data-tab="shares"><i data-lucide="network" aria-hidden="true"></i> Shares</button>
@@ -872,66 +897,50 @@
             <!-- Pools Tab -->
             <div class="tab-content active" id="tab-pools">
                 <div id="pools-overview">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-                        <h2
-                            style="font-size: 1.1rem; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.03em;">
-                            Storage Pools</h2>
-                        <button id="create-pool-btn" class="btn-primary" style="padding: 4px 10px; font-size: 0.85rem;"><i data-lucide="plus" aria-hidden="true"></i>
-                            Create Pool</button>
+                    <div class="tab-head">
+                        <h2 class="section-heading">Pools</h2>
+                        <button id="create-pool-btn" class="btn-primary"><i data-lucide="plus" aria-hidden="true"></i> Create pool</button>
                     </div>
                     <div id="pools-container" class="pool-grid">
-                        <div style="padding: 2rem; text-align:center; color: var(--text-secondary);">Loading pools...</div>
+                        <div class="tab-loading">Loading pools…</div>
                     </div>
+                    <div id="pools-available"></div>
                 </div>
                 <div id="pool-detail" hidden></div>
             </div>
             <!-- Disks Tab -->
             <div class="tab-content" id="tab-disks">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-                    <h2
-                        style="font-size: 1.1rem; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.03em;">
-                        Disks</h2>
-                    <button id="refresh-disks-btn" class="btn-secondary"
-                        style="padding: 4px 10px; font-size: 0.85rem;"><i data-lucide="refresh-cw" aria-hidden="true"></i> Refresh</button>
-                </div>
                 <div id="disks-container">
-                    <div style="padding: 2rem; text-align:center; color: var(--text-secondary);">
-                        Loading disks...</div>
+                    <div class="tab-loading">Loading disks…</div>
                 </div>
             </div>
 
             <!-- Shares Tab -->
             <div class="tab-content" id="tab-shares">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 12px;">
-                    <h2
-                        style="font-size: 1.1rem; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.03em;">
-                        Shared folders</h2>
-                    <button id="create-share-btn" class="btn-primary" style="padding: 4px 10px; font-size: 0.85rem;"><i data-lucide="plus" aria-hidden="true"></i>
-                        Share a folder</button>
+                <div class="tab-head">
+                    <h2 class="section-heading">Shared folders</h2>
+                    <button id="create-share-btn" class="btn-primary"><i data-lucide="plus" aria-hidden="true"></i> Add share</button>
                 </div>
-                <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 16px;">
-                    Folders that computers and phones on your network can open, like a drive.
+                <p class="tab-intro">
+                    Each share is a folder that computers and phones on your network can open, like a drive.
                 </p>
                 <div id="shares-container" class="pool-grid">
-                    <div style="padding: 2rem; text-align:center; color: var(--text-secondary);">Loading shares...</div>
+                    <div class="tab-loading">Loading shares…</div>
                 </div>
             </div>
 
             <!-- Users Tab -->
             <div class="tab-content" id="tab-users">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 12px;">
-                    <h2
-                        style="font-size: 1.1rem; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.03em;">
-                        People</h2>
-                    <button id="create-user-btn" class="btn-primary" style="padding: 4px 10px; font-size: 0.85rem;"><i data-lucide="plus" aria-hidden="true"></i>
-                        Add a person</button>
+                <div class="tab-head">
+                    <h2 class="section-heading">Users</h2>
+                    <button id="create-user-btn" class="btn-primary"><i data-lucide="plus" aria-hidden="true"></i> Add user</button>
                 </div>
-                <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 16px;">
-                    Everyone who opens shared folders signs in with a name and password from this list.
-                    These accounts cannot sign in to AlvaOS itself or log in over SSH.
+                <p class="tab-intro">
+                    Everyone who uses this NAS. They sign in with their name and password to open shared folders and the Hub.
+                    They can't change NAS settings.
                 </p>
-                <div id="users-container">
-                    <div style="padding: 2rem; text-align:center; color: var(--text-secondary);">Loading people...</div>
+                <div id="users-container" class="pool-grid">
+                    <div class="tab-loading">Loading users…</div>
                 </div>
             </div>
 

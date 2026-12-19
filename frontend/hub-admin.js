@@ -4,16 +4,16 @@
 (function () {
     const $ = (id) => document.getElementById(id);
     const esc = window.escapeHtml || ((v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
-    const appUrl = (port) => `${window.location.protocol}//${window.location.hostname}:${port}/`;
+    const appUrl = (port) => `${window.location.protocol}//${(window.alvaosNasHost ? window.alvaosNasHost() : window.location.hostname)}:${port}/`;
     const svg = (name) => (window.alvaIcon ? window.alvaIcon(name, '', 'aria-hidden="true"') : '');
     let state = null;
 
-    // "Everyone | Only some people", and the people as chips to switch on and off.
+    // One quiet select per app: "Everyone" or "Only some people"; the people appear as chips below.
     const seg = (attr, id, some, name, noPeople) => `
-        <div class="seg" role="group" aria-label="Who sees ${esc(name)}">
-            <button type="button" ${attr}="${esc(id)}" data-v="all" aria-pressed="${!some}">Everyone</button>
-            <button type="button" ${attr}="${esc(id)}" data-v="some" aria-pressed="${some}"${noPeople ? ' disabled' : ''}>Only some people</button>
-        </div>`;
+        <select class="hub-who-select" ${attr}="${esc(id)}" aria-label="Who sees ${esc(name)}">
+            <option value="all"${some ? '' : ' selected'}>Everyone</option>
+            <option value="some"${some ? ' selected' : ''}${noPeople ? ' disabled' : ''}>Only some people</option>
+        </select>`;
     const chip = (attr, id, person, on) => `
         <label class="chip"><input type="checkbox" ${attr}="${esc(id)}" value="${esc(person)}"${on ? ' checked' : ''}><span class="chip-av" aria-hidden="true">${esc(person.charAt(0).toUpperCase())}</span>${esc(person)}</label>`;
 
@@ -29,13 +29,18 @@
         if (state.enabled) {
             const url = appUrl(window.location.protocol === 'https:' ? (state.https_port || 9443) : state.port);
             actions.innerHTML = `
+                <span class="fl-addr-box"><span class="fl-addr">${esc(url.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</span>
+                    <button type="button" class="btn-secondary btn-quiet" id="fl-copy" aria-label="Copy the Hub address">Copy</button></span>
                 <a class="btn-primary" href="${esc(url)}" target="_blank" rel="noopener">Open the Hub</a>
-                <span class="fl-addr">${esc(url.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</span>
-                <button type="button" class="btn-secondary btn-quiet" id="fl-turn-off">Turn off</button>
+                <button type="button" class="btn-secondary btn-quiet" id="fl-turn-off">Turn off the Hub</button>
                 ${state.running ? '' : '<span class="fl-addr" id="fl-starting">Starting…</span>'}`;
             $('fl-turn-off').onclick = () => turn(false);
+            $('fl-copy').onclick = async () => {
+                try { await navigator.clipboard.writeText(url); window.showToast('Address copied.', 'success'); }
+                catch (e) { window.showToast('Could not copy. Select the address and copy it.', 'info'); }
+            };
         } else {
-            actions.innerHTML = `<button type="button" class="btn-primary" id="fl-turn-on">Turn on</button><span class="fl-addr">Opens port ${esc(state.port)} on this NAS.</span>`;
+            actions.innerHTML = `<button type="button" class="btn-primary" id="fl-turn-on">Turn on the Hub</button><span class="fl-addr">Opens port ${esc(state.port)} on this NAS.</span>`;
             $('fl-turn-on').onclick = () => turn(true);
         }
         const waiting = state.people_without_password || [];
@@ -46,19 +51,17 @@
         watchStart();
     }
 
-    function whoHtml(app) {
+    // Compact: the select goes next to the toggle, the chosen people below.
+    function whoSelect(app) {
         if (!app.enabled) return '';
-        const some = Array.isArray(app.people);
-        const people = state.people || [];
-        return `
-            <div class="hub-who">
-                <span class="hub-who-label">Who sees it</span>
-                ${seg('data-who', app.id, some, app.name, !people.length)}
-                ${some ? `<div class="hub-people chips" role="group" aria-label="People who see ${esc(app.name)}">${people.map((p) => chip('data-person', app.id, p, app.people.includes(p))).join('')}</div>` : ''}
-            </div>`;
+        return seg('data-who', app.id, Array.isArray(app.people), app.name, !(state.people || []).length);
+    }
+    function whoChips(app) {
+        if (!app.enabled || !Array.isArray(app.people)) return '';
+        return `<div class="hub-people chips" role="group" aria-label="People who see ${esc(app.name)}">${(state.people || []).map((p) => chip('data-person', app.id, p, app.people.includes(p))).join('')}</div>`;
     }
 
-    // Chat: the AI services it talks to (Settings › AI), which models it
+    // Chat: the AI services it talks to (Settings › Assistant), which models it
     // offers (all, only some, all but some; whole services or single models),
     // the same for single people on top, and how long unused chats stay.
     let chatWho = '';      // '' = everyone, else a person
@@ -85,7 +88,7 @@
             return `<div class="hub-chat hub-chat-setup"><div>${services.length
                 ? 'The AI services have no models Chat can use yet, or need a key.'
                 : 'Chat needs an AI service first: Ollama at home (free, stays in your house), or a service with a key.'}</div>
-                <div class="hub-form"><a class="btn-primary" href="system.html#assistant">${services.length ? 'Configure AI' : 'Set up an AI service'}</a></div></div>`;
+                <div class="hub-form"><a class="btn-secondary" href="system.html#assistant">${services.length ? 'Open AI settings' : 'Set up an AI service'}</a></div></div>`;
         }
         const all = chatModels();
         const rule = chatDraft || savedRule(app) || { mode: chatWho ? 'same' : 'all', items: [] };
@@ -107,7 +110,7 @@
         return `
             <div class="hub-chat">
                 <div class="hub-chat-head"><span>${services.length} AI service${services.length === 1 ? '' : 's'} with ${all.length} model${all.length === 1 ? '' : 's'}. Keys stay on the NAS.</span>
-                    <a class="btn-secondary" href="system.html#assistant">Configure AI</a></div>
+                    <a class="btn-secondary" href="system.html#assistant">Open AI settings</a></div>
                 <div class="hub-models">
                     <div class="hub-form">
                         <label>Models for
@@ -136,7 +139,7 @@
     }
     function searchHtml(app) {
         if (!(state.chat_service || {}).search) {
-            return '<div>Web search is off: turn it on in <a href="system.html#assistant">Settings › AI</a> (DuckDuckGo, nothing to install).</div>';
+            return '<div>Web search is off: turn it on in <a href="system.html#assistant">Settings › Assistant</a> (DuckDuckGo, nothing to install).</div>';
         }
         const some = Array.isArray(app.search_people);
         const people = Array.isArray(app.people) ? app.people : (state.people || []);
@@ -207,14 +210,14 @@
                <div class="hub-people chips">${people.map((p) => `<span class="chip"><span class="chip-av" aria-hidden="true">${esc(p.charAt(0).toUpperCase())}</span>${esc(p)}</span>`).join('')}</div>
                <a class="btn-secondary" href="storage.html#users">Manage people</a>`
             : `<span>Nobody can sign in to the Hub yet. Everyone has their own name and password.</span>
-               <a class="btn-primary" href="storage.html#users" style="margin-left:auto;text-decoration:none">Add people</a>`;
+               <a class="btn-primary" href="storage.html#users" style="margin-left:auto;text-decoration:none">Add a person</a>`;
     }
 
     // Office: AlvaOS installs the editor (EuroOffice) by itself when it is turned on; the row says how far it is.
     function officeInner() {
         const o = state.office || { state: 'off' };
         if (o.state === 'ready') return `<span class="hub-office-ok">${svg('circle-check')} The editor is ready: documents, spreadsheets and presentations open in Files.</span>`;
-        if (o.state === 'error') return `<div class="hub-st-note" style="margin:0">${esc(o.message)}</div><div class="hub-form"><button type="button" class="btn-primary" id="office-retry">Try again</button></div>`;
+        if (o.state === 'error') return `<div class="hub-st-note" style="margin:0">${esc(o.message)}</div><div class="hub-form"><button type="button" class="btn-secondary" id="office-retry">Try again</button></div>`;
         if (o.state === 'installing' || o.state === 'starting' || o.state === 'missing') {
             const part = o.state === 'missing' ? 0 : Math.max(5, Math.min(100, o.progress || 0));
             return `<div class="hub-office-wait"><div class="hub-office-text">${esc(o.message || 'Getting the editor ready…')}</div>
@@ -251,19 +254,25 @@
                 <div>
                     <strong>${esc(app.name)}</strong>
                     <div class="hub-desc">${esc(app.description)}</div>
-                    ${app.needs.length ? `<div class="hub-needs">Part of ${esc(app.needs.map((n) => names[n] || n).join(', '))}: only there while that is on.</div>` : ''}
-                    ${whoHtml(app)}
-                    ${app.models_choice && app.enabled ? modelsHtml(app) : ''}
-                    ${app.id === 'office' && app.enabled ? `<div class="hub-office" id="hub-office">${officeInner()}</div>` : ''}
+                    ${app.needs.length ? `<div class="hub-needs">Needs ${esc(app.needs.map((n) => names[n] || n).join(', '))} to be on.</div>` : ''}
+                    ${app.id === 'chat' && !app.enabled && !(state.chat_service || {}).ready ? '<div class="hub-needs">Needs an AI service first. <a href="system.html#assistant">Set one up in Settings</a>.</div>' : ''}
                 </div>
-                <label class="toggle" title="${app.enabled ? 'On' : 'Off'}"><input type="checkbox" data-app="${esc(app.id)}"${app.enabled ? ' checked' : ''} aria-label="${esc(app.name)} in the Hub"><span class="toggle-slider"></span></label>
+                <div class="hub-ctl">
+                    ${whoSelect(app)}
+                    <label class="toggle" title="${app.enabled ? 'On' : 'Off'}"><input type="checkbox" data-app="${esc(app.id)}"${app.enabled ? ' checked' : ''}${app.id === 'chat' && !app.enabled && !(state.chat_service || {}).ready ? ' disabled' : ''} aria-label="${esc(app.name)} in the Hub"><span class="toggle-slider"></span></label>
+                </div>
+                ${app.enabled && (Array.isArray(app.people) || app.models_choice || app.id === 'office') ? `<div class="hub-sub">
+                    ${whoChips(app)}
+                    ${app.models_choice ? modelsHtml(app) : ''}
+                    ${app.id === 'office' ? `<div class="hub-office" id="hub-office">${officeInner()}</div>` : ''}
+                </div>` : ''}
             </div>`).join('');
         document.querySelectorAll('[data-app]').forEach((box) => box.addEventListener('change', () =>
             change(box.dataset.app, { enabled: box.checked }, `${names[box.dataset.app]} is ${box.checked ? 'on' : 'off'} in the Hub.${
                 box.checked && box.dataset.app === 'chat' && !(state.chat_service || {}).ready ? ' Next: set up an AI service below.' : ''}`)));
-        document.querySelectorAll('[data-who]').forEach((btn) => btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-who]').forEach((btn) => btn.addEventListener('change', () => {
             const id = btn.dataset.who;
-            const all = btn.dataset.v === 'all';
+            const all = btn.value === 'all';
             if (all === !Array.isArray(((state.apps || []).find((a) => a.id === id) || {}).people)) return;
             // "Only some people" starts with everyone on; the admin then switches people off.
             change(id, { people: all ? null : [...(state.people || [])] },
@@ -304,37 +313,35 @@
                 <span class="hub-app-ic hub-letter" aria-hidden="true">${esc(app.name.charAt(0).toUpperCase())}</span>
                 <div>
                     <strong>${esc(app.name)}</strong>
-                    <div class="hub-desc">Opens ${esc(window.location.hostname)}:${esc(app.port)}${esc(app.path === '/' ? '' : app.path)} in a new tab, with its own sign-in.</div>
-                    ${app.shown ? `<div class="hub-who">
-                        <span class="hub-who-label">Opens in</span>
-                        <div class="seg" role="group" aria-label="Where ${esc(app.name)} opens">
-                            <button type="button" data-store-open="${esc(app.id)}" data-v="window" aria-pressed="${!!app.embed}">The Hub's window</button>
-                            <button type="button" data-store-open="${esc(app.id)}" data-v="tab" aria-pressed="${!app.embed}">A new tab</button>
-                        </div>
-                        ${app.embed ? '<span class="hub-st-note" style="margin:0">Shown inside the Hub, also away from home and in the AlvaOS apps. Some apps do not like to be shown inside another page: then use a new tab.</span>' : ''}
-                    </div>
-                    <div class="hub-who">
-                        <span class="hub-who-label">Who sees it</span>
-                        ${seg('data-store-who', app.id, some, app.name, !people.length)}
-                        ${some ? `<div class="hub-people chips" role="group" aria-label="People who see ${esc(app.name)}">${people.map((p) => chip('data-store-person', app.id, p, app.people.includes(p))).join('')}</div>` : ''}
-                    </div>` : ''}
+                    <div class="hub-desc">Opens ${esc((window.alvaosNasHost ? window.alvaosNasHost() : window.location.hostname))}:${esc(app.port)}${esc(app.path === '/' ? '' : app.path)} in a new tab, with its own sign-in.</div>
                 </div>
+                <div class="hub-ctl">
+                    ${app.shown ? `<select class="hub-who-select" data-store-open="${esc(app.id)}" aria-label="Where ${esc(app.name)} opens">
+                            <option value="window"${app.embed ? ' selected' : ''}>In the Hub's window</option>
+                            <option value="tab"${app.embed ? '' : ' selected'}>In a new tab</option>
+                        </select>
+                        ${seg('data-store-who', app.id, some, app.name, !people.length)}` : ''}
                 <label class="toggle" title="${app.shown ? 'Shown' : 'Not shown'}"><input type="checkbox" data-store="${esc(app.id)}"${app.shown ? ' checked' : ''} aria-label="${esc(app.name)} in the Hub"><span class="toggle-slider"></span></label>
+                </div>
+                ${app.shown && (some || app.embed) ? `<div class="hub-sub">
+                    ${some ? `<div class="hub-people chips" role="group" aria-label="People who see ${esc(app.name)}">${people.map((p) => chip('data-store-person', app.id, p, app.people.includes(p))).join('')}</div>` : ''}
+                    ${app.embed ? '<p class="hub-st-note" style="margin:6px 0 0">Shown inside the Hub, also away from home. Some apps do not work inside another page: then use a new tab.</p>' : ''}
+                </div>` : ''}
             </div>`;
         }).join('');
         const names = Object.fromEntries(apps.map((a) => [a.id, a.name]));
         const changeStore = (id, body, message) => post({ store: { [id]: body } }, message);
         box.querySelectorAll('[data-store]').forEach((b) => b.addEventListener('change', () =>
             changeStore(b.dataset.store, { shown: b.checked }, `${names[b.dataset.store]} is ${b.checked ? 'now' : 'no longer'} a tile in the Hub.`)));
-        box.querySelectorAll('[data-store-open]').forEach((btn) => btn.addEventListener('click', () => {
+        box.querySelectorAll('[data-store-open]').forEach((btn) => btn.addEventListener('change', () => {
             const id = btn.dataset.storeOpen;
-            const window_ = btn.dataset.v === 'window';
+            const window_ = btn.value === 'window';
             if (window_ === !!(apps.find((a) => a.id === id) || {}).embed) return;
             changeStore(id, { embed: window_ }, window_ ? `${names[id]} opens in the Hub's window.` : `${names[id]} opens in a new tab.`);
         }));
-        box.querySelectorAll('[data-store-who]').forEach((btn) => btn.addEventListener('click', () => {
+        box.querySelectorAll('[data-store-who]').forEach((btn) => btn.addEventListener('change', () => {
             const id = btn.dataset.storeWho;
-            const all = btn.dataset.v === 'all';
+            const all = btn.value === 'all';
             if (all === !Array.isArray((apps.find((a) => a.id === id) || {}).people)) return;
             changeStore(id, { people: all ? null : [...people] },
                 all ? `Everyone sees ${names[id]}.` : `Switch off who should not see ${names[id]}.`);
@@ -392,7 +399,7 @@
             : '<p class="hub-st-note">Set up storage first: Storage › Pools.</p>';
         return row('personal', 'users', 'Personal folders',
             `${esc(list(missing))} ${missing.length === 1 ? 'has' : 'have'} none yet, so ${esc(list((state.apps || []).filter((a) => a.enabled && a.personal).map((a) => a.name)))} cannot keep their things.`, body,
-            { tone: 'warn', action: pools.length ? '<button type="button" class="btn-primary hub-st-act" id="hub-pf-make">Make them</button>' : '' });
+            { tone: 'warn', action: pools.length ? '<button type="button" class="btn-primary hub-st-act" id="hub-pf-make">Create folders</button>' : '' });
     }
 
     function librariesRow(apps) {
@@ -407,7 +414,7 @@
                 <p class="hub-st-note">Everyone sees ${esc(what[0])} in ${esc(app.name)}, if they may open the folder${app.id === 'calendar' || app.id === 'contacts' ? ', and changes it if they may change the folder' : ''}.</p>
                 <div class="hub-people" role="group" aria-label="${esc(app.name)} libraries">${all.map((n) => `
                     <label><input type="checkbox" data-library="${esc(app.id)}" value="${esc(n)}"${chosen.includes(n) ? ' checked' : ''}> ${esc(n)}</label>`).join('')}</div>`
-                : '<p class="hub-st-note">There are no shared folders yet: Storage › Shared folders.</p>';
+                : '<p class="hub-st-note">There are no shared folders yet: Storage › Shares.</p>';
             return row(`lib-${app.id}`, app.icon, `Shared ${what[2]}`,
                 chosen.length ? esc(list(chosen)) : `None yet. ${esc(what[1])}`, body);
         }).join('');
@@ -471,7 +478,7 @@
             ${personal.length ? personalRow() : ''}
             ${librariesRow(withLibraries)}
             <details class="hub-more" id="hub-more"${moreOpen ? ' open' : ''}>
-                <summary>More options${suggest ? ' <span class="hub-badge">1 tip</span>' : ''}</summary>
+                <summary>Advanced${suggest ? ' <span class="hub-badge">1 tip</span>' : ''}</summary>
                 ${personal.length ? placesRow(personal) : ''}
                 ${cacheRow()}
             </details>`;
@@ -547,7 +554,7 @@
             if (state && state.running) { render(); return; }
             if (Date.now() - began > 60000) {
                 const note = $('fl-starting');
-                if (note) note.outerHTML = '<span class="fl-addr">Not responding.</span> <button type="button" class="btn-secondary" id="fl-restart">Restart it</button>';
+                if (note) note.outerHTML = '<span class="fl-addr">Not responding.</span> <button type="button" class="btn-secondary" id="fl-restart">Restart the Hub</button>';
                 const again = $('fl-restart');
                 if (again) again.onclick = async () => { await turn(false); await turn(true); };
                 return;
@@ -562,7 +569,7 @@
         if (btn) btn.disabled = true;
         try {
             state = await call({ method: 'POST', body: JSON.stringify({ enabled: on }) });
-            window.showToast(on ? 'AlvaOS Hub is on.' : 'AlvaOS Hub is off.', 'success');
+            window.showToast(on ? 'The Hub is on.' : 'The Hub is off.', 'success');
         } catch (e) {
             window.showToast(e.message, 'error');
         }

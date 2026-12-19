@@ -20,15 +20,71 @@ function showSuccess(message) {
     showNotification(message, 'success');
 }
 
+// Sizes everywhere come from app.js: decimal, like the label on the disk's box.
+function sizeText(bytes) {
+    const text = window.alvaosFormatBytes(bytes);
+    return text === '-' ? '' : text;
+}
+
+function plural(count, one, many) {
+    return `${count} ${count === 1 ? one : (many || `${one}s`)}`;
+}
+
+function diskByPath(path) {
+    return storageDisksCache.find((d) => d.path === path || d.name === String(path || '').replace(/^\/dev\//, '')) || null;
+}
+
+// "Disk 1", "Disk 2" ...: the disks you can use for pools, in the order the
+// system lists them. The system disk is called what it is.
+function diskNumber(disk) {
+    if (!disk || (disk.usage && disk.usage.role === 'system')) return 0;
+    const usable = storageDisksCache.filter((d) => !(d.usage && d.usage.role === 'system'));
+    const index = usable.findIndex((d) => d.name === disk.name);
+    return index < 0 ? 0 : index + 1;
+}
+
+// "WDC WD40EFPX" instead of "WDC WD40EFPX-68C6CN0": drop the part after the dash.
+function diskModel(disk) {
+    const model = disk.model && disk.model !== 'Unknown' ? String(disk.model).split('-')[0].trim() : '';
+    return model || (disk.is_removable ? 'USB disk' : 'Disk');
+}
+
+function diskSerialTail(disk) {
+    const serial = disk.serial && disk.serial !== 'N/A' ? String(disk.serial) : '';
+    return serial ? `…${serial.slice(-6)}` : '';
+}
+
 function diskDetailsForConfirm(diskName) {
     const disk = storageDisksCache.find((item) => item.name === diskName || item.path === `/dev/${diskName}`) || {};
     return [
-        { label: 'Device', value: disk.path || `/dev/${diskName}` },
-        { label: 'Size', value: disk.size || 'Unknown' },
-        { label: 'Model', value: disk.model || 'Unknown' },
-        { label: 'Serial', value: disk.serial || 'Unknown' }
+        { label: 'Disk', value: diskTitle(disk) },
+        { label: 'Serial', value: disk.serial || 'Unknown' },
+        { label: 'Device', value: disk.path || `/dev/${diskName}` }
     ];
 }
+
+// Opens one pool's page (used by "Open <pool>" on the Disks tab).
+function openPoolFromDisks(poolId) {
+    if (typeof openPool === 'function' && poolId) openPool(poolId);
+    else showStorageTab('pools');
+}
+
+// A "⋯" menu of the rare actions of a card. items: [{label, onclick, danger}]
+function moreMenu(items, label = 'More actions') {
+    return `
+        <details class="more-menu" onclick="event.stopPropagation()">
+            <summary aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">⋯</summary>
+            <div class="more-menu-list" role="menu">
+                ${items.map((item) => `<button type="button" role="menuitem" class="${item.danger ? 'danger' : ''}" onclick="this.closest('details').open = false; ${item.onclick}">${escapeHtml(item.label)}</button>`).join('')}
+            </div>
+        </details>`;
+}
+
+document.addEventListener('click', (event) => {
+    document.querySelectorAll('details.more-menu[open]').forEach((menu) => {
+        if (!menu.contains(event.target)) menu.open = false;
+    });
+});
 
 async function confirmDanger(message, requireText, options = {}) {
     if (typeof window.showConfirm === 'function') {
@@ -73,7 +129,7 @@ function ignoreDetectedPool(poolId) {
     const ignored = getIgnoredDetectedPools();
     ignored.add(String(poolId));
     saveIgnoredDetectedPools(ignored);
-    if (window.showToast) window.showToast('Pool detection ignored for now.', 'info');
+    if (window.showToast) window.showToast('Hidden for now.', 'info');
     loadPools();
 }
 
@@ -87,7 +143,7 @@ function unignoreDetectedPool(poolId) {
 
 async function importDetectedPool(poolId, poolName) {
     if (!poolId) return;
-    if (!await showConfirm(`Import existing pool "${poolName || poolId}"?\n\nThis will mount it and manage it in AlvaOS.`)) {
+    if (!await showConfirm(`Use the pool "${poolName || poolId}" on this NAS?\n\nIts files stay as they are.`, { confirmLabel: 'Use this pool' })) {
         return;
     }
 
@@ -112,7 +168,7 @@ async function importDetectedPool(poolId, poolName) {
         if (window.showToast) window.showToast(result.message || 'Pool imported', 'success');
         showStorageTab('pools');
     } catch (error) {
-        showError(`Error: ${error.message}`);
+        showError(error.message);
     }
 }
 
@@ -150,8 +206,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     showStorageTab(location.hash.slice(1));
 
-    const refreshBtn = document.getElementById('refresh-disks-btn');
-    if (refreshBtn) refreshBtn.addEventListener('click', loadDisks);
+    // The lists refresh when the tab opens and when you come back to the page.
+    const refreshVisible = () => {
+        if (document.hidden) return;
+        const tab = document.querySelector('.tab-content.active');
+        if (tab && tab.id === 'tab-disks') loadDisks({ quiet: true });
+    };
+    window.addEventListener('focus', refreshVisible);
+    document.addEventListener('visibilitychange', refreshVisible);
 
     const createPoolBtn = document.getElementById('create-pool-btn');
     if (createPoolBtn) createPoolBtn.addEventListener('click', () => showCreatePoolDialog());
@@ -161,12 +223,12 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // Load Disks
-async function loadDisks() {
+async function loadDisks({ quiet = false } = {}) {
     const container = document.getElementById('disks-container');
-    const refreshBtn = document.getElementById('refresh-disks-btn');
 
-    container.innerHTML = '<div style="text-align: center; padding: 2rem;"><div class="spinner"></div><p style="color: var(--text-secondary); margin-top: 1rem;">Loading disks...</p></div>';
-    if (refreshBtn) refreshBtn.disabled = true;
+    if (!quiet || !storageDisksCache.length) {
+        container.innerHTML = '<div class="tab-loading"><div class="spinner"></div><p style="margin-top: 1rem;">Loading disks…</p></div>';
+    }
 
     try {
         const token = localStorage.getItem('alvaos_token');
@@ -196,8 +258,6 @@ async function loadDisks() {
             detail: 'The storage service did not answer. It may still be starting up after a restart or update.',
             onRetry: loadDisks
         });
-    } finally {
-        if (refreshBtn) refreshBtn.disabled = false;
     }
 }
 
@@ -206,24 +266,38 @@ function poolsForNewDisks() {
     return storagePoolsCache.filter((pool) => pool && pool.is_managed !== false && !pool.is_system_pool);
 }
 
+// "Disk 1 · WDC WD40EFPX · 4 TB". The device name (sda) lives in the details.
 function diskTitle(disk) {
-    const model = disk.model && disk.model !== 'Unknown' ? disk.model : (disk.is_removable ? 'USB disk' : 'Disk');
-    return `${model} · ${disk.size || 'unknown size'}`;
+    const number = diskNumber(disk);
+    const size = sizeText(disk.size_bytes);
+    const isSystem = disk.usage && disk.usage.role === 'system';
+    const first = isSystem ? 'System disk' : (number ? `Disk ${number}` : '');
+    return [first, diskModel(disk), size].filter(Boolean).join(' · ');
 }
 
-function diskMeta(disk) {
-    const parts = [disk.path || `/dev/${disk.name}`];
+function selfTestText(disk) {
+    const test = disk.self_test;
+    if (!test) return '';
+    const last = test.last_long && (!test.last_short || test.last_long >= test.last_short) ? test.last_long : test.last_short;
+    const day = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    if (test.running) return 'Self-test running';
+    if (test.last && test.last.passed === false) return 'Last self-test failed';
+    if (last && test.last && test.last.passed === true) return `Self-test passed ${day(last)}`;
+    if (last) return `Self-test started ${day(last)}`;
+    return '';
+}
+
+// The short line under a disk: what kind, how warm, last test.
+function diskMeta(disk, { full = false } = {}) {
+    const parts = [];
     const transport = String(disk.transport || '').toLowerCase();
     if (transport && transport !== 'unknown') parts.push(transport === 'nvme' ? 'NVMe' : transport.toUpperCase());
-    if (disk.serial && disk.serial !== 'N/A') parts.push(`S/N ${disk.serial}`);
     if (disk.temp !== null && disk.temp !== undefined && disk.temp !== '') parts.push(`${disk.temp} °C`);
-    const test = disk.self_test;
-    if (test) {
-        const last = test.last_long && (!test.last_short || test.last_long >= test.last_short) ? test.last_long : test.last_short;
-        if (test.running) parts.push('Self-test running');
-        else if (test.last && test.last.passed === false) parts.push('Last self-test failed');
-        else if (last && test.last && test.last.passed === true) parts.push(`Self-test passed ${new Date(last).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`);
-        else if (last) parts.push(`Self-test started ${new Date(last).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`);
+    const test = selfTestText(disk);
+    if (test) parts.push(test);
+    if (full) {
+        const tail = diskSerialTail(disk);
+        if (tail) parts.push(`S/N ${tail}`);
     }
     return parts.join(' · ');
 }
@@ -246,15 +320,15 @@ function diskActions(disk) {
         }
     }
     if (usage.role === 'other_pool' && usage.pool_id) {
-        buttons.push(`<button type="button" class="btn-secondary" onclick="importDetectedPool('${jsArg(usage.pool_id)}', '${jsArg(usage.pool_name || '')}')">Import pool</button>`);
+        buttons.push(`<button type="button" class="btn-secondary" onclick="importDetectedPool('${jsArg(usage.pool_id)}', '${jsArg(usage.pool_name || '')}')">Use this pool</button>`);
     }
     if (usage.role === 'pool') {
-        buttons.push(`<button type="button" class="btn-secondary" onclick="showStorageTab('pools')">Open pool</button>`);
+        buttons.push(`<button type="button" class="btn-secondary" onclick="openPoolFromDisks('${jsArg(usage.pool_id || '')}')">Open ${escapeHtml(usage.pool_name || 'pool')}</button>`);
     }
     if (usage.can_erase) {
-        buttons.push(`<button type="button" class="btn-secondary btn-erase" onclick="wipeDisk('${name}')">Erase disk</button>`);
+        buttons.push(`<button type="button" class="btn-danger-quiet" onclick="wipeDisk('${name}')">Erase disk</button>`);
     }
-    buttons.push(`<button type="button" class="btn-secondary btn-quiet" onclick="viewDiskDetails('${name}')">Health details</button>`);
+    buttons.push(`<button type="button" class="btn-quiet" onclick="viewDiskDetails('${name}')">Health details</button>`);
     return buttons.join('');
 }
 
@@ -263,7 +337,7 @@ function renderDiskRow(disk) {
     const icon = disk.is_removable ? 'plug-zap' : (usage.role === 'system' ? 'server' : 'hard-drive');
     const quiet = ['system', 'in_use'].includes(usage.role);
     return `
-        <div class="disk-row" data-disk="${escapeHtml(disk.name)}" data-role="${escapeHtml(usage.role || '')}">
+        <div class="disk-row" data-disk="${escapeHtml(disk.name)}" data-role="${escapeHtml(usage.role || '')}" title="${escapeHtml(`${disk.path || `/dev/${disk.name}`}${disk.serial && disk.serial !== 'N/A' ? ` · S/N ${disk.serial}` : ''}`)}">
             <div class="disk-row-icon">${window.alvaIcon ? window.alvaIcon(icon, '', 'aria-hidden="true"') : ''}</div>
             <div class="disk-row-name">${escapeHtml(diskTitle(disk))}</div>
             ${diskHealthPill(disk)}
@@ -280,7 +354,7 @@ function displayDisks(disks, notice) {
     const container = document.getElementById('disks-container');
 
     if (!storageDisksCache.length) {
-        container.innerHTML = `<p style="text-align: center; color: var(--text-secondary); padding: 2rem 0;">${escapeHtml(notice || 'No disks detected. Connect a disk and press Refresh.')}</p>`;
+        container.innerHTML = `<p style="text-align: center; color: var(--text-secondary); padding: 2rem 0;">${escapeHtml(notice || 'No disks found. Connect a disk; it appears here within a few seconds.')}</p>`;
         return;
     }
 
@@ -292,7 +366,7 @@ function displayDisks(disks, notice) {
             disks: storageDisksCache.filter((d) => ['empty', 'has_data', 'other_pool'].includes(role(d)))
         },
         {
-            title: 'In use by AlvaOS',
+            title: 'In use',
             disks: storageDisksCache.filter((d) => ['pool', 'system'].includes(role(d)))
         },
         {
@@ -302,13 +376,15 @@ function displayDisks(disks, notice) {
         }
     ];
 
-    container.innerHTML = groups.filter((g) => g.disks.length).map((g) => `
+    const shown = groups.filter((g) => g.disks.length);
+    const noneFree = !groups[0].disks.length;
+    container.innerHTML = shown.map((g) => `
         <section class="disk-group">
             <h3 class="disk-group-title">${escapeHtml(g.title)}</h3>
             ${g.hint ? `<p class="disk-group-hint">${escapeHtml(g.hint)}</p>` : ''}
             ${g.disks.map(renderDiskRow).join('')}
         </section>
-    `).join('');
+    `).join('') + (noneFree ? '<p class="disk-group-hint">All disks are in use. Connect another disk to add space.</p>' : '');
 }
 
 function createPoolWithDisk(diskName) {
@@ -339,7 +415,7 @@ function choosePool(pools) {
                     ${pools.map((p, i) => `
                         <label class="choice">
                             <input type="radio" name="choose-pool" value="${i}" ${i === 0 ? 'checked' : ''}>
-                            <div><strong>${escapeHtml(p.name)}</strong><span>${escapeHtml(p.used_size || '?')} used of ${escapeHtml(p.total_size || '?')}</span></div>
+                            <div><strong>${escapeHtml(p.name)}</strong><span>${escapeHtml(sizeText(p.free_bytes) || p.free_size || '?')} free of ${escapeHtml(sizeText(p.total_bytes) || p.total_size || '?')}</span></div>
                         </label>
                     `).join('')}
                 </div>`,
@@ -365,11 +441,11 @@ async function wipeDisk(diskName) {
     const disk = storageDisksCache.find((item) => item.name === diskName) || {};
     const usage = disk.usage || {};
     const what = usage.role === 'other_pool'
-        ? `It holds the Btrfs pool "${usage.pool_name || 'unknown'}". Everything in that pool is deleted.`
+        ? `It holds the pool "${usage.pool_name || 'unknown'}". Everything in that pool is deleted.`
         : 'Everything on it is deleted: files, partitions and file systems.';
-    if (!await confirmDanger(`Erase ${disk.path || `/dev/${diskName}`}?\n\n${what} Your pools and other disks are not touched.`, null, {
+    if (!await confirmDanger(`Erase ${diskTitle(disk)}?\n\n${what} Your pools and other disks are not touched.`, null, {
         confirmLabel: 'Erase disk',
-        requireCheckbox: `I understand that the data on ${disk.path || `/dev/${diskName}`} is gone for good.`,
+        requireCheckbox: `I understand that the data on this disk is gone for good.`,
         warning: 'This cannot be undone.',
         details: diskDetailsForConfirm(diskName)
     })) {
@@ -397,8 +473,10 @@ async function wipeDisk(diskName) {
 // View Disk Details (SMART)
 async function viewDiskDetails(diskName) {
     const token = localStorage.getItem('alvaos_token');
+    const disk = storageDisksCache.find((d) => d.name === diskName) || {};
+    const serialTail = diskSerialTail(disk);
     const dlg = openDialog({
-        title: `Disk health: /dev/${escapeHtml(diskName)}`,
+        title: `Disk health: ${escapeHtml(diskModel(disk))}${serialTail ? ` (S/N ${escapeHtml(serialTail)})` : ''}`,
         size: 'wide',
         className: 'smart-dialog',
         body: `<p class="smart-loading">Reading the disk's own health report…</p>`,
@@ -411,7 +489,7 @@ async function viewDiskDetails(diskName) {
         });
 
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Failed to fetch SMART data');
+        if (!response.ok) throw new Error(data.error || 'The disk did not report its health.');
 
         // Handle case where SMART is not supported but returned 200 (common for USB)
         if (data.error) {
@@ -423,7 +501,7 @@ async function viewDiskDetails(diskName) {
             return;
         }
 
-        const status = data.smart_status?.passed ? 'Healthy' : 'Warning/Failed';
+        const status = data.smart_status?.passed ? 'Healthy' : 'Failing';
         const color = data.smart_status?.passed ? 'var(--accent-success)' : 'var(--accent-danger)';
 
         // Handle NVMe vs ATA structures
@@ -436,7 +514,10 @@ async function viewDiskDetails(diskName) {
 
         const attributes = data.ata_smart_attributes?.table || [];
 
+        const deviceLine = [diskTitle(disk), disk.path || `/dev/${diskName}`, disk.serial && disk.serial !== 'N/A' ? `S/N ${disk.serial}` : '']
+            .filter(Boolean).join(' · ');
         dlg.body.innerHTML = `
+            <p class="field-hint" style="margin: 0 0 12px;">${escapeHtml(deviceLine)}</p>
             <div class="smart-tiles">
                 <div style="border-bottom: 3px solid ${color};"><span>Status</span><strong style="color: ${color};">${escapeHtml(status)}</strong></div>
                 <div><span>Temperature</span><strong>${escapeHtml(temp)}&deg;C</strong></div>
@@ -502,9 +583,68 @@ function diskChoiceHtml(disk, className, checked) {
     return `
         <label class="choice">
             <input type="checkbox" value="${escapeHtml(disk.path)}" class="${className}" ${checked ? 'checked' : ''}>
-            <div><strong>${escapeHtml(diskTitle(disk))}</strong><span class="mono-text">${escapeHtml(diskMeta(disk))}</span></div>
+            <div><strong>${escapeHtml(diskTitle(disk))}</strong><span>${escapeHtml(diskMeta(disk, { full: true }))}</span></div>
         </label>
     `;
+}
+
+// How a pool can be laid out, described by what you get: how many disks can
+// fail and how much space stays usable. The RAID name is only a small label.
+const POOL_LAYOUTS = {
+    raid1: { name: 'Mirrored', raid: 'RAID1', min: 2, copies: 2, fails: 1, help: 'Every file is kept on two disks. The safe choice.' },
+    raid1c3: { name: 'Three copies', raid: 'RAID1c3', min: 3, copies: 3, fails: 2, help: 'Every file is kept on three disks.' },
+    single: { name: 'Use all space', raid: 'Single', min: 1, fails: 0, help: 'No protection: if a disk fails, the files on it are lost. Keep a backup.' },
+    raid1c4: { name: 'Four copies', raid: 'RAID1c4', min: 4, copies: 4, fails: 3, help: 'Every file is kept on four disks.' },
+    raid10: { name: 'Mirrored and spread', raid: 'RAID10', min: 4, fails: 1, help: 'Mirrored pairs, spread over the disks for speed.' },
+    raid5: { name: 'One parity disk', raid: 'RAID5', min: 3, fails: 1, help: 'More space than a mirror. Btrfs still calls parity experimental: a power cut while writing can damage recent files. Use a UPS and keep a backup.', experimental: true },
+    raid6: { name: 'Two parity disks', raid: 'RAID6', min: 4, fails: 2, help: 'More space than copies. Btrfs still calls parity experimental: a power cut while writing can damage recent files. Use a UPS and keep a backup.', experimental: true },
+    raid0: { name: 'Striped, no protection', raid: 'RAID0', min: 2, fails: 0, help: 'Faster, but if any one disk fails, the whole pool is lost.' }
+};
+const POOL_LAYOUTS_MAIN = ['raid1', 'raid1c3', 'single'];
+const POOL_LAYOUTS_MORE = ['raid1c4', 'raid10', 'raid5', 'raid6', 'raid0'];
+
+// Usable space for a layout, from the sizes of the chosen disks (bytes).
+function layoutUsableBytes(layoutId, sizes) {
+    const layout = POOL_LAYOUTS[layoutId];
+    const n = sizes.length;
+    const sum = sizes.reduce((a, b) => a + b, 0);
+    const max = Math.max(0, ...sizes);
+    const min = Math.min(...sizes);
+    if (!n) return 0;
+    if (layoutId === 'single' || layoutId === 'raid0') return sum;
+    if (layout.copies) return Math.max(0, Math.min(sum / layout.copies, (sum - max) / (layout.copies - 1)));
+    if (layoutId === 'raid10') return (min * n) / 2;
+    if (layoutId === 'raid5') return min * (n - 1);
+    if (layoutId === 'raid6') return min * (n - 2);
+    return sum;
+}
+
+function layoutCardHtml(layoutId, sizes, checked, { showRaid = false } = {}) {
+    const layout = POOL_LAYOUTS[layoutId];
+    const failText = layout.fails === 0 ? 'No disk can fail' : `${plural(layout.fails, 'disk')} can fail`;
+    return `
+        <label class="layout-card">
+            <input type="radio" name="pool-layout" value="${layoutId}" ${checked ? 'checked' : ''}>
+            <div>
+                <strong>${escapeHtml(layout.name)}${showRaid ? ` <span class="mono-text" style="font-weight: 400; color: var(--text-tertiary); font-size: 0.75rem;">${escapeHtml(layout.raid)}</span>` : ''}</strong>
+                <small>${escapeHtml(layout.help)}</small>
+            </div>
+            <div class="layout-meta"><strong>${escapeHtml(sizeText(layoutUsableBytes(layoutId, sizes)))}</strong><span>usable · ${escapeHtml(failText)}</span></div>
+        </label>`;
+}
+
+function nextPoolName() {
+    const taken = new Set(storagePoolsCache.map((p) => String(p.name || '').toLowerCase()));
+    if (!taken.has('data')) return 'data';
+    let n = 2;
+    while (taken.has(`data${n}`)) n += 1;
+    return `data${n}`;
+}
+
+function diskKind(disk) {
+    if (disk.rotational === true) return 'hdd';
+    if (disk.rotational === false) return 'ssd';
+    return '';
 }
 
 async function showCreatePoolDialog(preselect = []) {
@@ -513,14 +653,21 @@ async function showCreatePoolDialog(preselect = []) {
     if (!found) return;
     const availableDisks = found.empty;
     const preselected = new Set(Array.isArray(preselect) ? preselect : []);
+    // Without a choice from the caller, pre-tick the disks only when they are all
+    // the same kind: hard disks and SSDs are never mixed on their own.
+    if (!preselected.size) {
+        const kinds = new Set(availableDisks.map(diskKind));
+        if (kinds.size === 1 && !kinds.has('')) availableDisks.forEach((d) => preselected.add(d.path));
+    }
 
     const dlg = openDialog({
-        title: 'Create a storage pool',
+        title: 'Create pool',
         size: 'wide',
         body: `
             <label class="form-field">
-                <span class="field-label">Pool name</span>
-                <input type="text" id="pool-name-input" placeholder="e.g. main" autocomplete="off">
+                <span class="field-label">Name</span>
+                <input type="text" id="pool-name-input" value="${escapeHtml(nextPoolName())}" autocomplete="off" autocapitalize="none" spellcheck="false">
+                <div class="field-hint">Lowercase letters, numbers, - and _ (for example data).</div>
                 <div id="pool-name-error" class="field-error" style="display: none;"></div>
             </label>
             <div class="form-field">
@@ -529,15 +676,16 @@ async function showCreatePoolDialog(preselect = []) {
                     ${availableDisks.map((disk) => diskChoiceHtml(disk, 'disk-checkbox', preselected.has(disk.path))).join('')}
                 </div>
                 <div class="field-hint">
-                    Selected: <span id="selected-count">${availableDisks.filter((d) => preselected.has(d.path)).length}</span> disk(s).
-                    Only empty disks are listed${found.withData ? `; ${found.withData} disk(s) with old data can be erased on the Disks tab` : ''}.
+                    <span id="selected-count"></span>
+                    Only empty disks are listed${found.withData ? `; ${plural(found.withData, 'disk')} with old data can be erased on the Disks tab` : ''}.
                 </div>
+                <div id="mixed-warning" class="layout-warn" hidden>You picked hard disks and SSDs together. A pool is only as fast as its slowest disk, so they work best in separate pools.</div>
             </div>
-            <label class="form-field">
-                <span class="field-label">Protection</span>
-                <select id="raid-level-select"></select>
-                <div class="field-hint" id="raid-description"></div>
-            </label>`,
+            <div class="form-field">
+                <span class="field-label">What matters most?</span>
+                <div id="layout-area"></div>
+            </div>
+            <div id="pool-create-hint" class="field-hint" style="text-align: right;"></div>`,
         actions: `
             <button type="button" class="btn-secondary" data-close>Cancel</button>
             <button type="button" class="btn-primary" id="create-pool-confirm-btn" disabled>Create pool</button>`,
@@ -547,123 +695,102 @@ async function showCreatePoolDialog(preselect = []) {
     const poolNameInput = wizard.querySelector('#pool-name-input');
     const poolNameError = wizard.querySelector('#pool-name-error');
     const createBtn = wizard.querySelector('#create-pool-confirm-btn');
+    const hint = wizard.querySelector('#pool-create-hint');
     const checkboxes = wizard.querySelectorAll('.disk-checkbox');
     const selectedCount = wizard.querySelector('#selected-count');
-    const raidSelect = wizard.querySelector('#raid-level-select');
-    const raidDesc = wizard.querySelector('#raid-description');
+    const layoutArea = wizard.querySelector('#layout-area');
+    const mixedWarning = wizard.querySelector('#mixed-warning');
+    let layout = 'raid1';
+    let layoutChosen = false;
 
-    const raidDescriptions = {
-        'single': 'No protection: if a disk fails, the files on it are lost. All space is usable.',
-        'raid0': 'Spread across the disks for speed, with no protection: if one disk fails, everything is lost.',
-        'raid1': 'Recommended. Every file is on two disks: one disk can fail. Half the space is usable.',
-        'raid1c3': 'Every file is on three disks: two disks can fail. A third of the space is usable.',
-        'raid1c4': 'Every file is on four disks: three disks can fail. A quarter of the space is usable.',
-        'raid10': 'Mirrored and spread for speed: one disk can fail. Half the space is usable.',
-        'raid5': 'Parity: one disk can fail, and all but one disk of space is usable. Btrfs still calls parity experimental; AlvaOS keeps the folder structure mirrored, but a power cut during writing can damage recent files. Use with a UPS and backups.',
-        'raid6': 'Double parity: two disks can fail, and all but two disks of space is usable. Btrfs still calls parity experimental; AlvaOS keeps the folder structure mirrored three times, but a power cut during writing can damage recent files. Use with a UPS and backups.'
-    };
+    const selectedDisks = () => Array.from(wizard.querySelectorAll('.disk-checkbox:checked')).map((cb) => diskByPath(cb.value)).filter(Boolean);
 
-    const updateRaidOptions = () => {
-        const count = wizard.querySelectorAll('.disk-checkbox:checked').length;
-        const currentVal = raidSelect.value;
-
-        const options = [
-            { value: 'raid1', label: 'Mirrored (RAID1) - recommended', min: 2 },
-            { value: 'raid1c3', label: 'Three copies (RAID1c3)', min: 3 },
-            { value: 'raid1c4', label: 'Four copies (RAID1c4)', min: 4 },
-            { value: 'raid10', label: 'Mirrored and striped (RAID10)', min: 4 },
-            { value: 'raid5', label: 'Parity (RAID5) - experimental', min: 3 },
-            { value: 'raid6', label: 'Double parity (RAID6) - experimental', min: 4 },
-            { value: 'single', label: 'No protection (single)', min: 1 },
-            { value: 'raid0', label: 'Striped, no protection (RAID0)', min: 2 }
-        ];
-
-        const allowed = options.filter(opt => count >= opt.min);
-        raidSelect.innerHTML = allowed.map(opt => `
-            <option value="${escapeHtml(opt.value)}">${escapeHtml(opt.label)}</option>
-        `).join('');
-
-        if (allowed.some(opt => opt.value === currentVal)) {
-            raidSelect.value = currentVal;
-        } else if (allowed.length > 0) {
-            const hasRaid1 = allowed.some(opt => opt.value === 'raid1');
-            raidSelect.value = hasRaid1 ? 'raid1' : allowed[0].value;
+    const renderLayouts = () => {
+        const disks = selectedDisks();
+        const sizes = disks.map((d) => Number(d.size_bytes) || 0);
+        const n = disks.length;
+        if (!n) {
+            layoutArea.innerHTML = '<p class="field-hint" style="margin: 0;">Choose the disks first. You then see how much space each choice gives.</p>';
+            return;
         }
-
-        updateRaidDescription();
-    };
-
-    const updateRaidDescription = () => {
-        const val = raidSelect.value;
-        raidDesc.textContent = raidDescriptions[val] || '';
+        const main = POOL_LAYOUTS_MAIN.filter((id) => n >= POOL_LAYOUTS[id].min);
+        const more = POOL_LAYOUTS_MORE.filter((id) => n >= POOL_LAYOUTS[id].min);
+        const allowed = [...main, ...more];
+        // Until you pick one yourself, the safe choice follows the number of disks.
+        if (!layoutChosen || !allowed.includes(layout)) layout = n >= 2 ? 'raid1' : 'single';
+        const note = n === 1 ? '<p class="field-hint">With one disk there is no protection yet. Add a second disk later, or choose another disk now to mirror your files.</p>' : '';
+        layoutArea.innerHTML = `
+            <div class="layout-cards">${main.map((id) => layoutCardHtml(id, sizes, id === layout)).join('')}</div>
+            ${note}
+            ${more.length ? `<details class="layout-more" ${more.includes(layout) ? 'open' : ''}>
+                <summary>More layouts</summary>
+                <div class="layout-cards">${more.map((id) => layoutCardHtml(id, sizes, id === layout, { showRaid: true })).join('')}</div>
+            </details>` : ''}
+            ${POOL_LAYOUTS[layout].experimental ? `<div class="layout-warn">${escapeHtml(POOL_LAYOUTS[layout].help)}</div>` : ''}`;
+        layoutArea.querySelectorAll('input[name="pool-layout"]').forEach((input) => input.addEventListener('change', () => {
+            layout = input.value;
+            layoutChosen = true;
+            renderLayouts();
+            validateForm();
+        }));
     };
 
     const validateForm = () => {
         const poolName = poolNameInput.value.trim();
-        const selectedDisksCount = wizard.querySelectorAll('.disk-checkbox:checked').length;
-        const raidLevel = raidSelect.value;
+        const count = selectedDisks().length;
         const poolNamePattern = /^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/;
-        
-        let isValid = true;
+        let reason = '';
 
+        poolNameError.style.display = 'none';
         if (!poolName) {
-            poolNameError.textContent = '';
-            poolNameError.style.display = 'none';
-            isValid = false;
+            reason = 'Give the pool a name.';
         } else if (!poolNamePattern.test(poolName)) {
-            poolNameError.textContent = 'Invalid pool name. Must be lowercase, start/end with alphanumeric, contain only lowercase letters, numbers, hyphens, and underscores, and be 1-63 characters.';
+            poolNameError.textContent = 'Use only lowercase letters, numbers, - and _.';
             poolNameError.style.display = 'block';
-            isValid = false;
-        } else {
-            poolNameError.textContent = '';
-            poolNameError.style.display = 'none';
+            reason = 'Fix the name.';
+        } else if (storagePoolsCache.some((p) => String(p.name || '').toLowerCase() === poolName)) {
+            poolNameError.textContent = `A pool called ${poolName} already exists.`;
+            poolNameError.style.display = 'block';
+            reason = 'Choose another name.';
         }
+        if (!count) reason = 'Choose at least one disk.';
+        else if (count < POOL_LAYOUTS[layout].min) reason = 'Choose one more disk for this layout.';
 
-        if (selectedDisksCount === 0) {
-            isValid = false;
-        }
-
-        if (raidLevel === 'raid1' && selectedDisksCount < 2) isValid = false;
-        if (raidLevel === 'raid5' && selectedDisksCount < 3) isValid = false;
-        if (raidLevel === 'raid1c3' && selectedDisksCount < 3) isValid = false;
-        if (raidLevel === 'raid6' && selectedDisksCount < 4) isValid = false;
-        if (raidLevel === 'raid1c4' && selectedDisksCount < 4) isValid = false;
-        if (raidLevel === 'raid10' && selectedDisksCount < 4) isValid = false;
-
-        createBtn.disabled = !isValid;
+        createBtn.disabled = !!reason;
+        hint.textContent = reason;
     };
 
-    checkboxes.forEach(cb => {
-        cb.addEventListener('change', () => {
-            const count = wizard.querySelectorAll('.disk-checkbox:checked').length;
-            selectedCount.textContent = count;
-            updateRaidOptions();
-            validateForm();
-        });
-    });
+    const onDisksChanged = () => {
+        const disks = selectedDisks();
+        selectedCount.textContent = disks.length ? `${plural(disks.length, 'disk')} selected.` : '';
+        const kinds = new Set(disks.map(diskKind).filter(Boolean));
+        mixedWarning.hidden = kinds.size < 2;
+        renderLayouts();
+        validateForm();
+    };
 
-    raidSelect.addEventListener('change', () => {
-        updateRaidDescription();
+    checkboxes.forEach((cb) => cb.addEventListener('change', onDisksChanged));
+    poolNameInput.addEventListener('input', () => {
+        const lower = poolNameInput.value.toLowerCase();
+        if (lower !== poolNameInput.value) poolNameInput.value = lower;
         validateForm();
     });
-
-    poolNameInput.addEventListener('input', validateForm);
-
-    updateRaidOptions();
-    validateForm();
+    onDisksChanged();
 
     createBtn.addEventListener('click', async () => {
         const poolName = poolNameInput.value.trim();
-        const selectedDisks = Array.from(wizard.querySelectorAll('.disk-checkbox:checked')).map(cb => cb.value);
-        const raidLevel = raidSelect.value;
+        const disks = selectedDisks();
+        const raidLevel = layout;
+        const info = POOL_LAYOUTS[raidLevel];
+        const usable = sizeText(layoutUsableBytes(raidLevel, disks.map((d) => Number(d.size_bytes) || 0)));
 
-        if (!await confirmDanger(`Create pool "${poolName}"?\n\nThis will erase all data on the selected disk(s).`, null, {
-            confirmLabel: 'Create Pool',
-            requireCheckbox: `I understand that creating this pool will erase all data on the selected disk(s).`,
+        if (!await confirmDanger(`Create the pool "${poolName}"?\n\nEverything on the chosen ${plural(disks.length, 'disk')} will be erased.`, null, {
+            confirmLabel: 'Erase disks and create pool',
+            requireCheckbox: `I understand that creating this pool will erase all data on the chosen ${disks.length === 1 ? 'disk' : 'disks'}.`,
             details: [
                 { label: 'Pool', value: poolName },
-                { label: 'RAID', value: raidLevel.toUpperCase() },
-                { label: 'Disks', value: selectedDisks.join(', ') }
+                { label: 'Protection', value: `${info.name}: ${usable} usable, ${info.fails === 0 ? 'no disk can fail' : `${plural(info.fails, 'disk')} can fail`}` },
+                ...disks.map((d) => ({ label: 'Disk', value: `${diskModel(d)} · ${sizeText(d.size_bytes)}${diskSerialTail(d) ? ` · S/N ${diskSerialTail(d)}` : ''}` }))
             ]
         })) {
             return;
@@ -681,7 +808,7 @@ async function showCreatePoolDialog(preselect = []) {
                 },
                 body: JSON.stringify({
                     name: poolName,
-                    devices: selectedDisks,
+                    devices: disks.map((d) => d.path),
                     raid_level: raidLevel
                 })
             });
@@ -689,7 +816,7 @@ async function showCreatePoolDialog(preselect = []) {
             const result = await response.json();
 
             if (!response.ok) {
-                throw new Error(result.error || 'Failed to create pool');
+                throw new Error(result.error || 'The pool could not be created.');
             }
 
             showSuccess(result.message);
@@ -697,8 +824,8 @@ async function showCreatePoolDialog(preselect = []) {
             showStorageTab('pools');
         } catch (error) {
             showError(error.message);
-            createBtn.disabled = false;
             createBtn.textContent = 'Create pool';
+            validateForm();
         }
     });
 }
@@ -714,29 +841,30 @@ async function showExpandPoolDialog(poolId, poolName, preselect = []) {
     const dlg = openDialog({
         title: `Add disks to “${escapeHtml(poolName)}”`,
         body: `
-            <p style="margin-top: 0;">The pool grows by the space of the disks you add, right away.</p>
+            <p style="margin-top: 0;">The pool grows by the space of the disks you add, right away. Choose a disk to add.</p>
             <div class="disk-pick">
                 ${availableDisks.map((disk) => diskChoiceHtml(disk, 'expand-disk-checkbox', preselected.has(disk.path))).join('')}
             </div>`,
         actions: `
             <button type="button" class="btn-secondary" data-close>Cancel</button>
-            <button type="button" class="btn-primary" id="confirm-expand-btn">Add disks</button>`,
+            <button type="button" class="btn-primary" id="confirm-expand-btn" disabled>Add disks</button>`,
     });
     const dialog = dlg.dialog;
-    dialog.querySelector('#confirm-expand-btn').onclick = async () => {
+    const addBtn = dialog.querySelector('#confirm-expand-btn');
+    const syncAdd = () => { addBtn.disabled = !dialog.querySelector('.expand-disk-checkbox:checked'); };
+    dialog.querySelectorAll('.expand-disk-checkbox').forEach((cb) => cb.addEventListener('change', syncAdd));
+    syncAdd();
+    addBtn.onclick = async () => {
         const selectedDisks = Array.from(dialog.querySelectorAll('.expand-disk-checkbox:checked')).map(cb => cb.value);
 
-        if (selectedDisks.length === 0) {
-            showError('Please select at least one disk');
-            return;
-        }
+        if (selectedDisks.length === 0) return;
 
-        if (!await confirmDanger(`Add disk(s) to pool "${poolName}"?\n\nData on the selected disk(s) will be erased.`, null, {
-            confirmLabel: 'Add Disks',
-            requireCheckbox: `I understand that data on the selected disk(s) will be erased.`,
+        if (!await confirmDanger(`Add ${plural(selectedDisks.length, 'disk')} to "${poolName}"?\n\nEverything on the chosen ${selectedDisks.length === 1 ? 'disk' : 'disks'} will be erased.`, null, {
+            confirmLabel: 'Add disks',
+            requireCheckbox: `I understand that everything on the chosen ${selectedDisks.length === 1 ? 'disk' : 'disks'} will be erased.`,
             details: [
                 { label: 'Pool', value: poolName },
-                { label: 'Disks', value: selectedDisks.join(', ') }
+                ...selectedDisks.map((path) => { const d = diskByPath(path); return { label: 'Disk', value: d ? `${diskModel(d)} · ${sizeText(d.size_bytes)}${diskSerialTail(d) ? ` · S/N ${diskSerialTail(d)}` : ''}` : path }; })
             ]
         })) {
             return;
@@ -753,7 +881,7 @@ async function showExpandPoolDialog(poolId, poolName, preselect = []) {
             });
 
             const result = await response.json();
-            if (!response.ok) throw new Error(result.error || 'Failed to expand pool');
+            if (!response.ok) throw new Error(result.error || 'The disks could not be added.');
 
             showNotification(result.message, 'success');
             dlg.close();
@@ -771,13 +899,13 @@ function askHowToRemovePool(poolName) {
     return new Promise((resolve) => {
         let result = null;
         const dlg = openDialog({
-            title: `Remove pool “${escapeHtml(poolName)}”?`,
+            title: `Remove the pool “${escapeHtml(poolName)}”?`,
             body: `
-                The pool is unmounted and disappears from AlvaOS. Shares on it must be deleted first, and apps using it must be stopped.
+                The pool disappears from AlvaOS. Shares on it must be stopped first, and apps using it must be stopped.
                 <div class="choice-list">
                     <label class="choice">
                         <input type="radio" name="remove-pool-mode" value="keep" checked>
-                        <div><strong>Keep the data</strong><span>The files stay on the disks. You can import the pool again at any time, here or on another AlvaOS.</span></div>
+                        <div><strong>Keep the data</strong><span>The files stay on the disks. You can use the pool again at any time, here or on another AlvaOS.</span></div>
                     </label>
                     <label class="choice">
                         <input type="radio" name="remove-pool-mode" value="erase">
@@ -807,7 +935,7 @@ async function deletePool(poolId, poolName) {
     if (!mode) return;
     const erase = mode === 'erase';
     if (erase && !await confirmDanger(`Erase every disk of pool "${poolName}"?\n\nAll files in this pool are deleted. This cannot be undone.`, poolName, {
-        confirmLabel: 'Erase disks',
+        confirmLabel: 'Erase all disks',
         warning: 'Only continue if you have a copy of anything you still need.',
         details: [{ label: 'Pool', value: poolName }]
     })) {
@@ -838,7 +966,7 @@ async function deletePool(poolId, poolName) {
     }
 }
 
-// Manage Subvolumes
+// Folders of a pool (Btrfs subvolumes, but nobody needs to know that).
 let subvolumeDialog = null;
 
 async function manageSubvolumes(poolId) {
@@ -848,7 +976,7 @@ async function manageSubvolumes(poolId) {
     });
 
     if (!response.ok) {
-        showError('Failed to load subvolumes');
+        showError('Could not load the folders.');
         return;
     }
 
@@ -857,13 +985,13 @@ async function manageSubvolumes(poolId) {
 
     subvolumeDialog?.close();
     const dlg = openDialog({
-        title: 'Manage folders',
+        title: 'Folders',
         size: 'wide',
         onClose: () => { if (subvolumeDialog === dlg) subvolumeDialog = null; },
         body: `
             <form class="subvol-new" onsubmit="return false">
                 <input type="text" id="new-subvol-name" placeholder="New folder name" aria-label="New folder name" autocomplete="off">
-                <button type="submit" class="btn-primary" id="create-subvol-btn">Create</button>
+                <button type="submit" class="btn-primary" id="create-subvol-btn">Create folder</button>
             </form>
             <div id="subvolumes-list" class="subvol-list">
                 ${subvolumes.length === 0 ? '<p class="field-hint">No folders yet.</p>' : subvolumes.map(sv => `
@@ -881,7 +1009,7 @@ async function manageSubvolumes(poolId) {
         const name = panel.querySelector('#new-subvol-name').value.trim();
 
         if (!name) {
-            showError('Please enter a subvolume name');
+            showError('Enter a folder name.');
             return;
         }
 
@@ -898,25 +1026,25 @@ async function manageSubvolumes(poolId) {
             const result = await createResponse.json();
 
             if (!createResponse.ok) {
-                throw new Error(result.error || 'Failed to create subvolume');
+                throw new Error(result.error || 'The folder could not be created.');
             }
 
             showSuccess(result.message);
             manageSubvolumes(poolId);
+            if (typeof refreshPoolFolders === 'function') refreshPoolFolders(poolId);
         } catch (error) {
-            showError(`Error: ${error.message}`);
+            showError(error.message);
         }
     });
 }
 
-// Delete Subvolume
+// Delete a folder
 async function deleteSubvolume(poolId, subvolName) {
-    if (!await confirmDanger(`Delete subvolume "${subvolName}"?\n\nThis will delete all data in the subvolume.`, null, {
-        confirmLabel: 'Delete Subvolume',
-        requireCheckbox: `I confirm that I want to permanently delete subvolume "${subvolName}" and all its data.`,
+    if (!await confirmDanger(`Delete the folder "${subvolName}"?\n\nEverything in it is deleted.`, null, {
+        confirmLabel: 'Delete folder',
+        requireCheckbox: `I want to delete the folder "${subvolName}" and everything in it for good.`,
         details: [
-            { label: 'Subvolume', value: subvolName },
-            { label: 'Pool ID', value: poolId }
+            { label: 'Folder', value: subvolName }
         ]
     })) {
         return;
@@ -936,13 +1064,14 @@ async function deleteSubvolume(poolId, subvolName) {
         const result = await response.json();
 
         if (!response.ok) {
-            throw new Error(result.error || 'Failed to delete subvolume');
+            throw new Error(result.error || 'The folder could not be deleted.');
         }
 
         showSuccess(result.message);
 
         if (subvolumeDialog) manageSubvolumes(poolId);
+        if (typeof refreshPoolFolders === 'function') refreshPoolFolders(poolId);
     } catch (error) {
-        showError(`Error: ${error.message}`);
+        showError(error.message);
     }
 }

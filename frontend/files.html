@@ -9,28 +9,28 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="notifications.css">
     <style>
-        .fl-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 22px; align-items: center; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); padding: 26px; }
-        .fl-hero img { width: 76px; height: 76px; }
-        .fl-hero h1 { margin: 0 0 6px; font-size: 1.45rem; }
-        .fl-hero p { margin: 0; color: var(--text-secondary); line-height: 1.5; }
-        .fl-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; align-items: center; }
-        .fl-actions .btn-primary { text-decoration: none; display: inline-flex; align-items: center; gap: 8px; padding: 0.6rem 1.1rem; }
-        .fl-actions .fl-addr { font-family: var(--font-mono); font-size: 0.85rem; color: var(--text-secondary); }
-        .fl-points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
-        .fl-point { background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); padding: 16px; font-size: 0.9rem; color: var(--text-secondary); line-height: 1.45; }
-        .fl-point strong { display: block; color: var(--text-primary); margin-bottom: 4px; }
-        .fl-note { margin-top: 14px; padding: 12px 14px; border-radius: var(--radius-default); background: color-mix(in srgb, var(--accent-warning) 12%, transparent); font-size: 0.88rem; line-height: 1.45; }
-        .fl-off { margin-top: 18px; }
-        .hub-apps { margin-top: 14px; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); padding: 18px 20px; }
-        .hub-apps h2 { margin: 0 0 4px; font-size: 1.05rem; }
+        .fl-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: center; }
+        .fl-hero img { width: 64px; height: 64px; }
+        .fl-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .fl-actions .btn-primary { text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
+        .fl-addr { font-family: var(--font-mono); font-size: 0.85rem; color: var(--text-secondary); overflow-wrap: anywhere; }
+        .fl-addr-box { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 4px 4px 4px 12px; border: 1px solid var(--border-default); border-radius: var(--radius-default); background: var(--bg-raised); }
+        .fl-lead { margin: 0 0 12px; color: var(--text-secondary); font-size: 0.9rem; }
+        .fl-note { margin-top: 12px; padding: 12px 14px; border-radius: var(--radius-default); background: color-mix(in srgb, var(--accent-warning) 12%, transparent); font-size: 0.88rem; line-height: 1.45; }
+        .hub-apps { margin-bottom: var(--space-md); }
+        .hub-apps > .section-heading { margin: 0 0 4px; }
         .hub-apps > p { margin: 0 0 8px; color: var(--text-secondary); font-size: 0.9rem; }
-        .hub-app { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 14px 0; border-top: 1px solid var(--border-subtle); }
+        .hub-app { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 6px 14px; align-items: start; padding: 14px 0; border-top: 1px solid var(--border-subtle); }
         .hub-app-ic { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-primary-soft); color: var(--accent-primary); }
         .hub-app-ic svg { width: 22px; height: 22px; }
         .hub-letter { font-weight: 700; font-size: 1.1rem; }
         .hub-app strong { display: block; }
         .hub-app .hub-desc { color: var(--text-secondary); font-size: 0.88rem; line-height: 1.4; }
-        .hub-who { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 0.88rem; }
+        .hub-ctl { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+        .hub-ctl select { padding: 5px 8px; font-size: 0.85rem; width: auto; max-width: 100%; background-color: transparent; border-color: var(--border-subtle); color: var(--text-secondary); }
+        .hub-ctl select:hover, .hub-ctl select:focus { border-color: var(--border-default); color: var(--text-primary); }
+        .hub-sub { grid-column: 2 / -1; min-width: 0; }
+        .hub-who { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 0.88rem; }
         .hub-who-label { color: var(--text-secondary); font-weight: 600; }
         .hub-who select { padding: 6px 8px; }
         .seg { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-body); }
@@ -48,7 +48,7 @@
         .chip:has(input:checked) { background: var(--accent-primary-soft); border-color: var(--accent-primary); color: var(--text-primary); }
         .chip:has(input:checked) .chip-av { background: var(--accent-primary); color: #fff; }
         .chip:has(input:focus-visible) { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
-        .hub-people-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; margin: 4px 0 10px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-body); font-size: 0.88rem; color: var(--text-secondary); }
+        .hub-people-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; margin: 4px 0 0; border-top: 1px solid var(--border-subtle); font-size: 0.88rem; color: var(--text-secondary); }
         .hub-people-bar .chips { flex: 1 1 auto; width: auto; }
         .hub-people-bar .chip { cursor: default; padding-right: 12px; }
         .hub-people-bar .btn-secondary { margin-left: auto; text-decoration: none; }
@@ -92,16 +92,18 @@
         .hub-form select, .hub-form input { padding: 6px 8px; }
         .hub-form input[type="number"] { width: 6rem; }
         .hub-more { border-top: 1px solid var(--border-subtle); }
-        .hub-more > summary { cursor: pointer; padding: 12px 0; font-size: 0.88rem; color: var(--text-secondary); }
+        .hub-more > summary { cursor: pointer; padding: 12px 0; font-size: 0.88rem; color: var(--text-secondary); list-style: none; display: flex; align-items: center; gap: 6px; }
+        .hub-more > summary::-webkit-details-marker { display: none; }
+        .hub-more > summary::after { content: ''; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg) translateY(-2px); margin-left: 4px; transition: transform .15s; }
+        .hub-more[open] > summary::after { transform: rotate(-135deg); }
         .hub-more > summary:hover { color: var(--text-primary); }
         .hub-more[open] > summary { padding-bottom: 4px; }
         .hub-more .hub-st:first-of-type { border-top: 0; }
         .hub-badge { margin-left: 6px; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; background: color-mix(in srgb, var(--accent-warning) 16%, transparent); color: var(--text-primary); }
-        @media (max-width: 600px) { .hub-st-body { padding-left: 0; } .hub-st-head { flex-wrap: wrap; } .hub-st-act { margin: -4px 0 12px 48px; } }
+        @media (max-width: 600px) { .hub-app { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 6px 12px; } .hub-app-ic { width: 32px; height: 32px; border-radius: 8px; } .hub-app-ic svg { width: 18px; height: 18px; } .hub-ctl { grid-column: 2 / -1; justify-content: space-between; } .hub-st-body { padding-left: 0; } .hub-st-head { flex-wrap: wrap; } .hub-st-act { margin: -4px 0 12px 48px; } }
         @media (max-width: 760px) {
-            .fl-hero { grid-template-columns: 1fr; text-align: left; padding: 20px; }
-            .fl-hero img { width: 56px; height: 56px; }
-            .fl-points { grid-template-columns: 1fr; }
+            .fl-hero { grid-template-columns: 1fr; }
+            .fl-hero img { display: none; }
         }
     </style>
 </head>
@@ -166,36 +168,34 @@
         </header>
 
         <main class="content-scroll" id="main-content" tabindex="-1">
-            <section class="fl-hero">
+            <header class="page-head">
+                <h1>Hub</h1>
+                <p>One address for everyone at home: their files, photos and more, each with their own password.</p>
+            </header>
+            <section class="card fl-hero">
                 <img src="files-app/hub.svg" alt="">
                 <div>
-                    <h1>AlvaOS Hub</h1>
-                    <p id="fl-text">One address for everyone at home: their files, photos and more, each with their own password. You choose which apps are in it and who sees them.</p>
+                    <p class="fl-lead" id="fl-text">You choose which apps are in it and who sees them.</p>
                     <div class="fl-actions" id="fl-actions"><span class="fl-addr">Checking…</span></div>
                     <div class="fl-note" id="fl-note" hidden></div>
                 </div>
             </section>
-            <section class="hub-apps" id="hub-apps" aria-labelledby="hub-apps-title" hidden>
-                <h2 id="hub-apps-title">Apps in the Hub</h2>
+            <section class="card hub-apps" id="hub-apps" aria-labelledby="hub-apps-title" hidden>
+                <h2 class="section-heading" id="hub-apps-title">Apps in the Hub</h2>
                 <p>Turn on what your household uses. An app that is off is not shown and does not run.</p>
                 <div class="hub-people-bar" id="hub-people-bar"></div>
                 <div id="hub-app-list"></div>
             </section>
-            <section class="hub-apps" id="hub-store" aria-labelledby="hub-store-title" hidden>
-                <h2 id="hub-store-title">Apps from the App Store</h2>
+            <section class="card hub-apps" id="hub-store" aria-labelledby="hub-store-title" hidden>
+                <h2 class="section-heading" id="hub-store-title">Apps from the App Store</h2>
                 <p>Show an installed app as a tile in the Hub. It opens in its own tab, with its own sign-in.</p>
                 <div id="hub-store-list"></div>
             </section>
-            <section class="hub-apps" id="hub-storage" aria-labelledby="hub-storage-title" hidden>
-                <h2 id="hub-storage-title">Where things are kept</h2>
-                <p>All of it is normal files in shared folders, backed up and limited like any folder.</p>
+            <section class="card hub-apps" id="hub-storage" aria-labelledby="hub-storage-title" hidden>
+                <h2 class="section-heading" id="hub-storage-title">Where things are kept</h2>
+                <p>Everything is normal files in shared folders, backed up and limited like any folder. People can open what their rights allow, the same as over the network.</p>
                 <div id="hub-storage-list"></div>
             </section>
-            <div class="fl-points">
-                <div class="fl-point"><strong>The same rights everywhere</strong>What someone may open or change over the network, they may in the Hub. Linux checks it, not a second list.</div>
-                <div class="fl-point"><strong>One sign-in</strong>Everyone from Storage › Users signs in once and sees the apps you gave them.</div>
-                <div class="fl-point"><strong>Light and built in</strong>No database, no containers. The Hub only runs when it is turned on.</div>
-            </div>
             <footer class="dash-footer">
                 <div>AlvaOS {{VERSION}}</div>
             </footer>
