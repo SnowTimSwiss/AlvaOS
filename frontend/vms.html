@@ -9,12 +9,12 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="notifications.css">
     <style>
-        .vm-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 22px; align-items: center; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); padding: 26px; }
-        .vm-hero-ic { width: 76px; height: 76px; border-radius: 20px; display: grid; place-items: center; background: var(--accent-primary-soft); color: var(--accent-primary); }
-        .vm-hero-ic svg { width: 38px; height: 38px; }
-        .vm-hero h1 { margin: 0 0 6px; font-size: 1.45rem; }
-        .vm-hero p { margin: 0; color: var(--text-secondary); line-height: 1.5; }
-        .vm-hero-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; align-items: center; }
+        .vm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0 16px; flex-wrap: wrap; }
+        .vm-head-actions { margin-bottom: var(--space-lg); }
+        .dash-footer a { color: var(--text-secondary); text-decoration: none; }
+        .vm-head .page-head { flex: 1 1 360px; }
+        .vm-head-actions { display: flex; gap: 10px; align-items: center; }
+        .vm-head-actions:empty { display: none; }
         .vm-card { margin-top: 14px; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); padding: 18px 20px; }
         .vm-card h2 { margin: 0 0 4px; font-size: 1.05rem; }
         .vm-card > p { margin: 0 0 12px; color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; }
@@ -36,8 +36,17 @@
         .vm-problem { color: var(--accent-danger); font-size: 0.86rem; margin-top: 6px; }
         .vm-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
         .vm-actions button { white-space: nowrap; }
-        .btn-quiet { background: none; border-color: transparent; color: var(--text-secondary); }
-        .btn-quiet:hover { background: var(--bg-hover); color: var(--text-primary); }
+        .vm-menu { position: relative; }
+        .vm-menu > summary { list-style: none; cursor: pointer; width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border-default); border-radius: var(--radius-btn); color: var(--text-secondary); background: var(--bg-card); font-size: 1.15rem; line-height: 1; }
+        .vm-menu > summary::-webkit-details-marker { display: none; }
+        .vm-menu > summary:hover, .vm-menu[open] > summary { background: var(--bg-hover); color: var(--text-primary); }
+        .vm-menu-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 230px; padding: 6px; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-default); box-shadow: var(--shadow-md); display: flex; flex-direction: column; }
+        .vm-menu-pop button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 0.88rem; color: var(--text-primary); }
+        .vm-menu-pop button:hover:not(:disabled) { background: var(--bg-hover); }
+        .vm-menu-pop button:disabled { color: var(--text-tertiary); cursor: not-allowed; }
+        .vm-menu-pop button small { display: block; color: var(--text-secondary); font-size: 0.78rem; margin-top: 2px; font-weight: 400; }
+        .vm-menu-pop button.danger { color: var(--accent-danger); }
+        .vm-menu-pop button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-danger) 10%, transparent); }
         .vm-link { background: none; border: 0; padding: 0 4px; color: var(--accent-primary); cursor: pointer; text-decoration: underline; font: inherit; }
         .vm-empty { text-align: center; padding: 34px 20px; color: var(--text-secondary); }
         .vm-empty strong { display: block; color: var(--text-primary); font-size: 1.05rem; margin-bottom: 6px; }
@@ -70,17 +79,15 @@
         .vm-port select { padding: 8px 6px; width: auto; flex: none; }
         .vm-error { color: var(--accent-danger); font-size: 0.88rem; min-height: 1.2em; }
         /* The screen */
-        .vm-screen { position: fixed; inset: 0; z-index: 200; background: #000; display: flex; flex-direction: column; }
-        .vm-screen-bar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: #161b22; color: #e6edf3; font-size: 0.9rem; }
+        .vm-screen { position: fixed; inset: 0; z-index: 200; background: var(--console-bg); display: flex; flex-direction: column; }
+        .vm-screen-bar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: var(--console-bg); color: var(--console-fg); font-size: 0.9rem; border-bottom: 1px solid color-mix(in srgb, var(--console-fg) 18%, transparent); }
         .vm-screen-bar strong { margin-right: auto; }
-        .vm-screen-bar button { background: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; font-size: 0.85rem; }
-        .vm-screen-bar button:hover { background: #30363d; }
+        .vm-screen-bar button { background: color-mix(in srgb, var(--console-fg) 10%, transparent); color: var(--console-fg); border: 1px solid color-mix(in srgb, var(--console-fg) 22%, transparent); border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; font-size: 0.85rem; }
+        .vm-screen-bar button:hover { background: color-mix(in srgb, var(--console-fg) 20%, transparent); }
         .vm-screen-view { position: relative; flex: 1; min-height: 0; }
         .vm-screen-msg[hidden] { display: none; }
-        .vm-screen-msg { position: absolute; inset: 0; display: grid; place-items: center; color: #e6edf3; text-align: center; padding: 20px; pointer-events: none; }
+        .vm-screen-msg { position: absolute; inset: 0; display: grid; place-items: center; color: var(--console-fg); text-align: center; padding: 20px; pointer-events: none; }
         @media (max-width: 760px) {
-            .vm-hero { grid-template-columns: 1fr; padding: 20px; }
-            .vm-hero-ic { width: 56px; height: 56px; }
             .vm { grid-template-columns: 44px minmax(0, 1fr); }
             .vm-actions { grid-column: 1 / -1; justify-content: flex-start; }
             .vm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -150,18 +157,17 @@
         </header>
 
                 <main class="content-scroll" id="main-content" tabindex="-1">
-            <section class="vm-hero">
-                <div class="vm-hero-ic" id="vm-hero-ic"></div>
-                <div>
+            <div class="vm-head">
+                <header class="page-head">
                     <h1>Virtual machines</h1>
-                    <p>Run Windows, Linux or anything else inside this NAS, each in its own window in the browser. The disks are normal files in a shared folder, so restore points and backups cover them too.</p>
-                    <div class="vm-hero-actions" id="vm-actions"></div>
-                </div>
-            </section>
+                    <p>Run Windows, Linux or anything else inside this NAS, each in its own window in the browser. The disks live in a shared folder, so restore points and backups cover them too.</p>
+                </header>
+                <div class="vm-head-actions" id="vm-actions"></div>
+            </div>
             <div id="vm-setup"></div>
             <div class="vm-list" id="vm-list"></div>
             <footer class="dash-footer">
-                <div>AlvaOS {{VERSION}}</div>
+                <div>AlvaOS {{VERSION}} &bull; <a href="https://github.com/SnowTimSwiss/AlvaOS" target="_blank" rel="noopener">GitHub</a></div>
             </footer>
         </main>
     </div>

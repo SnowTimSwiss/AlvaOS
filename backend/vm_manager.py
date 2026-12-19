@@ -499,7 +499,7 @@ class VmManager:
             return None, 'That virtual machine is not there.'
         result, error = self.helper(['vm-snapshots', vm_id], 60)
         if error or result is None:
-            return None, error or 'The snapshots could not be read.'
+            return None, error or 'The restore points could not be read.'
         return list(result.get('snapshots') or []), ''
 
     def snapshot(self, vm_id: str, what: str, name: str = '') -> tuple[bool, str]:
@@ -508,16 +508,16 @@ class VmManager:
         if not cfg:
             return False, 'That virtual machine is not there.'
         if what not in ('take', 'apply', 'delete'):
-            return False, 'Take, apply or delete a snapshot.'
+            return False, 'Create, restore or delete a restore point.'
         if STATES.get(self.unit_state(vm_id), 'stopped') != 'stopped':
-            return False, 'Shut it down first: a snapshot is taken and used while the machine is off.'
+            return False, 'Shut it down first: restore points are created and used while the machine is off.'
         args = ['vm-snapshot', vm_id, what] + ([name] if what != 'take' else [])
         result, error = self.helper(args, 900)
         if error or result is None:
             return False, error or 'That did not work.'
-        return True, {'take': f'Snapshot of "{cfg["name"]}" taken.',
+        return True, {'take': f'Restore point of "{cfg["name"]}" created.',
                       'apply': f'"{cfg["name"]}" is back as it was then.',
-                      'delete': 'The snapshot is deleted.'}[what]
+                      'delete': 'The restore point is deleted.'}[what]
 
     def action(self, vm_id: str, what: str) -> tuple[bool, str]:
         cfg = self._find(vm_id)
@@ -560,7 +560,7 @@ class VmManager:
             if state not in ('running', 'starting', 'stopping'):
                 return False, 'It is not running.'
             _res, error = self.run([CMD['SYSTEMCTL'], 'kill', '--signal=SIGKILL', unit], timeout=30)
-            return (False, error) if error else (True, f'"{cfg["name"]}" is switched off.')
+            return (False, error) if error else (True, f'"{cfg["name"]}" was forced off.')
         return False, 'That is not something a virtual machine can do.'
 
     def _memory_problem(self, cfg: dict[str, Any]) -> str:

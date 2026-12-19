@@ -8,6 +8,24 @@
     <script src="theme.js"></script>
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="notifications.css">
+    <style>
+        .upd-recheck { background: none; border: 0; padding: 0; margin-top: 6px; font: inherit; font-size: 0.85rem; color: var(--text-secondary); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+        .upd-recheck:hover:not(:disabled) { color: var(--text-primary); }
+        .upd-recheck[hidden] { display: none; }
+        details.upd-inline summary { color: var(--text-secondary); display: flex; align-items: center; gap: 4px; list-style: none; }
+        details.upd-inline summary::-webkit-details-marker { display: none; }
+        details.upd-inline summary:hover { color: var(--text-primary); }
+        details.upd-inline summary .chev { width: 14px; height: 14px; transition: transform 0.2s; }
+        details.upd-inline[open] summary .chev { transform: rotate(90deg); }
+        .dash-footer a { color: var(--text-secondary); text-decoration: none; }
+        .upd-apps { margin-bottom: var(--space-md); }
+        .upd-apps-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+        .upd-apps-head h2 { margin: 0; font-size: 1.05rem; }
+        .upd-apps .upd-row { align-items: center; gap: 12px; }
+        .upd-apps .upd-row > div { flex: 1; min-width: 0; }
+        .upd-apps .upd-row > .btn-secondary { flex-shrink: 0; }
+        .upd-apps-sub { margin: 0 0 8px; color: var(--text-secondary); font-size: 0.88rem; }
+    </style>
 </head>
 
 <body>
@@ -74,18 +92,18 @@
             <section class="status-line" id="upd-status" data-level="loading" aria-live="polite">
                 <div class="status-line-icon" id="upd-status-icon"><i data-lucide="loader-circle" aria-hidden="true"></i></div>
                 <div class="status-line-text">
-                    <h1 id="upd-title">Looking for updates...</h1>
+                    <h1 id="upd-title">Looking for updates…</h1>
                     <p id="upd-sub">This takes a second.</p>
+                    <button type="button" class="upd-recheck" id="upd-check-btn" hidden>Check again</button>
                 </div>
                 <div class="upd-actions">
-                    <button type="button" class="btn-secondary" id="upd-check-btn" hidden>Check now</button>
                     <button type="button" class="btn-primary" id="upd-install-btn" hidden>Install update</button>
                 </div>
             </section>
 
             <div class="upd-progress" id="upd-progress" hidden>
                 <div class="upd-progress-track"><span id="upd-progress-bar"></span></div>
-                <div class="upd-progress-text" id="upd-progress-text">Starting...</div>
+                <div class="upd-progress-text" id="upd-progress-text">Starting…</div>
             </div>
 
             <section class="card upd-notes" id="upd-notes" hidden>
@@ -97,16 +115,25 @@
                 <p class="upd-notes-foot">Installing takes a few minutes. Your files, apps and settings stay as they are, and this page reconnects by itself.</p>
             </section>
 
+            <section class="card upd-apps" id="upd-apps" hidden>
+                <div class="upd-apps-head">
+                    <h2>App updates</h2>
+                    <button type="button" class="btn-secondary" id="upd-apps-all" hidden>Update all apps</button>
+                </div>
+                <p class="upd-apps-sub" id="upd-apps-sub"></p>
+                <div class="upd-list" id="upd-apps-list"></div>
+            </section>
+
             <section class="card upd-system" id="upd-system">
                 <div class="upd-system-row">
                     <div>
-                        <h2>System packages</h2>
-                        <p id="upd-system-text">Checking the Debian base system...</p>
+                        <h2>Security updates</h2>
+                        <p id="upd-system-text">Checking the system underneath AlvaOS…</p>
                     </div>
-                    <button type="button" class="btn-secondary" id="upd-system-install" hidden>Install all</button>
+                    <button type="button" class="btn-secondary" id="upd-system-install" hidden>Install now</button>
                 </div>
                 <details class="upd-inline" id="upd-system-more" hidden>
-                    <summary>Choose packages</summary>
+                    <summary><i data-lucide="chevron-right" class="chev" aria-hidden="true"></i> Choose packages</summary>
                     <div id="upd-system-list" class="upd-pkg-list"></div>
                     <button type="button" class="btn-secondary" id="upd-system-install-selected">Install selected</button>
                 </details>
@@ -141,7 +168,7 @@
             </details>
 
             <details class="sysinfo upd-section" id="upd-settings">
-                <summary><i data-lucide="settings" aria-hidden="true"></i> Settings <i data-lucide="chevron-down" class="chev" aria-hidden="true"></i></summary>
+                <summary><i data-lucide="settings" aria-hidden="true"></i> Automatic updates <i data-lucide="chevron-down" class="chev" aria-hidden="true"></i></summary>
                 <div class="upd-section-body upd-settings">
                     <label class="upd-setting">
                         <span><strong>Look for updates automatically</strong><small>Once a day and after a restart. You get a notification; nothing is installed without you.</small></span>
@@ -152,7 +179,7 @@
                         <span class="toggle"><input type="checkbox" id="set-auto-apply"><span class="toggle-slider"></span></span>
                     </label>
                     <label class="upd-setting">
-                        <span><strong>Install system package updates automatically</strong><small>Security fixes for the Debian base system.</small></span>
+                        <span><strong>Install security updates automatically</strong><small>Fixes for the system underneath AlvaOS.</small></span>
                         <span class="toggle"><input type="checkbox" id="set-auto-apply-debian"><span class="toggle-slider"></span></span>
                     </label>
                     <label class="upd-setting">
@@ -167,7 +194,7 @@
             </details>
 
             <footer class="dash-footer">
-                <div>AlvaOS <span id="upd-current-version">{{VERSION}}</span></div>
+                <div>AlvaOS <span id="upd-current-version">{{VERSION}}</span> &bull; <a href="https://github.com/SnowTimSwiss/AlvaOS" target="_blank" rel="noopener">GitHub</a></div>
             </footer>
         </main>
     </div>

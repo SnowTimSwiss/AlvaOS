@@ -1,8 +1,8 @@
 // AlvaOS Updates page.
 //
 // The first screen says in one sentence whether AlvaOS is up to date, shows
-// what is new when it is not, and offers one button. System packages, going
-// back to an earlier version, USB installs, history and settings are folded
+// what is new when it is not, and offers one button. App updates, security updates, going
+// back to an earlier version, USB installs, history and automatic updates are folded
 // away below. API_BASE comes from app.js.
 
 let lastCheck = null;          // last /updates/alvaos/check answer
@@ -150,7 +150,7 @@ function renderCheck(data) {
     if (data?.update_available && data.release) {
         const latest = cleanVersion(data.latest_version || data.release.tag_name);
         setStatus('info', `AlvaOS ${latest} is ready to install`,
-            `You have ${current || 'an older version'}. See what changed below.`, { install: true });
+            `You have ${current || 'an older version'}. See what changed below.`, { install: true, check: false });
         $('upd-notes-title').textContent = `What's new in ${latest}`;
         $('upd-notes-date').textContent = data.release.published_at ? `Released ${timeAgo(data.release.published_at)}` : '';
         renderNotes(data.release.body);
@@ -167,7 +167,7 @@ async function checkAlvaos(force = false) {
     const channel = $('set-channel')?.value || 'stable';
     if (force) {
         $('upd-check-btn').disabled = true;
-        $('upd-check-btn').textContent = 'Checking...';
+        $('upd-check-btn').textContent = 'Checking…';
     }
     try {
         const res = await apiFetch(`/updates/alvaos/check?channel=${encodeURIComponent(channel)}${force ? '&force=1' : ''}`);
@@ -188,7 +188,7 @@ async function checkAlvaos(force = false) {
         setStatus('warn', 'Could not look for updates', 'The NAS did not answer. Try again in a moment.', { check: true });
     } finally {
         $('upd-check-btn').disabled = false;
-        $('upd-check-btn').textContent = 'Check now';
+        $('upd-check-btn').textContent = 'Check again';
     }
 }
 
@@ -214,7 +214,7 @@ async function installAlvaos(asked = false) {
     if (!ok) return;
 
     $('upd-install-btn').disabled = true;
-    showProgress(5, 'Starting the download...');
+    showProgress(5, 'Starting the download…');
     try {
         const res = await apiFetch('/updates/alvaos/apply', { method: 'POST', json: { url, version: release.tag_name || '' } });
         if (!res) return;
@@ -252,14 +252,14 @@ function startTransition(title) {
     transitionActive = true;
     transitionDisconnected = false;
     setStatus('loading', title, 'Keep this page open. It reconnects by itself when AlvaOS is back.', { check: false });
-    showProgress(10, 'Preparing...');
+    showProgress(10, 'Preparing…');
     pollStatus();
 }
 
 function markDisconnected() {
     if (!transitionActive || transitionDisconnected) return;
     transitionDisconnected = true;
-    showProgress(90, 'AlvaOS is restarting. Reconnecting...');
+    showProgress(90, 'AlvaOS is restarting. Reconnecting…');
 }
 
 function startReconnect() {
@@ -270,7 +270,7 @@ function startReconnect() {
             if (res.ok || res.status === 401) {
                 clearInterval(reconnectPoll);
                 reconnectPoll = null;
-                showProgress(100, 'Done. Reloading...');
+                showProgress(100, 'Done. Reloading…');
                 setTimeout(() => {
                     window.location.href = res.status === 401 ? '/login.html' : 'updates.html';
                 }, 700);
@@ -310,13 +310,13 @@ function pollStatus() {
             }
             if (data.status && data.status !== 'idle') {
                 const percent = typeof data.progress?.percent === 'number' ? data.progress.percent : 50;
-                showProgress(percent, data.message || 'Working...');
+                showProgress(percent, data.message || 'Working…');
             } else if (data.status === 'idle' && transitionActive) {
                 stopStatusPoll();
                 if (transitionDisconnected) {
                     startReconnect();
                 } else {
-                    showProgress(100, 'Done. Reloading...');
+                    showProgress(100, 'Done. Reloading…');
                     setTimeout(() => window.location.reload(), 700);
                 }
             }
@@ -328,6 +328,85 @@ function pollStatus() {
             }
         }
     }, 3000);
+}
+
+// ── App updates ─────────────────────────────────────────────────────────────
+
+let appUpdates = [];
+let appUpdateBusy = false;
+
+async function loadAppUpdates() {
+    try {
+        const res = await apiFetch('/apps/installed');
+        const data = res && res.ok ? await readJson(res) : null;
+        const apps = Array.isArray(data?.apps) ? data.apps : [];
+        appUpdates = apps.filter((a) => a.update_available === true && a.source !== 'custom_compose');
+    } catch (_err) {
+        appUpdates = [];
+    }
+    renderAppUpdates();
+}
+
+function appVersionText(app) {
+    const from = cleanVersion(app.installed_version);
+    const to = cleanVersion(app.catalog_version);
+    return from && to && from !== to ? `${from} → ${to}` : 'A newer version is ready';
+}
+
+function renderAppUpdates() {
+    const box = $('upd-apps');
+    box.hidden = appUpdates.length === 0;
+    if (!appUpdates.length) return;
+    $('upd-apps-sub').textContent = `${plural(appUpdates.length, 'app')} can be updated. Each app restarts briefly; its data stays.`;
+    $('upd-apps-all').hidden = appUpdates.length < 2;
+    $('upd-apps-all').disabled = appUpdateBusy;
+    $('upd-apps-list').innerHTML = appUpdates.map((app) => `
+        <div class="upd-row">
+            <div><strong>${escapeHtml(app.name || app.app_id)}</strong><small>${escapeHtml(appVersionText(app))}</small></div>
+            <button type="button" class="btn-secondary" data-app-update="${escapeHtml(app.app_id)}"${appUpdateBusy ? ' disabled' : ''}>Update</button>
+        </div>`).join('');
+    $('upd-apps-list').querySelectorAll('[data-app-update]').forEach((btn) => btn.addEventListener('click', () => updateApps([btn.dataset.appUpdate])));
+}
+
+// Waits until the backend reports the app's update as finished.
+async function waitForApp(appId) {
+    const started = Date.now();
+    while (Date.now() - started < 1800 * 1000) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const res = await apiFetch('/apps/install/status');
+        const data = res && res.ok ? await readJson(res) : null;
+        if (!data || String(data.app_id || '') !== appId) continue;
+        const status = String(data.status || '').toLowerCase();
+        if (status === 'success') return;
+        if (status === 'error') throw new Error(data.message || 'The update did not finish.');
+    }
+    throw new Error('The update is taking too long. Check the Apps page.');
+}
+
+async function updateApps(ids) {
+    if (appUpdateBusy) return;
+    const names = appUpdates.filter((a) => ids.includes(a.app_id)).map((a) => a.name || a.app_id);
+    const ok = await window.showConfirm(
+        ids.length === 1 ? `Update ${names[0]}?\nThe app restarts briefly. Its data stays.` : `Update ${plural(ids.length, 'app')}?\nEach app restarts briefly, one after the other. Their data stays.`,
+        { confirmLabel: ids.length === 1 ? `Update ${names[0]}` : 'Update all apps' });
+    if (!ok) return;
+    appUpdateBusy = true;
+    renderAppUpdates();
+    try {
+        for (const id of ids) {
+            const name = (appUpdates.find((a) => a.app_id === id) || {}).name || id;
+            const res = await apiFetch(`/apps/${encodeURIComponent(id)}/update`, { method: 'POST', json: {} });
+            const data = (await readJson(res)) || {};
+            if (!res || !res.ok) throw new Error(apiErrorMessage(res, data, `${name} did not update`));
+            await waitForApp(id);
+            window.showToast(`${name} is up to date`, 'success');
+        }
+    } catch (err) {
+        window.showToast(err.message || 'The update did not finish.', 'error');
+    } finally {
+        appUpdateBusy = false;
+        await loadAppUpdates();
+    }
 }
 
 // ── System packages (Debian) ────────────────────────────────────────────────
@@ -345,7 +424,7 @@ async function checkDebian() {
         if (!res) return;
         const data = await readJson(res);
         if (!res.ok || !data || data.error) {
-            $('upd-system-text').textContent = 'Could not check the base system right now. Nothing was changed.';
+            $('upd-system-text').textContent = 'Could not check for security updates right now. Nothing was changed.';
             $('upd-system-install').hidden = true;
             $('upd-system-more').hidden = true;
             return;
@@ -353,11 +432,11 @@ async function checkDebian() {
         debianState = data;
         const updates = Array.isArray(data.updates) ? data.updates : [];
         if (!updates.length) {
-            $('upd-system-text').textContent = `${debianLabel(data.os_upgrade?.current)} is up to date.`;
+            $('upd-system-text').textContent = 'The system underneath AlvaOS is up to date.';
             $('upd-system-install').hidden = true;
             $('upd-system-more').hidden = true;
         } else {
-            $('upd-system-text').textContent = `${plural(updates.length, 'package update')} ready, mostly security and bug fixes.`;
+            $('upd-system-text').textContent = `${plural(updates.length, 'update')} for the system underneath AlvaOS, mostly security fixes.`;
             $('upd-system-install').hidden = false;
             $('upd-system-more').hidden = false;
             const list = $('upd-system-list');
@@ -377,27 +456,27 @@ async function checkDebian() {
             $('upd-os-upgrade').hidden = true;
         }
     } catch (_err) {
-        $('upd-system-text').textContent = 'Could not check the base system right now. Nothing was changed.';
+        $('upd-system-text').textContent = 'Could not check for security updates right now. Nothing was changed.';
     }
 }
 
 async function applyDebian(packages) {
     const count = packages ? packages.length : (debianState?.updates || []).length;
-    const ok = await window.showConfirm(`Install ${plural(count, 'system package update')}?\nThis usually takes a minute and needs no restart.`, { confirmLabel: 'Install' });
+    const ok = await window.showConfirm(`Install ${plural(count, 'security update')}?\nThis usually takes a minute and needs no restart.`, { confirmLabel: 'Install' });
     if (!ok) return;
     $('upd-system-install').disabled = true;
-    $('upd-system-text').textContent = 'Installing system updates...';
+    $('upd-system-text').textContent = 'Installing security updates…';
     try {
         const res = await apiFetch('/updates/debian/apply', { method: 'POST', json: packages ? { packages } : {} });
         if (!res) return;
         const data = (await readJson(res)) || {};
         if (!res.ok || !data.success) {
-            window.showToast(apiErrorMessage(res, data, 'System updates did not install'), 'error');
+            window.showToast(apiErrorMessage(res, data, 'Security updates did not install'), 'error');
         } else {
-            window.showToast('System updates installed', 'success');
+            window.showToast('Security updates installed', 'success');
         }
     } catch (_err) {
-        window.showToast('System updates did not install', 'error');
+        window.showToast('Security updates did not install', 'error');
     } finally {
         $('upd-system-install').disabled = false;
         await Promise.all([checkDebian(), loadHistory()]);
@@ -413,7 +492,7 @@ async function applyOsUpgrade() {
     );
     if (!ok) return;
     $('upd-os-upgrade-btn').disabled = true;
-    $('upd-os-upgrade-text').textContent = 'Upgrading the base system. This can take a long time...';
+    $('upd-os-upgrade-text').textContent = 'Upgrading the base system. This can take a long time…';
     try {
         const res = await apiFetch('/updates/debian/os-upgrade', { method: 'POST', json: { target_codename: os.target.codename } });
         if (!res) return;
@@ -421,7 +500,7 @@ async function applyOsUpgrade() {
         if (!res.ok || !data.success) {
             window.showToast(apiErrorMessage(res, data, 'The release upgrade did not finish'), 'error');
         } else {
-            window.showToast('Release upgrade done. Restart the NAS in Settings › Power.', 'success');
+            window.showToast('Release upgrade done. Restart the NAS in Settings › Power & hardware.', 'success');
         }
     } catch (_err) {
         window.showToast('The release upgrade did not finish', 'error');
@@ -483,7 +562,7 @@ async function rollback(version) {
 
 async function scanOffline() {
     const list = $('upd-offline-list');
-    list.innerHTML = '<div class="metric-sub">Looking...</div>';
+    list.innerHTML = '<div class="metric-sub">Looking…</div>';
     try {
         const res = await apiFetch('/updates/offline/scan', { method: 'POST', json: {} });
         if (!res) return;
@@ -618,12 +697,13 @@ async function init() {
     $('upd-system-install-selected').addEventListener('click', () => {
         const packages = Array.from(document.querySelectorAll('.upd-pkg-box:checked')).map((b) => b.value);
         if (!packages.length) {
-            window.showToast('Tick at least one package.', 'info', { record: false });
+            window.showToast('Choose at least one package.', 'info', { record: false });
             return;
         }
         applyDebian(packages);
     });
     $('upd-os-upgrade-btn').addEventListener('click', applyOsUpgrade);
+    $('upd-apps-all').addEventListener('click', () => updateApps(appUpdates.map((a) => a.app_id)));
     $('upd-offline-scan').addEventListener('click', scanOffline);
     ['set-auto-check', 'set-auto-apply', 'set-auto-apply-debian'].forEach((id) => $(id).addEventListener('change', saveSettings));
     $('set-channel').addEventListener('change', async () => {
@@ -634,6 +714,7 @@ async function init() {
     await loadSettings();
     if (await resumeIfBusy()) return;
     await checkAlvaos(false);
+    loadAppUpdates();
     checkDebian();
     loadRollback();
     loadHistory();
