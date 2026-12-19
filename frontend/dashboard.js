@@ -22,6 +22,13 @@
 
     const esc = (v) => window.escapeHtml(v);
     const issues = {};          // source -> [issue]
+    let lastUpdated = 0;
+    function showUpdated() {
+        if (!lastUpdated) return;
+        const minutes = Math.floor((Date.now() - lastUpdated) / 60000);
+        setText('last-update', minutes < 1 ? 'just now' : (minutes === 1 ? '1 minute ago' : `${minutes} minutes ago`));
+    }
+    setInterval(showUpdated, 30000);
     let lastSystem = null;      // last /system/info payload
     let lastCounters = null;    // { ts, net, disk } for rate calculation
     let history = [];
@@ -50,13 +57,7 @@
     }
 
     function formatBytes(bytes) {
-        const value = Number(bytes) || 0;
-        const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-        let i = 0;
-        let v = value;
-        while (v >= 1000 && i < units.length - 1) { v /= 1000; i += 1; }
-        const digits = v >= 100 || i === 0 ? 0 : (v >= 10 ? 1 : 2);
-        return `${v.toFixed(digits)} ${units[i]}`;
+        return window.alvaosFormatBytes(Number(bytes) || 0);
     }
 
     function formatGb(gb) {
@@ -98,7 +99,7 @@
     function whenNext(value) {
         const d = new Date(value);
         if (!Number.isFinite(d.getTime())) return '';
-        const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+        const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
         const startOfDay = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
         const dayDiff = Math.round((startOfDay(d) - startOfDay(new Date())) / 86400000);
         if (d.getTime() < Date.now()) return 'soon';
@@ -198,6 +199,7 @@
             label = 'Filling up';
         }
 
+        const several = pools.length > 1;
         const rows = pools.map((pool) => {
             const name = esc(pool.name || pool.id || 'pool');
             if (!pool.mounted || num(pool.percent) === null) {
@@ -205,12 +207,13 @@
             }
             const pct = Math.max(0, Math.min(100, num(pool.percent)));
             const barState = pct >= 95 ? 'bad' : (pct >= 85 ? 'warn' : '');
-            return `
+            const bar = `<div class="ov-bar" role="img" aria-label="${name}: ${pct.toFixed(0)}% used"><span class="${barState}" style="width:${pct}%"></span></div>`;
+            // One pool: the bar under the headline says it all. Several: one line each.
+            return several ? `
                 <div class="ov-row">
                     <span class="ov-row-name">${name}</span>
                     <span class="ov-row-meta">${esc(formatGb(pool.free_gb))} free</span>
-                </div>
-                <div class="ov-bar" role="img" aria-label="${name}: ${pct.toFixed(0)}% used"><span class="${barState}" style="width:${pct}%"></span></div>`;
+                </div>${bar}` : bar;
         }).join('');
 
         // Data checks (btrfs scrub): the most recent one over all pools, and
@@ -242,9 +245,9 @@
         setCard('storage', {
             state,
             label,
-            value: mounted.length > 0 ? `${formatGb(free)} free` : 'Storage is offline',
+            value: mounted.length > 0 ? `${formatGb(free)} free of ${formatGb(total)}` : 'Storage is offline',
             sub: mounted.length > 0
-                ? `of ${formatGb(total)} in ${plural(pools.length, 'pool')}`
+                ? (several ? `In ${plural(pools.length, 'pool')}` : '')
                 : 'Your files cannot be reached right now.',
             listHtml: rows + checkHtml,
         });
@@ -299,7 +302,7 @@
         }).join('');
         const buddyHtml = peers.length
             ? peerRows
-            : (state === 'ok' || state === 'neutral' ? '<div class="ov-row ov-hint"><span>No buddy yet: an offsite copy at a friend\'s NAS.</span></div>' : '');
+            : (state === 'ok' || state === 'neutral' ? '<div class="ov-row ov-hint"><span>Tip: keep a second copy at a friend\'s NAS.</span></div>' : '');
 
         setCard('backup', { state, label, value, sub, listHtml: buddyHtml });
         setIssues('backup', found);
@@ -322,21 +325,23 @@
                 sub: 'Files, photos, calendar and more for everyone at home, in the browser and on the phone. One click to turn on.' });
             return;
         }
-        const apps = (hub.apps || []).filter((a) => a.enabled).length;
+        const enabled = (hub.apps || []).filter((a) => a.enabled);
+        const names = enabled.map((a) => String(a.name || a.title || a.id || '')).filter(Boolean);
         const people = (hub.people || []).length;
+        const what = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
         setCard('hub', hub.running
-            ? { state: 'ok', label: 'On', value: `${apps} ${apps === 1 ? 'app' : 'apps'} for ${people} ${people === 1 ? 'person' : 'people'}`,
-                sub: people ? 'Open it from the Hub page.' : 'Add the people who will use it: Storage › Users.' }
+            ? { state: 'ok', label: 'On', value: people ? `${people} ${people === 1 ? 'person uses' : 'people use'} the Hub` : 'Ready for your family',
+                sub: people ? (what || 'Files, photos and more in one place.') : 'Add the people who will use it: Storage › Users.' }
             : { state: 'warn', label: 'Starting', value: 'The Hub is starting', sub: 'This takes a few seconds.' });
     }
 
     function renderLink(link) {
         if (!link || link.error) {
-            setCard('link', { state: 'unknown', label: 'Unknown', value: 'Could not check AlvaOS Link', sub: 'Open Settings › AlvaOS Link.' });
+            setCard('link', { state: 'unknown', label: 'Unknown', value: 'Could not check remote access', sub: 'Open Settings › Remote access.' });
             return;
         }
         if (!link.available) {
-            setCard('link', { state: 'warn', label: 'Not running', value: 'AlvaOS Link is not running', sub: 'Phones and buddies cannot reach this NAS away from home. Restart the NAS or reinstall the update.' });
+            setCard('link', { state: 'warn', label: 'Not running', value: 'Remote access is not running', sub: 'Phones and buddies cannot reach this NAS away from home. Restart the NAS or reinstall the update.' });
             return;
         }
         if (!link.enabled) {
@@ -347,7 +352,7 @@
         const peers = (link.peers || []).length;
         setCard('link', link.online
             ? { state: 'ok', label: 'On', value: 'Reachable from anywhere', sub: peers ? `${peers} ${peers === 1 ? 'phone or buddy' : 'phones and buddies'} paired.` : 'Nothing is paired yet: connect a phone from the Hub.' }
-            : { state: 'warn', label: 'Connecting', value: 'Looking for a way out', sub: 'AlvaOS Link is on and looking for the internet.' });
+            : { state: 'warn', label: 'Connecting', value: 'Looking for the internet', sub: 'Remote access is on and connecting. This can take a minute.' });
     }
 
     function renderApps(appsPayload, containersPayload) {
@@ -385,7 +390,8 @@
         // A stopped app is a choice, not a problem. Only an app that is half
         // running (one of its containers died) is worth a look.
         let state = 'ok';
-        let label = 'Running';
+        let label = `${running} of ${rows.length} running`;
+        if (running === rows.length) label = 'All running';
         if (partial.length) {
             state = 'warn';
             label = 'Check';
@@ -397,21 +403,21 @@
             label = 'All stopped';
         }
 
-        const parts = [`${running} running`];
+        const parts = [];
         if (stopped) parts.push(`${stopped} stopped`);
         if (updates) parts.push(plural(updates, 'update') + ' ready');
 
         const shown = rows.slice(0, 4);
         const statusText = { running: 'running', stopped: 'stopped', partial: 'not fully running', unknown: '' };
         const dotState = { running: 'ok', stopped: 'off', partial: 'warn', unknown: 'off' };
-        const list = shown.map((r) => `<div class="ov-row"><span class="ov-row-name"><span class="ov-dot ${dotState[r.status]}"></span>${esc(r.name)}</span><span class="ov-row-meta">${statusText[r.status]}</span></div>`).join('')
+        const list = shown.map((r) => `<div class="ov-row"><span class="ov-row-name"><span class="ov-dot ${dotState[r.status]}" role="img" aria-label="${statusText[r.status]}"></span>${esc(r.name)}</span>${r.update ? '<span class="ov-row-meta">update ready</span>' : (r.status === 'partial' ? '<span class="ov-row-meta">not fully running</span>' : '')}</div>`).join('')
             + (rows.length > shown.length ? `<div class="ov-row ov-hint"><span>and ${rows.length - shown.length} more</span></div>` : '');
 
         setCard('apps', {
             state,
             label,
             value: plural(apps.length, 'app') + ' installed',
-            sub: containers ? parts.join(', ') : 'Could not check which apps are running.',
+            sub: containers ? (parts.length ? `${parts.join(', ')}.` : '') : 'Could not check which apps are running.',
             listHtml: list,
         });
         setIssues('apps', partial.map((r) => ({
@@ -432,13 +438,9 @@
                 value: `${version ? `AlvaOS ${version}` : 'An update'} is ready`,
                 sub: 'Installing takes a few minutes. Your files stay where they are.',
             });
-            setIssues('updates', [{
-                level: 'info',
-                title: `${version ? `AlvaOS ${version}` : 'An update'} is ready to install`,
-                detail: 'See what changed and install it when it suits you.',
-                href: 'updates.html',
-                action: 'View update',
-            }]);
+            // News, not a problem: the Updates card and the sidebar say it, the
+            // headline keeps answering "is everything OK?".
+            setIssues('updates', []);
         } else {
             setCard('updates', {
                 state: 'ok',
@@ -663,7 +665,8 @@
         setText('mem-detail', `${formatGb(data?.memory?.used_gb)} of ${formatGb(data?.memory?.total_gb)} in use`);
         setText('os-version', `${data?.system?.os || '-'} ${data?.system?.os_version || ''}`.trim());
         setText('alvaos-version', data?.version || '-');
-        setText('last-update', new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+        lastUpdated = Date.now();
+        showUpdated();
     }
 
     // ── Polling ──────────────────────────────────────────────────────────────
@@ -744,14 +747,22 @@
     // Graphics cards: load, video memory and temperature of each, as far as the card says. Asked every few
     // seconds while the page is open, and rarely when the NAS has none.
     let gpuTimer = 0;
-    const gib = (bytes) => { const v = bytes / 1024 ** 3; return v >= 10 ? v.toFixed(0) : v.toFixed(1); };
+    const size = (bytes) => window.alvaosFormatBytes(bytes);
     function gpuCell(name, value, part) {
         return `<div class="gpu-cell"><span class="gpu-k">${esc(name)}</span><b class="gpu-v">${esc(value)}</b>${part === null ? ''
             : `<span class="live-bar"><span style="width:${Math.min(100, Math.max(0, part)).toFixed(0)}%"></span></span>`}</div>`;
     }
 
+    // A graphics card in the computer (its own memory) or one that needs a driver is shown
+    // under the live numbers; the graphics built into the processor only in the details.
     function renderGpus(cards) {
-        const box = $('live-gpus');
+        const main = cards.filter((c) => c.ready === false || !c.integrated);
+        const quiet = cards.filter((c) => !main.includes(c));
+        fillGpus($('live-gpus'), main);
+        fillGpus($('live-gpus-more'), quiet);
+    }
+
+    function fillGpus(box, cards) {
         if (!box) return;
         if (!cards.length) { box.hidden = true; box.innerHTML = ''; return; }
         box.hidden = false;
@@ -764,7 +775,7 @@
             const cells = [];
             if (c.usage !== null) cells.push(gpuCell('Load', `${c.usage.toFixed(0)}%`, c.usage));
             if (c.vram_total) {
-                cells.push(gpuCell('Video memory', `${gib(c.vram_used || 0)} of ${gib(c.vram_total)} GB`, ((c.vram_used || 0) / c.vram_total) * 100));
+                cells.push(gpuCell('Video memory', `${size(c.vram_used || 0)} of ${size(c.vram_total)}`, ((c.vram_used || 0) / c.vram_total) * 100));
             } else if (c.integrated) {
                 cells.push(gpuCell('Memory', 'shared with the NAS', null));
             }

@@ -134,6 +134,7 @@
                             <svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path id="history-temp-path" d=""/></svg>
                         </div>
                     </div>
+                    <section class="gpu-live" id="live-gpus-more" aria-label="Built-in graphics" hidden></section>
                     <dl class="sysinfo-grid">
                         <div><dt class="k">Name</dt><dd class="v" id="hostname">-</dd></div>
                         <div><dt class="k">Address</dt><dd class="v" id="ip-address">-</dd></div>
@@ -173,16 +174,6 @@
                     <div class="overview-sub" id="card-backup-sub">&nbsp;</div>
                 </a>
 
-                <a class="overview-card" id="card-hub" href="files.html" data-state="loading">
-                    <div class="overview-head">
-                        <span class="overview-icon"><i data-lucide="layers" aria-hidden="true"></i></span>
-                        <span class="overview-title">Hub</span>
-                        <span class="overview-state" id="card-hub-state">Loading</span>
-                    </div>
-                    <div class="overview-value" id="card-hub-value">&nbsp;</div>
-                    <div class="overview-sub" id="card-hub-sub">&nbsp;</div>
-                </a>
-
                 <a class="overview-card" id="card-apps" href="apps.html" data-state="loading">
                     <div class="overview-head">
                         <span class="overview-icon"><i data-lucide="blocks" aria-hidden="true"></i></span>
@@ -194,10 +185,20 @@
                     <div class="overview-sub" id="card-apps-sub">&nbsp;</div>
                 </a>
 
+                <a class="overview-card" id="card-hub" href="files.html" data-state="loading">
+                    <div class="overview-head">
+                        <span class="overview-icon"><i data-lucide="layers" aria-hidden="true"></i></span>
+                        <span class="overview-title">Hub</span>
+                        <span class="overview-state" id="card-hub-state">Loading</span>
+                    </div>
+                    <div class="overview-value" id="card-hub-value">&nbsp;</div>
+                    <div class="overview-sub" id="card-hub-sub">&nbsp;</div>
+                </a>
+
                 <a class="overview-card" id="card-link" href="system.html#link" data-state="loading">
                     <div class="overview-head">
                         <span class="overview-icon"><i data-lucide="laptop" aria-hidden="true"></i></span>
-                        <span class="overview-title">Away from home</span>
+                        <span class="overview-title">Remote access</span>
                         <span class="overview-state" id="card-link-state">Loading</span>
                     </div>
                     <div class="overview-value" id="card-link-value">&nbsp;</div>
@@ -217,7 +218,7 @@
 
             <footer class="dash-footer">
                 <div>AlvaOS {{VERSION}} &bull; <a href="https://github.com/SnowTimSwiss/AlvaOS" target="_blank" rel="noopener">GitHub</a></div>
-                <div>Updated <span id="last-update" class="mono-text">-</span></div>
+                <div>Updated <span id="last-update">-</span></div>
             </footer>
         </main>
     </div>
