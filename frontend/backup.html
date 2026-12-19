@@ -12,100 +12,25 @@
         .backup-page .tab-panel.active {
             display: flex;
             flex-direction: column;
-            gap: 12px;
+            gap: var(--space-md);
         }
 
         .backup-page .card {
             margin-bottom: 0;
-            padding: 12px;
-        }
-
-        .backup-page .card-header {
-            margin-bottom: 10px;
-        }
-
-        .backup-page .page-intro {
-            margin-bottom: 18px;
-        }
-
-        .backup-page .page-title {
-            font-size: 1.5rem;
-            font-weight: 600;
-            margin-bottom: 4px;
-        }
-
-        .backup-page .page-subtitle {
-            color: var(--text-secondary);
-            font-size: 0.95rem;
-        }
-
-        .card-header-actions {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
         }
 
         .card-help {
-            margin-bottom: 10px;
+            margin-bottom: 12px;
         }
 
-        .table-actions {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            flex-wrap: wrap;
+        .card-header .btn-quiet {
+            margin-right: -8px;
         }
 
-        .table-actions .btn-secondary {
-            padding: 0.4rem 0.75rem;
-            font-size: 0.82rem;
-        }
-
-        .buddy-pairing-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(280px, 1fr));
-            gap: 12px;
-        }
-
-        .buddy-pairing-grid .setting-group {
-            margin-bottom: 0;
-        }
-
-        .buddy-pairing-grid .setting-group.full {
-            grid-column: 1 / -1;
-        }
-
-        .buddy-pairing-meta {
-            display: grid;
-            grid-template-columns: minmax(190px, 230px) minmax(0, 1fr);
-            gap: 12px;
-            align-items: end;
-        }
-
-        .buddy-pairing-note {
-            margin: 0;
-            color: var(--text-secondary);
-            font-size: 0.82rem;
-            line-height: 1.35;
-        }
-
-        .buddy-pairing-card {
-            padding: 10px;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--bg-body);
-        }
-
-        .buddy-pairing-grid .select-input,
-        .buddy-pairing-grid .buddy-token-area {
-            width: 100%;
-            box-sizing: border-box;
-        }
-
+        /* One row of folder: name, when, and a single clear action */
         .sources-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
             gap: 10px;
         }
 
@@ -113,10 +38,11 @@
             display: flex;
             gap: 10px;
             align-items: flex-start;
-            padding: 10px;
+            padding: 10px 12px;
             border: 1px solid var(--border-default);
             border-radius: var(--radius-default);
-            background: var(--bg-body);
+            background: var(--bg-raised);
+            cursor: pointer;
         }
 
         .source-meta {
@@ -139,122 +65,388 @@
             overflow-wrap: anywhere;
         }
 
-        .snapshots-table {
-            width: 100%;
-            border-collapse: collapse;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            overflow: hidden;
-            background: var(--bg-card);
-        }
-
-        .table-scroll .snapshots-table {
-            min-width: 760px;
-        }
-
-        .snapshots-table th,
-        .snapshots-table td {
-            text-align: left;
-            padding: 10px;
-            border-bottom: 1px solid var(--border-default);
-            vertical-align: top;
-        }
-
-        .snapshots-table th {
-            background: var(--bg-body);
-            color: var(--text-secondary);
-            font-size: 0.78rem;
-            text-transform: uppercase;
-            letter-spacing: 0.03em;
-        }
-
-        .snapshots-table tr:last-child td {
-            border-bottom: none;
-        }
-        
-        .backup-status-row {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-            gap: 10px;
-            margin-bottom: 14px;
-        }
-
-        .backup-status-chip {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 10px;
-            padding: 8px 10px;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--bg-body);
-            font-size: 0.85rem;
-            color: var(--text-secondary);
-        }
-
         .backup-info-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
             gap: 10px;
-            margin-top: 10px;
-            margin-bottom: 10px;
+            margin-top: 14px;
         }
 
-        .backup-info-item {
-            padding: 10px;
+        .backup-info-item,
+        .buddy-identity-item {
+            padding: 10px 12px;
             border: 1px solid var(--border-default);
             border-radius: var(--radius-default);
-            background: var(--bg-body);
+            background: var(--bg-raised);
             min-width: 0;
         }
 
-        .backup-info-value {
+        .backup-info-value,
+        .buddy-identity-value {
             margin-top: 4px;
             color: var(--text-primary);
             font-size: 0.85rem;
             overflow-wrap: anywhere;
-        }
-
-        .buddy-status-row {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-            gap: 10px;
-            margin-bottom: 15px;
-        }
-
-        .buddy-status-chip {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 12px;
-            padding: 8px 10px;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--bg-body);
-            font-size: 0.85rem;
-            color: var(--text-secondary);
         }
 
         .buddy-identity-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
             gap: 12px;
-            margin-top: 12px;
         }
 
-        .buddy-identity-item {
-            padding: 10px;
+        /* Status header of each tab */
+        .status-head {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            flex-wrap: wrap;
+        }
+
+        .status-ic {
+            width: 44px;
+            height: 44px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: color-mix(in srgb, var(--accent-success) 15%, transparent);
+            color: var(--accent-success);
+            flex-shrink: 0;
+        }
+
+        .status-ic.warn {
+            background: color-mix(in srgb, var(--accent-warning) 15%, transparent);
+            color: var(--accent-warning);
+        }
+
+        .status-ic [data-lucide] {
+            width: 22px;
+            height: 22px;
+        }
+
+        .status-text {
+            flex: 1;
+            min-width: 180px;
+        }
+
+        .status-title {
+            font-size: 1.05rem;
+            font-weight: 600;
+        }
+
+        .status-sub {
+            font-size: 0.86rem;
+            color: var(--text-secondary);
+            margin-top: 4px;
+        }
+
+        .status-head .pill {
+            margin-left: 0;
+        }
+
+        .status-actions {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .auto-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-top: 16px;
+            padding-top: 14px;
+            border-top: 1px solid var(--border-subtle);
+        }
+
+        .auto-label {
+            font-size: 0.9rem;
+            color: var(--text-primary);
+        }
+
+        .auto-row .toggle {
+            margin: 0;
+        }
+
+        .auto-row .auto-interval {
+            width: auto;
+            min-width: 150px;
+        }
+
+        .auto-row .auto-interval:disabled {
+            opacity: 0.5;
+        }
+
+        .keep-last-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 10px;
+            font-size: 0.88rem;
+        }
+
+        .keep-last-row[hidden] { display: none; }
+
+        .keep-last-row input { width: 90px; }
+
+        /* "More options" folds */
+        details.advanced {
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-lg);
+            background: var(--bg-card);
+        }
+
+        details.advanced>summary {
+            cursor: pointer;
+            list-style: none;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 14px 20px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+
+        details.advanced>summary::-webkit-details-marker {
+            display: none;
+        }
+
+        details.advanced>summary .chev {
+            margin-left: auto;
+            transition: transform 0.2s;
+            width: 16px;
+            height: 16px;
+        }
+
+        details.advanced[open]>summary .chev {
+            transform: rotate(180deg);
+        }
+
+        details.advanced>summary [data-lucide] {
+            width: 16px;
+            height: 16px;
+            color: var(--text-secondary);
+        }
+
+        .advanced-body {
+            padding: 16px 20px 20px;
+            border-top: 1px solid var(--border-subtle);
+        }
+
+        .advanced-body .setting-group:last-child {
+            margin-bottom: 0;
+        }
+
+        /* Restore points: grouped by day, one action per row */
+        .snap-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .snap-day {
+            margin: 14px 0 6px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--text-secondary);
+        }
+
+        .snap-day:first-child {
+            margin-top: 0;
+        }
+
+        .snap-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 10px 12px;
             border: 1px solid var(--border-default);
             border-radius: var(--radius-default);
-            background: var(--bg-body);
+            background: var(--bg-raised);
+        }
+
+        .snap-info {
             min-width: 0;
         }
 
-        .buddy-identity-value {
-            margin-top: 4px;
+        .snap-when {
+            font-size: 0.9rem;
+            font-weight: 500;
             color: var(--text-primary);
-            font-size: 0.85rem;
+        }
+
+        .snap-meta {
+            font-size: 0.78rem;
+            color: var(--text-secondary);
+            margin-top: 2px;
             overflow-wrap: anywhere;
+        }
+
+        .snap-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+
+        .snap-actions .btn-secondary {
+            padding: 0.4rem 0.8rem;
+            font-size: 0.85rem;
+        }
+
+        .snap-more {
+            margin-top: 10px;
+        }
+
+        .snap-more>summary {
+            cursor: pointer;
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+            padding: 6px 2px;
+        }
+
+        .snap-more .snap-list {
+            margin-top: 4px;
+        }
+
+        /* The overflow menu on a row */
+        .menu-wrap {
+            position: relative;
+        }
+
+        .menu-btn {
+            width: 34px;
+            height: 34px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: none;
+            border: 1px solid transparent;
+            border-radius: var(--radius-btn);
+            color: var(--text-secondary);
+            font-size: 1.2rem;
+            line-height: 1;
+            cursor: pointer;
+        }
+
+        .menu-btn:hover,
+        .menu-btn[aria-expanded="true"] {
+            background: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        .menu-pop {
+            position: absolute;
+            right: 0;
+            top: calc(100% + 4px);
+            z-index: 30;
+            min-width: 210px;
+            padding: 6px;
+            display: none;
+            background: var(--bg-card);
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-default);
+            box-shadow: var(--shadow-md);
+        }
+
+        .menu-pop.open {
+            display: block;
+        }
+
+        .menu-item {
+            display: block;
+            width: 100%;
+            padding: 8px 10px;
+            text-align: left;
+            background: none;
+            border: none;
+            border-radius: 6px;
+            color: var(--text-primary);
+            font: inherit;
+            font-size: 0.88rem;
+            cursor: pointer;
+        }
+
+        .menu-item:hover {
+            background: var(--bg-hover);
+        }
+
+        .menu-item.danger {
+            color: var(--accent-danger);
+        }
+
+        /* Get single files back */
+        .snap-browser { max-width: 640px; width: 100%; display: flex; flex-direction: column; max-height: min(88vh, 760px); }
+        .snap-browser-body { display: flex; flex-direction: column; margin-bottom: 0; overflow: hidden; }
+        .snap-browser-sub { margin: -4px 0 12px; color: var(--text-secondary); font-size: 0.88rem; }
+        .snap-browser-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+        .snap-crumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; font-size: 0.9rem; color: var(--text-tertiary); }
+        .snap-crumb { background: none; border: none; padding: 2px 4px; border-radius: 6px; color: var(--accent-primary); font: inherit; font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
+        .snap-crumb:last-child { color: var(--text-primary); }
+        .snap-crumb:hover { background: var(--bg-hover, var(--accent-primary-soft)); }
+        .snap-gone-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--text-secondary); cursor: pointer; }
+        .snap-browser-list { flex: 1 1 auto; min-height: 120px; overflow-y: auto; border: 1px solid var(--border-default); border-radius: var(--radius-default); }
+        .snap-file { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--border-subtle, var(--border-default)); }
+        .snap-file:last-child { border-bottom: none; }
+        .snap-file-ic { color: var(--text-tertiary); display: inline-flex; flex-shrink: 0; }
+        .snap-file-ic svg { width: 18px; height: 18px; }
+        .snap-file-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .snap-name, .snap-open { font-size: 0.92rem; overflow-wrap: anywhere; text-align: left; }
+        .snap-open { background: none; border: none; padding: 0; color: var(--accent-primary); font: inherit; font-weight: 600; cursor: pointer; }
+        .snap-file-meta { font-size: 0.78rem; color: var(--text-secondary); }
+        .snap-file.gone .snap-file-meta strong { color: var(--accent-warning); font-weight: 600; }
+        .snap-file .btn-secondary { padding: 0.35rem 0.7rem; font-size: 0.82rem; flex-shrink: 0; }
+        .snap-browser-empty { padding: 28px 16px; text-align: center; color: var(--text-secondary); font-size: 0.9rem; }
+        .snap-browser-note { margin: 10px 0 0; font-size: 0.8rem; color: var(--text-tertiary); line-height: 1.45; }
+
+        .snap-badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 600;
+            background: var(--accent-primary-soft);
+            color: var(--accent-primary);
+            margin-left: 6px;
+        }
+
+        /* At a friend's */
+        .buddy-empty {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 12px;
+            padding: 4px 0;
+        }
+
+        .buddy-empty-ic {
+            width: 44px;
+            height: 44px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--accent-primary-soft);
+            color: var(--accent-primary);
+        }
+
+        .buddy-empty-ic [data-lucide] {
+            width: 22px;
+            height: 22px;
+        }
+
+        .buddy-empty p {
+            max-width: 56ch;
+            margin: 0;
+        }
+
+        .buddy-empty .btn-quiet {
+            margin-left: -12px;
         }
 
         .buddy-peers-wrap {
@@ -264,19 +456,16 @@
         }
 
         .buddy-peer-card {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            padding: 10px;
+            padding: 14px;
             border: 1px solid var(--border-default);
             border-radius: var(--radius-default);
-            background: var(--bg-body);
+            background: var(--bg-raised);
         }
 
         .buddy-peer-main {
             display: flex;
             flex-direction: column;
-            gap: 6px;
+            gap: 8px;
             min-width: 0;
         }
 
@@ -285,6 +474,7 @@
             justify-content: space-between;
             align-items: flex-start;
             gap: 10px;
+            flex-wrap: wrap;
         }
 
         .buddy-peer-header {
@@ -294,50 +484,56 @@
             flex-wrap: wrap;
         }
 
-        .buddy-peer-meta-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(180px, 1fr));
-            gap: 4px 10px;
-        }
-
-        .buddy-peer-meta-item {
-            min-width: 0;
-        }
-
         .buddy-state-pill {
             display: inline-flex;
             align-items: center;
             padding: 2px 8px;
             border-radius: 999px;
-            border: 1px solid var(--border-default);
             font-size: 0.75rem;
             font-weight: 600;
-            background: rgba(139, 148, 158, 0.12);
+            background: var(--bg-hover);
             color: var(--text-secondary);
         }
 
         .buddy-state-pill.ok {
-            background: rgba(35, 134, 54, 0.16);
-            border-color: rgba(35, 134, 54, 0.45);
+            background: color-mix(in srgb, var(--accent-success) 15%, transparent);
             color: var(--accent-success);
         }
 
-        .buddy-peer-policy {
+        .buddy-peer-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+
+        .buddy-token-area {
+            font-family: var(--font-mono);
+            min-height: 98px;
+            resize: vertical;
+        }
+
+        .buddy-peer-sources {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 6px;
+            max-height: 140px;
+            overflow: auto;
             padding: 8px;
             border: 1px solid var(--border-default);
             border-radius: var(--radius-default);
             background: var(--bg-card);
         }
 
-        .buddy-peer-policy-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-            gap: 8px 10px;
-            align-items: end;
+        .buddy-peer-source-item {
+            display: flex;
+            gap: 8px;
+            align-items: flex-start;
         }
 
-        .buddy-peer-policy-grid .setting-group {
-            margin-bottom: 0;
+        .buddy-peer-source-item .source-path {
+            font-size: 0.74rem;
         }
 
         .buddy-retention-row {
@@ -361,287 +557,8 @@
             margin-bottom: 8px;
         }
 
-        .buddy-peer-policy-footer {
-            margin-top: 8px;
-        }
-
-        .buddy-peer-actions {
-            display: flex;
-            align-items: center;
-            justify-content: flex-end;
-            gap: 6px;
-            flex-wrap: wrap;
-        }
-
-        .buddy-token-area {
-            font-family: var(--font-mono);
-            min-height: 98px;
-            resize: vertical;
-        }
-
-        .buddy-inline-actions {
-            display: flex;
-            gap: 8px;
-            flex-wrap: wrap;
-            margin-top: 8px;
-        }
-
-        .buddy-peer-sources {
-            display: grid;
-            grid-template-columns: 1fr;
-            gap: 6px;
-            max-height: 140px;
-            overflow: auto;
-            padding: 8px;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--bg-body);
-        }
-
-        .buddy-peer-source-item {
-            display: flex;
-            gap: 8px;
-            align-items: flex-start;
-        }
-
-        .buddy-peer-source-item .source-path {
-            font-size: 0.74rem;
-        }
-
-        .buddy-restore-layout {
-            display: grid;
-            grid-template-columns: 280px minmax(0, 1fr);
-            gap: 12px;
-            align-items: start;
-        }
-
-        .buddy-restore-buddies {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--bg-body);
-            padding: 8px;
-            max-height: 380px;
-            overflow: auto;
-        }
-
-        .buddy-restore-buddy {
-            width: 100%;
-            text-align: left;
-            padding: 8px 10px;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: transparent;
-            color: var(--text-primary);
-            cursor: pointer;
-        }
-
-        .buddy-restore-buddy.active {
-            border-color: var(--accent-primary);
-            background: rgba(56, 139, 253, 0.12);
-        }
-
-        .buddy-restore-right {
-            min-height: 220px;
-        }
-
-        .buddy-restore-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 10px;
-            margin-bottom: 10px;
-        }
-
-        .buddy-remote-list {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-
-        .buddy-remote-item {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            gap: 12px;
-            padding: 10px;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--bg-body);
-        }
-
-        .buddy-remote-meta {
-            display: flex;
-            flex-direction: column;
-            gap: 3px;
-            min-width: 0;
-        }
-
-        .buddy-remote-actions {
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-            align-items: flex-end;
-            min-width: 140px;
-        }
-
-        .buddy-defaults-layout {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(280px, 1fr));
-            gap: 12px;
-        }
-
-        .buddy-defaults-panel {
-            padding: 10px;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--bg-body);
-        }
-
-        .buddy-defaults-heading {
-            margin: 0 0 4px;
-            font-size: 0.92rem;
-            font-weight: 600;
-            color: var(--text-primary);
-        }
-
-        .buddy-defaults-note {
-            margin: 0 0 10px;
-            color: var(--text-secondary);
-            font-size: 0.82rem;
-            line-height: 1.4;
-        }
-
-        .buddy-security-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 10px;
-            padding: 8px 10px;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--bg-card);
-            margin-bottom: 10px;
-        }
-
-        .buddy-security-state {
-            display: inline-flex;
-            align-items: center;
-            padding: 2px 8px;
-            border-radius: 999px;
-            border: 1px solid var(--border-default);
-            font-size: 0.75rem;
-            font-weight: 600;
-            background: rgba(139, 148, 158, 0.12);
-            color: var(--text-secondary);
-        }
-
-        .buddy-security-state.on {
-            background: rgba(35, 134, 54, 0.16);
-            border-color: rgba(35, 134, 54, 0.45);
-            color: var(--accent-success);
-        }
-
-        .buddy-security-password.disabled {
-            opacity: 0.65;
-        }
-
-        @media (max-width: 980px) {
-            .buddy-restore-layout {
-                grid-template-columns: 1fr;
-            }
-
-            .buddy-pairing-grid {
-                grid-template-columns: 1fr;
-            }
-
-            .buddy-pairing-meta {
-                grid-template-columns: 1fr;
-                align-items: start;
-            }
-
-            .buddy-defaults-layout {
-                grid-template-columns: 1fr;
-            }
-
-            .buddy-remote-actions {
-                min-width: 0;
-                align-items: stretch;
-                width: 100%;
-            }
-        }
-
-
-        /* --- Simple by default: inline automatic-backup row, buddy card --- */
-        .auto-row {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            flex-wrap: wrap;
-            margin-top: 14px;
-            padding-top: 12px;
-            border-top: 1px solid var(--border-subtle);
-        }
-
-        .auto-label {
-            font-size: 0.9rem;
-            color: var(--text-primary);
-        }
-
-        .auto-row .toggle {
-            margin: 0;
-        }
-
-        .keep-last-row {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            margin-top: 10px;
-            font-size: 0.88rem;
-        }
-
-        .keep-last-row[hidden] { display: none; }
-
-        .keep-last-row input { width: 90px; }
-
-        .auto-row .auto-interval {
-            width: auto;
-            min-width: 150px;
-        }
-
-        .auto-row .auto-interval:disabled {
-            opacity: 0.5;
-        }
-
-        .snap-more {
-            margin-top: 8px;
-        }
-
-        .snap-more>summary {
-            cursor: pointer;
-            font-size: 0.85rem;
-            color: var(--text-secondary);
-            padding: 6px 2px;
-        }
-
-        .snap-more .snap-list {
-            margin-top: 8px;
-        }
-
-        .buddy-empty {
-            text-align: center;
-            padding: 18px 8px;
-        }
-
-        .buddy-empty p {
-            max-width: 46ch;
-            margin: 0 auto 14px;
-        }
-
         details.buddy-more {
-            margin-top: 10px;
+            margin-top: 6px;
             border-top: 1px solid var(--border-subtle);
             padding-top: 8px;
         }
@@ -734,6 +651,13 @@
             text-decoration: underline;
         }
 
+        .buddy-restore-layout {
+            display: grid;
+            grid-template-columns: 260px minmax(0, 1fr);
+            gap: 16px;
+            align-items: start;
+        }
+
         .buddy-restore-layout.single {
             grid-template-columns: 1fr;
         }
@@ -742,242 +666,134 @@
             display: none;
         }
 
-        /* --- Calm status-first redesign --- */
-        .status-head {
+        .buddy-restore-buddies {
             display: flex;
-            align-items: center;
-            gap: 14px;
-            flex-wrap: wrap;
+            flex-direction: column;
+            gap: 8px;
         }
 
-        .status-ic {
-            width: 44px;
-            height: 44px;
-            border-radius: 12px;
+        .buddy-restore-buddy {
+            width: 100%;
+            text-align: left;
+            padding: 8px 10px;
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-default);
+            background: transparent;
+            color: var(--text-primary);
+            cursor: pointer;
+        }
+
+        .buddy-restore-buddy.active {
+            border-color: var(--accent-primary);
+            background: var(--accent-primary-soft);
+        }
+
+        .buddy-restore-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+
+        .buddy-remote-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .buddy-remote-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 12px;
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-default);
+            background: var(--bg-raised);
+        }
+
+        .buddy-remote-meta {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            min-width: 0;
+        }
+
+        .buddy-remote-actions {
             display: flex;
             align-items: center;
-            justify-content: center;
-            background: color-mix(in srgb, var(--accent-success) 15%, transparent);
-            color: var(--accent-success);
+            gap: 6px;
             flex-shrink: 0;
         }
 
-        .status-ic.warn {
-            background: color-mix(in srgb, var(--accent-warning) 15%, transparent);
-            color: var(--accent-warning);
+        .buddy-defaults-layout {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
         }
 
-        .status-ic [data-lucide] {
-            width: 22px;
-            height: 22px;
+        .buddy-defaults-panel {
+            padding: 14px;
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-default);
+            background: var(--bg-raised);
         }
 
-        .status-text {
-            flex: 1;
-            min-width: 180px;
-        }
-
-        .status-title {
-            font-size: 1.05rem;
+        .buddy-defaults-heading {
+            margin: 0 0 4px;
+            font-size: 0.92rem;
             font-weight: 600;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-
-        .status-sub {
-            font-size: 0.86rem;
-            color: var(--text-secondary);
-            margin-top: 4px;
-        }
-
-        .status-sub strong {
             color: var(--text-primary);
-            font-weight: 600;
         }
 
-        .status-actions {
+        .buddy-defaults-note {
+            margin: 0 0 12px;
+            color: var(--text-secondary);
+            font-size: 0.82rem;
+            line-height: 1.4;
+        }
+
+        .buddy-security-row {
             display: flex;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-
-        details.advanced {
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 10px;
             border: 1px solid var(--border-default);
             border-radius: var(--radius-default);
             background: var(--bg-card);
             margin-bottom: 12px;
         }
 
-        details.advanced>summary {
-            cursor: pointer;
-            list-style: none;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 14px;
-            font-size: 0.9rem;
-            font-weight: 600;
-            color: var(--text-primary);
-        }
-
-        details.advanced>summary::-webkit-details-marker {
-            display: none;
-        }
-
-        details.advanced>summary .chev {
-            margin-left: auto;
-            transition: transform 0.2s;
-            width: 16px;
-            height: 16px;
-        }
-
-        details.advanced[open]>summary .chev {
-            transform: rotate(180deg);
-        }
-
-        details.advanced>summary [data-lucide] {
-            width: 16px;
-            height: 16px;
-            color: var(--text-secondary);
-        }
-
-        .advanced-body {
-            padding: 14px;
-            border-top: 1px solid var(--border-subtle);
-        }
-
-        .advanced-body .setting-group:last-child {
-            margin-bottom: 0;
-        }
-
-        /* Calm snapshot rows (replaces the old wide table dump) */
-        .snap-list {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-
-        .snap-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            padding: 10px 12px;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--bg-body);
-        }
-
-        .snap-info {
-            min-width: 0;
-        }
-
-        .snap-when {
-            font-size: 0.88rem;
-            color: var(--text-primary);
-        }
-
-        .snap-meta {
-            font-size: 0.78rem;
-            color: var(--text-secondary);
-            margin-top: 2px;
-            overflow-wrap: anywhere;
-        }
-
-        .snap-actions {
-            display: flex;
-            gap: 6px;
-            flex-shrink: 0;
-        }
-
-        .snap-actions .btn-secondary {
-            padding: 0.4rem 0.7rem;
-            font-size: 0.82rem;
-        }
-
-        .snap-browser { max-width: 640px; width: 100%; display: flex; flex-direction: column; max-height: min(88vh, 760px); }
-        .snap-browser-body { display: flex; flex-direction: column; margin-bottom: 0; overflow: hidden; }
-        .snap-browser-sub { margin: -4px 0 12px; color: var(--text-secondary); font-size: 0.88rem; }
-        .snap-browser-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
-        .snap-crumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; font-size: 0.9rem; color: var(--text-tertiary); }
-        .snap-crumb { background: none; border: none; padding: 2px 4px; border-radius: 6px; color: var(--accent-primary); font: inherit; font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
-        .snap-crumb:last-child { color: var(--text-primary); }
-        .snap-crumb:hover { background: var(--bg-hover, var(--accent-primary-soft)); }
-        .snap-gone-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--text-secondary); cursor: pointer; }
-        .snap-browser-list { flex: 1 1 auto; min-height: 120px; overflow-y: auto; border: 1px solid var(--border-default); border-radius: var(--radius-default); }
-        .snap-file { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--border-subtle, var(--border-default)); }
-        .snap-file:last-child { border-bottom: none; }
-        .snap-file-ic { color: var(--text-tertiary); display: inline-flex; flex-shrink: 0; }
-        .snap-file-ic svg { width: 18px; height: 18px; }
-        .snap-file-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-        .snap-name, .snap-open { font-size: 0.92rem; overflow-wrap: anywhere; text-align: left; }
-        .snap-open { background: none; border: none; padding: 0; color: var(--accent-primary); font: inherit; font-weight: 600; cursor: pointer; }
-        .snap-file-meta { font-size: 0.78rem; color: var(--text-secondary); }
-        .snap-file.gone .snap-file-meta strong { color: var(--accent-warning); font-weight: 600; }
-        .snap-file .btn-secondary { padding: 0.35rem 0.7rem; font-size: 0.82rem; flex-shrink: 0; }
-        .snap-browser-empty { padding: 28px 16px; text-align: center; color: var(--text-secondary); font-size: 0.9rem; }
-        .snap-browser-note { margin: 10px 0 0; font-size: 0.8rem; color: var(--text-tertiary); line-height: 1.45; }
-
-        .snap-badge {
+        .buddy-security-state {
             display: inline-flex;
             align-items: center;
             padding: 2px 8px;
             border-radius: 999px;
-            font-size: 0.72rem;
+            font-size: 0.75rem;
             font-weight: 600;
-            background: color-mix(in srgb, var(--accent-primary) 15%, transparent);
-            color: var(--accent-primary);
-            margin-left: 6px;
+            background: var(--bg-hover);
+            color: var(--text-secondary);
         }
 
-        /* Pairing layout inside Advanced */
-        .pair-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(240px, 1fr));
-            gap: 12px;
+        .buddy-security-state.on {
+            background: color-mix(in srgb, var(--accent-success) 15%, transparent);
+            color: var(--accent-success);
         }
 
-        .pair-box {
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--bg-body);
-            padding: 12px;
+        .buddy-security-password.disabled {
+            opacity: 0.65;
         }
 
-        .pair-box h4 {
-            font-size: 0.88rem;
-            font-weight: 600;
-            margin-bottom: 8px;
-        }
-
-        .pair-box textarea {
-            width: 100%;
-            box-sizing: border-box;
-            font-family: var(--font-mono);
-            font-size: 0.8rem;
-            resize: vertical;
-        }
-
-        .pair-actions {
-            display: flex;
-            gap: 8px;
-            flex-wrap: wrap;
-            margin-top: 8px;
-        }
-
-        @media (max-width: 520px) {
-            .snap-row { flex-wrap: wrap; }
-            .snap-actions { width: 100%; }
-            .snap-actions .btn-secondary { flex: 1; }
+        @media (max-width: 980px) {
+            .buddy-restore-layout,
+            .buddy-defaults-layout {
+                grid-template-columns: 1fr;
+            }
         }
 
         @media (max-width: 760px) {
-            .pair-grid {
-                grid-template-columns: 1fr;
-            }
-
             .status-actions {
                 width: 100%;
             }
@@ -987,40 +803,13 @@
                 flex: 1;
             }
 
-            .backup-page .card-header {
-                flex-wrap: wrap;
-                gap: 8px;
-            }
-
-            .backup-page .card-header .btn-primary,
-            .backup-page .card-header .btn-secondary {
-                width: 100%;
-            }
-
-            .backup-status-chip,
-            .buddy-status-chip {
-                flex-direction: column;
-                align-items: flex-start;
-            }
-
-            .table-actions {
-                width: 100%;
-            }
-
-            .table-actions .btn-secondary {
-                width: 100%;
-            }
-
             .buddy-remote-item {
                 flex-direction: column;
+                align-items: stretch;
             }
 
-            .buddy-peer-top {
-                flex-direction: column;
-            }
-
-            .buddy-peer-meta-grid {
-                grid-template-columns: 1fr;
+            .buddy-remote-actions {
+                justify-content: flex-end;
             }
 
             .buddy-peer-actions {
@@ -1028,18 +817,22 @@
                 justify-content: flex-start;
             }
 
-            .buddy-peer-actions .btn-primary {
-                width: 100%;
-            }
-
+            .buddy-peer-actions .btn-primary,
             .buddy-peer-actions .btn-secondary {
-                width: 100%;
+                flex: 1;
             }
 
-            .buddy-inline-actions .btn-primary,
-            .buddy-inline-actions .btn-secondary {
-                width: 100%;
+            details.advanced>summary {
+                padding: 14px 16px;
             }
+
+            .advanced-body {
+                padding: 14px 16px 16px;
+            }
+        }
+
+        @media (max-width: 520px) {
+            .snap-row { align-items: flex-start; }
         }
     </style>
 </head>
@@ -1104,17 +897,15 @@
 
         <main class="content-scroll backup-page" id="main-content" tabindex="-1">
             <div id="update-banner-slot"></div>
-            <div class="page-intro">
-                <h1 class="page-title">Backup</h1>
-                <p class="page-subtitle">
-                    Keep copies of your data safe, on this NAS and on a friend&rsquo;s.
-                </p>
-            </div>
+            <header class="page-head">
+                <h1>Backup</h1>
+                <p>Restore points on this NAS, plus a copy on a USB disk or at a friend&rsquo;s.</p>
+            </header>
 
             <div class="tab-bar">
-                <button class="tab-btn active" data-tab="pool-backup"><i data-lucide="database" aria-hidden="true"></i> Data</button>
+                <button class="tab-btn active" data-tab="pool-backup"><i data-lucide="database" aria-hidden="true"></i> Your files</button>
+                <button class="tab-btn" data-tab="buddy-backup"><i data-lucide="users" aria-hidden="true"></i> At a friend&rsquo;s</button>
                 <button class="tab-btn" data-tab="system-backup"><i data-lucide="server" aria-hidden="true"></i> System</button>
-                <button class="tab-btn" data-tab="buddy-backup"><i data-lucide="users" aria-hidden="true"></i> Buddy</button>
             </div>
 
             <!-- POOL BACKUP TAB -->
@@ -1125,10 +916,10 @@
                     <div class="status-head">
                         <div class="status-ic" id="pool-status-ic"><i data-lucide="database" aria-hidden="true"></i></div>
                         <div class="status-text">
-                            <div class="status-title">Your data</div>
-                            <div class="status-sub" id="pool-status-sub">Checking...</div>
+                            <div class="status-title">Your files</div>
+                            <div class="status-sub" id="pool-status-sub">Checking&hellip;</div>
                         </div>
-                        <span class="pill ok" id="pool-status-pill">Loading</span>
+                        <span class="pill ok" id="pool-status-pill">Checking</span>
                         <div class="status-actions">
                             <button id="pool-run-btn" class="btn-primary">Back up now</button>
                         </div>
@@ -1150,15 +941,14 @@
                     <div id="pool-last-error" class="metric-sub" style="color: var(--accent-danger); display: none; margin-top: 10px;"></div>
                 </div>
 
-                <!-- Snapshots: pick which one to restore -->
+                <!-- Restore points: pick one to get files back from -->
                 <div class="card">
                     <div class="card-header">
                         <div class="card-title">Restore points</div>
-                        <button id="pool-snapshots-refresh-btn" class="btn-secondary">Refresh</button>
                     </div>
-                    <p class="metric-sub card-help">Pick a point in time. "Get files" brings back single files or folders; "Restore all" puts the whole folder back as it was.</p>
+                    <p class="metric-sub card-help">Each restore point shows a folder as it was at that time. Get single files back, or put the whole folder back.</p>
                     <div id="pool-snapshots-list">
-                        <div class="metric-sub">Loading snapshots...</div>
+                        <div class="metric-sub">Loading restore points&hellip;</div>
                     </div>
                 </div>
 
@@ -1168,15 +958,15 @@
                         <div class="card-title">Backup disk</div>
                         <span id="copy-pill"></span>
                     </div>
-                    <div id="copy-body"><div class="metric-sub">Loading...</div></div>
+                    <div id="copy-body"><div class="metric-sub">Loading&hellip;</div></div>
                 </div>
 
                 <!-- Advanced: schedule, retention, which pools, location -->
                 <details class="advanced">
-                    <summary><i data-lucide="settings-2" aria-hidden="true"></i> More options: folders, retention, location <i data-lucide="chevron-down" class="chev" aria-hidden="true"></i></summary>
+                    <summary><i data-lucide="settings-2" aria-hidden="true"></i> More options: folders, how long to keep, location <i data-lucide="chevron-down" class="chev" aria-hidden="true"></i></summary>
                     <div class="advanced-body">
                         <div class="setting-group">
-                            <label class="setting-label" for="pool-retention">Which restore points to keep</label>
+                            <label class="setting-label" for="pool-retention">How long to keep restore points</label>
                             <select id="pool-retention" class="select-input">
                                 <option value="smart">Smart (recommended)</option>
                                 <option value="count">Only the newest ones</option>
@@ -1191,16 +981,13 @@
                         <div class="setting-group">
                             <label class="setting-label" for="pool-target-path">Save location</label>
                             <select id="pool-target-path" class="select-input"></select>
-                            <p class="metric-sub">Where pool snapshots are stored.</p>
+                            <p class="metric-sub">Where restore points are saved.</p>
                         </div>
                         <div class="setting-group">
-                            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                                <label class="setting-label" style="margin:0;">Which pools to back up</label>
-                                <button id="pool-sources-refresh-btn" class="btn-secondary" style="padding:0.35rem 0.7rem; font-size:0.8rem;">Refresh</button>
-                            </div>
-                            <p class="metric-sub" style="margin:6px 0;">Select the pools or subvolumes to include.</p>
+                            <label class="setting-label">Folders to back up</label>
+                            <p class="metric-sub" style="margin:0 0 8px;">Choose which shared folders get restore points.</p>
                             <div id="backup-sources" class="sources-grid">
-                                <div class="metric-sub">Loading sources...</div>
+                                <div class="metric-sub">Loading folders&hellip;</div>
                             </div>
                         </div>
                         <div class="setting-group" style="margin-bottom:0;">
@@ -1218,10 +1005,10 @@
                     <div class="status-head">
                         <div class="status-ic" id="system-status-ic"><i data-lucide="server-cog" aria-hidden="true"></i></div>
                         <div class="status-text">
-                            <div class="status-title">Full system</div>
-                            <div class="status-sub" id="system-status-sub">Checking...</div>
+                            <div class="status-title">AlvaOS itself</div>
+                            <div class="status-sub" id="system-status-sub">Checking&hellip;</div>
                         </div>
-                        <span class="pill ok" id="system-status-pill">Loading</span>
+                        <span class="pill ok" id="system-status-pill">Checking</span>
                         <div class="status-actions">
                             <button id="system-run-btn" class="btn-primary">Back up now</button>
                         </div>
@@ -1241,44 +1028,42 @@
                     <div id="system-last-error" class="metric-sub" style="color: var(--accent-danger); display: none; margin-top: 10px;"></div>
                     <div class="backup-info-grid">
                         <div class="backup-info-item">
-                            <div class="setting-label">System support</div>
-                            <div id="system-support-info" class="backup-info-value">Checking...</div>
+                            <div class="setting-label">Available on this system</div>
+                            <div id="system-support-info" class="backup-info-value">Checking&hellip;</div>
                         </div>
                         <div class="backup-info-item">
-                            <div class="setting-label">Pending rollback</div>
+                            <div class="setting-label">Going back at next restart</div>
                             <div id="system-pending-rollback" class="backup-info-value">None</div>
                         </div>
                     </div>
                 </div>
 
-                <!-- Snapshots: pick which one to roll back to -->
+                <!-- Restore points: pick one to go back to -->
                 <div class="card">
                     <div class="card-header">
                         <div class="card-title">Restore points</div>
-                        <button id="system-snapshots-refresh-btn" class="btn-secondary">Refresh</button>
                     </div>
-                    <p class="metric-sub card-help">Going back to a restore point of the whole system is prepared here and happens at the next restart.</p>
+                    <p class="metric-sub card-help">AlvaOS goes back to the point you choose the next time it restarts. Your files are not touched.</p>
                     <div id="system-snapshots-list">
-                        <div class="metric-sub">Loading snapshots...</div>
+                        <div class="metric-sub">Loading restore points&hellip;</div>
                     </div>
-                    <p class="metric-sub" style="margin-top:10px;">
-                        <i data-lucide="info" aria-hidden="true"></i>
-                        You can also roll back from the AlvaOS installer via USB.
+                    <p class="metric-sub" style="margin-top:12px;">
+                        If AlvaOS no longer starts, you can also go back from the USB installer.
                     </p>
                 </div>
 
                 <!-- Advanced: schedule -->
                 <details class="advanced">
-                    <summary><i data-lucide="settings-2" aria-hidden="true"></i> More options: retention, location <i data-lucide="chevron-down" class="chev" aria-hidden="true"></i></summary>
+                    <summary><i data-lucide="settings-2" aria-hidden="true"></i> More options: how many to keep, location <i data-lucide="chevron-down" class="chev" aria-hidden="true"></i></summary>
                     <div class="advanced-body">
                         <div class="setting-group">
-                            <label class="setting-label" for="system-keep-last">Retention (keep last)</label>
+                            <label class="setting-label" for="system-keep-last">Keep the newest</label>
                             <input id="system-keep-last" type="number" min="1" max="100" value="10" class="select-input">
                         </div>
                         <div class="setting-group">
                             <label class="setting-label" for="system-target-path">Save location</label>
                             <select id="system-target-path" class="select-input"></select>
-                            <p class="metric-sub">Where system snapshots are stored.</p>
+                            <p class="metric-sub">Where these restore points are saved.</p>
                         </div>
                         <div class="setting-group" style="margin-bottom:0;">
                             <button id="system-save-settings-btn" class="btn-primary">Save settings</button>
@@ -1295,15 +1080,12 @@
                     <div class="status-head">
                         <div class="status-ic" id="buddy-status-ic"><i data-lucide="users" aria-hidden="true"></i></div>
                         <div class="status-text">
-                            <div class="status-title">Buddy backup</div>
+                            <div class="status-title">At a friend&rsquo;s</div>
                             <div class="status-sub" id="buddy-status-sub">
-                                An encrypted copy of your data on a friend&rsquo;s or family member&rsquo;s AlvaOS. Only you can read it.
+                                An encrypted copy of your files on a friend&rsquo;s or family member&rsquo;s AlvaOS. Only you can read it.
                             </div>
                         </div>
-                        <span class="pill ok" id="buddy-status-pill">Loading</span>
-                        <div class="status-actions">
-                            <button id="buddy-refresh-btn" class="btn-secondary">Refresh</button>
-                        </div>
+                        <span class="pill ok" id="buddy-status-pill">Checking</span>
                     </div>
                 </div>
 
@@ -1311,10 +1093,10 @@
                 <div class="card">
                     <div class="card-header">
                         <div class="card-title">Buddies</div>
-                        <button type="button" class="btn-primary" id="buddy-pair-btn">Pair a buddy</button>
+                        <button type="button" class="btn-secondary" id="buddy-pair-btn" hidden>Pair another buddy</button>
                     </div>
                     <div id="buddy-peers-list" class="buddy-peers-wrap">
-                        <div class="metric-sub">Loading...</div>
+                        <div class="metric-sub">Loading&hellip;</div>
                     </div>
                 </div>
 
@@ -1323,67 +1105,67 @@
                     <div class="card-header">
                         <div class="card-title">Restore from a buddy</div>
                     </div>
-                    <p class="metric-sub card-help">Choose a backup to bring back: a single folder, or the full system (needs a reboot).</p>
+                    <p class="metric-sub card-help">Choose a restore point to bring back: a single folder, or the whole system (needs a restart).</p>
                     <div class="buddy-restore-layout">
                         <div>
                             <div class="setting-label" style="margin-bottom:8px;">Buddies</div>
                             <div id="buddy-restore-buddy-list" class="buddy-restore-buddies">
-                                <div class="metric-sub">No buddy available.</div>
+                                <div class="metric-sub">Nobody paired yet.</div>
                             </div>
                         </div>
                         <div class="buddy-restore-right">
                             <div class="buddy-restore-header">
-                                <div class="setting-label" id="buddy-restore-selected-label">Snapshots</div>
-                                <button id="buddy-refresh-remote-btn" class="btn-secondary">Refresh snapshots</button>
+                                <div class="setting-label" id="buddy-restore-selected-label" style="margin:0;">Restore points</div>
+                                <button id="buddy-refresh-remote-btn" class="btn-quiet" aria-label="Check what is stored at this buddy" title="Check what is stored there">&#8635; Check again</button>
                             </div>
                             <div id="buddy-remote-snapshots-list" class="buddy-remote-list">
-                                <div class="metric-sub">Select a buddy to view snapshots.</div>
+                                <div class="metric-sub">Pick a buddy to see their restore points.</div>
                             </div>
                         </div>
                     </div>
                 </div>
 
                 <!-- Recovery kit: survive the loss of this NAS -->
-                <div class="card">
+                <div class="card" id="buddy-kit-card" hidden>
                     <div class="card-header">
                         <div class="card-title">Recovery kit</div>
                         <span class="pill" id="buddy-kit-pill">Not saved</span>
                     </div>
-                    <p class="metric-sub card-help">If this NAS is lost, a new one can only reach its snapshots on your buddies with this kit. It contains this NAS's buddy identity and buddy list, locked with a password. Keep it somewhere other than this NAS, for example on your laptop or printed out.</p>
+                    <p class="metric-sub card-help">If this NAS is ever lost, a new AlvaOS needs this file to get your copies back from your buddies. Keep it somewhere else, like your laptop or printed.</p>
                     <p class="metric-sub" id="buddy-kit-status" style="margin-bottom:12px;">No recovery kit saved yet.</p>
                     <div class="pair-actions">
-                        <button id="buddy-kit-export-btn" class="btn-primary">Download recovery kit</button>
+                        <button id="buddy-kit-export-btn" class="btn-secondary">Download recovery kit</button>
                     </div>
                     <div class="kit-replace">
-                        <div><strong>Setting up a replacement NAS?</strong><span>Load the kit from your old NAS: this NAS takes over its identity, your buddies recognise it again and its snapshots appear under &ldquo;Restore from a buddy&rdquo;.</span></div>
+                        <div><strong>Setting up a replacement NAS?</strong><span>Load the kit from your old NAS: this NAS takes over its place, your buddies recognise it again and your copies appear under &ldquo;Restore from a buddy&rdquo;.</span></div>
                         <button id="buddy-kit-import-btn" class="btn-secondary" type="button">Use a recovery kit</button>
                     </div>
                 </div>
 
                 <!-- Advanced: defaults & restore security -->
                 <details class="advanced">
-                    <summary><i data-lucide="sliders-horizontal" aria-hidden="true"></i> Storage limits &amp; encryption <i data-lucide="chevron-down" class="chev" aria-hidden="true"></i></summary>
+                    <summary><i data-lucide="sliders-horizontal" aria-hidden="true"></i> Space limit and encryption <i data-lucide="chevron-down" class="chev" aria-hidden="true"></i></summary>
                     <div class="advanced-body">
                         <div class="buddy-defaults-layout">
                             <section class="buddy-defaults-panel">
                                 <h3 class="buddy-defaults-heading">Storage defaults</h3>
-                                <p class="buddy-defaults-note">Where incoming buddy data is stored and how much space new peers can use by default. Per-buddy schedule and outgoing sources are set inside each buddy card above.</p>
+                                <p class="buddy-defaults-note">Where your buddies&rsquo; copies are stored here and how much space each can use by default. The schedule and folders for sending are set on each buddy&rsquo;s card above.</p>
                                 <div class="setting-group">
-                                    <label class="setting-label" for="buddy-incoming-path">Folder on this NAS for your buddy's backups</label>
+                                    <label class="setting-label" for="buddy-incoming-path">Folder for your buddies&rsquo; copies</label>
                                     <select id="buddy-incoming-path" class="select-input"></select>
-                                    <p class="metric-sub">Incoming data from buddy NAS systems will be stored here.</p>
+                                    <p class="metric-sub">Where copies from your buddies are stored on this NAS.</p>
                                 </div>
                                 <div class="setting-group" style="margin-bottom:0;">
-                                    <label class="setting-label" for="buddy-incoming-quota">Default buddy storage limit (GB)</label>
+                                    <label class="setting-label" for="buddy-incoming-quota">Space limit per buddy (GB)</label>
                                     <input id="buddy-incoming-quota" type="number" min="1" max="20000" value="200" class="select-input">
-                                    <p class="metric-sub">Used as default for newly paired buddies (per buddy customizable).</p>
+                                    <p class="metric-sub">Applies to newly paired buddies. You can change it per buddy.</p>
                                 </div>
                             </section>
                             <section class="buddy-defaults-panel">
                                 <h3 class="buddy-defaults-heading">Restore security</h3>
-                                <p class="buddy-defaults-note">Protect rollback and restore operations with an additional encryption password.</p>
+                                <p class="buddy-defaults-note">Ask for an extra password before anything is restored.</p>
                                 <div class="buddy-security-row">
-                                    <label class="setting-label">Encryption requirement</label>
+                                    <label class="setting-label">Ask for a password</label>
                                     <div style="display:flex; align-items:center; gap:10px;">
                                         <span id="buddy-encryption-state" class="buddy-security-state off">Disabled</span>
                                         <label class="toggle" style="margin:0;">
@@ -1395,7 +1177,7 @@
                                 <div class="setting-group buddy-security-password" id="buddy-encryption-settings" style="margin-bottom:0;">
                                     <label class="setting-label" for="buddy-encryption-password">Encryption password</label>
                                     <input id="buddy-encryption-password" type="password" class="select-input" placeholder="Set or change encryption password">
-                                    <p id="buddy-encryption-help" class="metric-sub">When enabled, the password is required for restore and rollback.</p>
+                                    <p id="buddy-encryption-help" class="metric-sub">When on, the password is needed to restore.</p>
                                 </div>
                             </section>
                         </div>

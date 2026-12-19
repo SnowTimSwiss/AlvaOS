@@ -18,13 +18,13 @@
             className: 'snap-browser',
             bodyClass: 'snap-browser-body',
             body: `
-                <p class="snap-browser-sub">${backupEscapeHtml(folderName(sourcePath))} as it was on ${backupEscapeHtml(backupFormatDate(createdAt))}</p>
+                <p class="snap-browser-sub">${backupEscapeHtml(folderName(sourcePath))} as it was ${backupEscapeHtml(backupFormatDate(createdAt))}</p>
                 <div class="snap-browser-bar">
                     <nav class="snap-crumbs" aria-label="Folder"></nav>
                     <label class="snap-gone-toggle"><input type="checkbox" id="snap-only-gone"> Only what is gone</label>
                 </div>
                 <div class="snap-browser-list" aria-live="polite"></div>
-                <p class="snap-browser-note">Restored files go back to where they were. If a file with the same name is there now, the old one is added beside it with "(restored ...)" in its name.</p>`,
+                <p class="snap-browser-note">Restored files go back to where they were. If a file with the same name is there now, the old one is added beside it, with "restored" and the date in its name.</p>`,
         });
         const overlay = dlg.dialog;
 
@@ -59,13 +59,13 @@
                                 : `<span class="snap-name">${backupEscapeHtml(e.name)}</span>`}
                             <span class="snap-file-meta">${backupEscapeHtml(meta.join(' · '))}${e.exists_now === false ? ' · <strong>gone since</strong>' : ''}</span>
                         </div>
-                        <button type="button" class="btn-secondary snap-get" data-path="${backupEscapeHtml(rel)}" data-name="${backupEscapeHtml(e.name)}">Restore</button>
+                        <button type="button" class="btn-secondary snap-get" data-path="${backupEscapeHtml(rel)}" data-name="${backupEscapeHtml(e.name)}">Get back</button>
                     </div>`;
             }).join('');
         }
 
         async function load(path) {
-            list.innerHTML = '<div class="snap-browser-empty">Loading...</div>';
+            list.innerHTML = '<div class="snap-browser-empty">Loading&hellip;</div>';
             const response = await backupApi(`/backup/snapshots/browse?snapshot_path=${encodeURIComponent(snapshotPath)}&path=${encodeURIComponent(path)}`);
             const data = await backupReadJson(response);
             if (!response || !response.ok || !data) {
@@ -87,7 +87,7 @@
             const get = event.target.closest('.snap-get');
             if (!get) return;
             get.disabled = true;
-            get.textContent = 'Restoring...';
+            get.textContent = 'Restoring\u2026';
             const response = await backupApi('/backup/snapshots/restore-item', {
                 method: 'POST',
                 json: { snapshot_path: snapshotPath, path: get.dataset.path },
@@ -96,7 +96,7 @@
             if (!response || !response.ok || !data?.success) {
                 backupNotify(data?.error || 'It was not restored.', 'error');
                 get.disabled = false;
-                get.textContent = 'Restore';
+                get.textContent = 'Get back';
                 return;
             }
             const where = [folderName(sourcePath), ...(currentPath ? currentPath.split('/') : [])].join(' › ');
