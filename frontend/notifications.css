@@ -257,8 +257,7 @@ html.modal-open { overflow: hidden; }
 .modal-detail-list dt {
     color: var(--text-secondary);
     font-size: 0.8rem;
-    font-weight: 700;
-    text-transform: uppercase;
+    font-weight: 600;
 }
 
 .modal-detail-list dd {
@@ -559,8 +558,6 @@ html.modal-open { overflow: hidden; }
     padding: 0.6rem 1rem 0.3rem;
     font-size: 0.72rem;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--text-secondary);
 }
 

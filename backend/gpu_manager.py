@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Graphics cards (Settings › Graphics): which there are, which driver runs
+"""Graphics cards (Settings › Power & hardware): which there are, which driver runs
 them, and the driver or firmware to install when one is missing.
 
 What a graphics card is good for on a NAS: apps that convert video while it
@@ -39,7 +39,7 @@ TOOLKIT = 'nvidia-container-toolkit'
 # The toolkit is not in Debian: it comes from NVIDIA's own apt source, the
 # one the privilege helper allows, signed with the key AlvaOS ships.
 NVIDIA_SOURCE_FILE = '/etc/apt/sources.list.d/alvaos-nvidia-container-toolkit.list'
-NVIDIA_SOURCE = ('# NVIDIA container toolkit, for apps on NVIDIA cards (AlvaOS Settings › Graphics)\n'
+NVIDIA_SOURCE = ('# NVIDIA container toolkit, for apps on NVIDIA cards (AlvaOS Settings › Power & hardware)\n'
                  'deb [signed-by=/opt/alvaos/keys/nvidia-container-toolkit.asc] '
                  'https://nvidia.github.io/libnvidia-container/stable/deb/amd64 /\n')
 # Kernel drivers that make a card usable, per vendor. nouveau runs NVIDIA
@@ -330,7 +330,7 @@ def app_plan(spec: Any, cards: list[dict[str, Any]] | None = None, groups: dict[
         fitting = [c for c in cards if c['vendor'] in vendors]
         if fitting:
             return None, (f'The {VENDOR_NAMES[fitting[0]["vendor"]]} card is not ready for apps yet. '
-                          'Settings › Graphics shows what is missing.')
+                          'Settings › Power & hardware shows what is missing.')
         return None, f'This NAS has no graphics card this app can use ({names}).'
     if slot:
         chosen = [c for c in usable if c.get('slot') == slot]
@@ -396,7 +396,7 @@ def gpu_stats(cards: list[dict[str, Any]] | None = None, sys_root: str = '/sys',
     out = []
     for card in cards:
         dev = os.path.join(sys_root, 'bus/pci/devices', card['slot'])
-        # Ready as Settings › Graphics counts it: the right kernel driver is running (and, but for NVIDIA,
+        # Ready as Settings › Power & hardware counts it: the right kernel driver is running (and, but for NVIDIA,
         # the card has a render node). Otherwise the dashboard says it still needs a driver.
         ready = (card['driver'] == 'nvidia' if card['vendor'] == 'nvidia'
                  else card['driver'] in GOOD_DRIVERS.get(card['vendor'], set()) and bool(card.get('render_node')))

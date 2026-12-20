@@ -142,7 +142,7 @@ def _clean_models(entry: dict[str, Any]) -> dict[str, Any]:
         rule = _clean_rule(raw)
         if USER_RE.match(str(person)) and rule:
             people[str(person)] = rule
-    # Web search (when on in Settings › AI): None for everyone, or these people.
+    # Web search (when on in Settings › Assistant): None for everyone, or these people.
     who = entry.get('search_people')
     search_people = sorted({str(p) for p in who if USER_RE.match(str(p))}) if isinstance(who, list) else None
     days = entry.get('keep_days', KEEP_DAYS)

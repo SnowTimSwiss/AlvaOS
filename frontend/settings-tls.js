@@ -1,4 +1,4 @@
-// Settings › Security: HTTPS with this NAS's own certificate authority
+// Settings › Sign-in & security: HTTPS with this NAS's own certificate authority
 // (backend/tls_manager.py). Every device trusts the authority once; then
 // https://<nas>:8443 opens without a warning.
 (function () {
@@ -6,20 +6,22 @@
     const esc = (v) => window.escapeHtml(v);
     let tls = null;
 
-    const httpsUrl = () => `https://${window.location.hostname}:${(tls && tls.ports && tls.ports.web) || 8443}/`;
+    // The name other devices use (name.local), not the address this browser happens to use.
+    const httpsUrl = () => {
+        const name = ($('current-hostname-display')?.textContent || '').trim();
+        const host = name && name !== '-' ? `${name}.local` : window.location.hostname;
+        return `https://${host}:${(tls && tls.ports && tls.ports.web) || 8443}/`;
+    };
 
     function render() {
         const secure = window.location.protocol === 'https:';
         const status = $('tls-status');
-        const dot = $('tls-dot');
         if (!status) return;
         if (!tls || !tls.ready) {
-            status.textContent = 'Starts with the next restart';
-            dot.style.background = 'var(--text-secondary)';
+            window.setStatus(status, 'off', 'Starts after a restart');
             return;
         }
-        status.textContent = tls.https_only ? 'HTTPS only' : secure ? 'In use now' : 'Ready';
-        dot.style.background = secure ? 'var(--accent-success)' : 'var(--accent-primary)';
+        window.setStatus(status, 'on', tls.https_only ? 'HTTPS only' : secure ? 'In use' : 'Ready');
         $('tls-desc').innerHTML = secure
             ? 'This page is encrypted. Devices that trust this NAS open it without a warning.'
             : `Ready at <a href="${esc(httpsUrl())}">${esc(httpsUrl())}</a>. Trust this NAS once on each device, then use that address.`;
@@ -104,5 +106,8 @@
         if (tls && tls.ready) dialog();
         else window.showToast?.('HTTPS starts with the next restart of AlvaOS.', 'info');
     });
+    // The address shown follows the name once it has loaded.
+    const hostEl = $('current-hostname-display');
+    if (hostEl) new MutationObserver(() => { if (tls) render(); }).observe(hostEl, { childList: true, characterData: true, subtree: true });
     load();
 })();

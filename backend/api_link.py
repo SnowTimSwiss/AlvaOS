@@ -1,4 +1,4 @@
-"""AlvaOS Link (Settings › AlvaOS Link): on or off, and who is connected. See link_daemon.py."""
+"""AlvaOS Link (Settings › Remote access): on or off, and who is connected. See link_daemon.py."""
 
 from flask import Blueprint, jsonify, request
 

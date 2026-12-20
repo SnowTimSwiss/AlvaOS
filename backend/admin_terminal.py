@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The admin terminal in the browser (Settings › Terminal), see
+"""The admin terminal in the browser (Settings › Command line), see
 docs/ADMIN-TERMINAL.md.
 
 A real shell, as the AlvaOS service account `alvaos` (the account the web

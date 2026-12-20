@@ -1,7 +1,7 @@
 {
   "nextcloud": {
     "name": "Nextcloud",
-    "description": "Self-hosted cloud storage and collaboration platform",
+    "description": "Your own cloud for files, calendar and contacts.",
     "icon": "/apps/icons/nextcloud.png",
     "category": "Productivity",
     "version": "latest",
@@ -87,7 +87,7 @@
   },
   "jellyfin": {
     "name": "Jellyfin",
-    "description": "Free media server for your movies, music, and TV shows",
+    "description": "Stream your movies, music and shows to any device.",
     "icon": "/apps/icons/jellyfin.png",
     "category": "Media",
     "version": "latest",
@@ -157,7 +157,7 @@
   },
   "pihole": {
     "name": "Pi-hole",
-    "description": "Network-wide ad blocker and DNS server",
+    "description": "Blocks ads and trackers for every device in your home.",
     "icon": "/apps/icons/pihole.png",
     "category": "Network",
     "version": "latest",
@@ -235,7 +235,7 @@
   },
   "vaultwarden": {
     "name": "Vaultwarden",
-    "description": "Self-hosted password manager (Bitwarden compatible)",
+    "description": "Password manager that works with the Bitwarden apps.",
     "icon": "/apps/icons/vaultwarden.png",
     "category": "Security",
     "version": "latest",
@@ -284,7 +284,7 @@
   },
   "immich": {
     "name": "Immich",
-    "description": "High-performance self-hosted photo and video backup solution",
+    "description": "Back up and browse your phone's photos and videos.",
     "icon": "/apps/icons/immich.png",
     "category": "Media",
     "version": "latest",
@@ -388,7 +388,7 @@
   },
   "transmission": {
     "name": "Transmission",
-    "description": "Fast, easy, and free BitTorrent client",
+    "description": "A simple download client for torrents.",
     "icon": "/apps/icons/transmission.png",
     "category": "Media",
     "version": "latest",
@@ -450,7 +450,7 @@
   },
   "cloudflared": {
     "name": "Cloudflared",
-    "description": "Cloudflare Tunnel connector for secure inbound access",
+    "description": "Reach your apps from the internet through Cloudflare, without opening ports.",
     "icon": "/apps/icons/cloudflared.png",
     "category": "Network",
     "version": "latest",
@@ -490,7 +490,7 @@
   },
   "uptimekuma": {
     "name": "Uptime Kuma",
-    "description": "Self-hosted monitoring with status pages and alerting",
+    "description": "Watch your websites and services and get told when one goes down.",
     "icon": "/apps/icons/uptimekuma.png",
     "category": "Monitoring",
     "version": "latest",
@@ -539,7 +539,7 @@
   },
   "ollama": {
     "name": "Ollama",
-    "description": "Run local LLM inference with open models",
+    "description": "Run AI chat models on your own NAS.",
     "icon": "/apps/icons/ollama.png",
     "category": "AI",
     "version": "latest",
@@ -606,7 +606,7 @@
   },
   "eurooffice": {
     "name": "Euro-Office Document Server",
-    "description": "Sovereign European fork of ONLYOFFICE Document Server — collaborative online editing for documents, spreadsheets and presentations (e.g. as a Nextcloud editor backend)",
+    "description": "Edit documents, spreadsheets and slides in the browser.",
     "icon": "/apps/icons/eurooffice.png",
     "category": "Productivity",
     "version": "latest",
@@ -676,7 +676,7 @@
   },
   "wireguard": {
     "name": "WireGuard Easy",
-    "description": "Self-hosted WireGuard VPN with a simple web-based admin UI for managing clients",
+    "description": "A VPN to reach your home network from anywhere, with a simple page to add devices.",
     "icon": "/apps/icons/wireguard.png",
     "category": "Network",
     "version": "latest",
@@ -741,7 +741,7 @@
   },
   "openwebui": {
     "name": "Open WebUI",
-    "description": "Web interface for Ollama and other LLM backends",
+    "description": "A chat page for the AI models running on your NAS.",
     "icon": "/apps/icons/openwebui.png",
     "category": "AI",
     "version": "latest",

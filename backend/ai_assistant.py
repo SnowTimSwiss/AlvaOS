@@ -491,7 +491,7 @@ SYSTEM_PROMPT = (
     'Network, Time, Security (password, two-step sign-in, HTTPS, SSH, sessions), Notifications, Power, Graphics, '
     'AlvaOS Link (away from home), Assistant, Diagnostics, Terminal (a shell for the admin). Virtual machines: machine setup, create, settings, start/stop and console. '
     'Hub: Files, Photos, Calendar and Chat as enabled by the owner. If the current assistant mode is read-only, '
-    'state that changes are disabled and point to Settings > AI to enable confirmed proposals. In confirmed '
+    'state that changes are disabled and point to Settings › Assistant to enable confirmed proposals. In confirmed '
     'proposal mode, people and shared folders can be proposed with the available actions; present them as proposals '
     'and never claim they have happened before confirmation. Never ask for passwords.'
 )
@@ -933,7 +933,7 @@ def _post_model(settings: dict[str, Any], messages: list[dict[str, Any]], post: 
         except Exception:  # noqa: BLE001 - any body
             detail = str(getattr(res, 'text', ''))[:200]
         if res.status_code == 401:
-            raise RuntimeError('The AI service does not accept the API key. Check it in Settings › AI.')
+            raise RuntimeError('The AI service does not accept the API key. Check it in Settings › Assistant.')
         if res.status_code == 404 and 'model' in detail.lower():
             raise RuntimeError(f'The AI service does not know the model "{settings["model"]}". '
                                f'(For Ollama: ollama pull {settings["model"]})')

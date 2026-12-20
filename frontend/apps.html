@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="notifications.css">
     <style>
+        /* ── Store and installed cards ── */
         .apps-grid {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
@@ -19,53 +20,65 @@
         .app-card {
             background: var(--bg-card);
             border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
+            border-radius: var(--radius-lg);
             padding: 16px;
-            gap: 10px;
-            transition: border-color 0.2s, transform 0.2s;
+            gap: 12px;
+            transition: border-color 0.15s, background 0.15s;
             cursor: pointer;
             display: flex;
             flex-direction: column;
+            min-width: 0;
         }
 
-        .app-card:hover {
-            border-color: var(--accent-primary);
-            transform: translateY(-2px);
-        }
-
-        .app-icon {
-            width: 64px;
-            height: 64px;
-            border-radius: var(--radius-default);
-            margin-bottom: var(--space-md);
-            background: var(--bg-body);
-            border: 1px solid var(--border-default);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 2rem;
-            overflow: hidden;
-        }
+        .app-card:hover { border-color: var(--accent-primary); }
+        .app-card:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 
         .app-icon {
             position: relative;
+            width: 56px;
+            height: 56px;
+            border-radius: 14px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
             color: var(--accent-primary);
             background: var(--accent-primary-soft);
-            border-color: transparent;
         }
 
-        .app-icon svg { width: 30px; height: 30px; }
+        .app-icon svg { width: 26px; height: 26px; }
 
-        /* Store cards: icon, name and category on one line, the text, then what
-           it needs next to the button. No empty space in the middle. */
-        .app-card .app-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
-        .app-card .app-icon { width: 48px; height: 48px; margin: 0; flex-shrink: 0; }
-        .app-card .app-icon svg { width: 24px; height: 24px; }
-        .app-card .app-title { min-width: 0; }
-        .app-card .app-name { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .app-card .app-description { margin: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-        .app-card .app-footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
-        .app-card .app-footer .app-needs { margin: 0; font-size: 0.78rem; min-width: 0; }
+        .app-card .app-head { display: flex; align-items: center; gap: 14px; min-width: 0; }
+        .app-card .app-title { min-width: 0; flex: 1; }
+        .app-card .app-name { margin: 0; font-size: 1rem; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .app-card .app-sub { margin-top: 2px; font-size: 0.82rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .app-card .app-description { margin: 0; font-size: 0.88rem; line-height: 1.45; color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .app-card .app-needs { margin: 0; font-size: 0.8rem; color: var(--text-secondary); }
+        .app-card .app-needs.warn { color: var(--accent-warning); }
+        .app-card .app-cta { flex-shrink: 0; padding: 6px 14px; font-size: 0.85rem; }
+        .app-card .app-footer { margin-top: auto; display: flex; align-items: center; gap: 8px; }
+        .app-card .app-footer .app-cta { flex: 1; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 38px; text-decoration: none; padding: 8px 14px; }
+
+        .app-tag {
+            flex-shrink: 0;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+            padding: 0 2px;
+        }
+
+        .app-tag svg { width: 14px; height: 14px; color: var(--accent-success); }
+
+        /* Status: a dot and a word. Never a button-looking pill. */
+        .app-status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; color: var(--text-secondary); }
+        .app-status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text-tertiary); flex-shrink: 0; }
+        .app-status.running::before { background: var(--accent-success); }
+        .app-status.partial::before { background: var(--accent-warning); }
+        .app-status.unknown::before { background: var(--border-default); }
+        .app-update-dot { color: var(--accent-primary); font-weight: 600; white-space: nowrap; }
 
         /* AlvaOS's own app icons: white symbol on the app's colour. */
         .app-mark {
@@ -79,737 +92,145 @@
             border-radius: inherit;
         }
 
-        .app-mini {
-            position: relative;
-            display: inline-flex;
-            width: 22px;
-            height: 22px;
-            border-radius: 6px;
-            margin-right: 8px;
-            vertical-align: -5px;
-            overflow: hidden;
-            flex-shrink: 0;
-        }
-
+        .app-mini { position: relative; display: inline-flex; width: 22px; height: 22px; border-radius: 6px; margin-right: 8px; vertical-align: -5px; overflow: hidden; flex-shrink: 0; }
         .app-mini svg { width: 13px; height: 13px; }
 
         /* A real icon covers the category icon only once it has loaded. */
-        .app-icon-image {
-            position: absolute;
-            inset: 0;
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-            display: block;
-            opacity: 0;
-        }
-
+        .app-icon-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; }
         .app-icon-image.loaded { opacity: 1; background: var(--bg-card); }
 
+        /* ── Store tools ── */
+        .store-tools { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+        .store-tools input[type="search"] { width: 100%; max-width: 420px; }
+        .chip-row { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+        .chip-row::-webkit-scrollbar { display: none; }
+        .chip { flex-shrink: 0; background: var(--bg-card); border: 1px solid var(--border-default); color: var(--text-secondary); padding: 6px 14px; border-radius: 999px; font: inherit; font-size: 0.86rem; cursor: pointer; transition: background 0.15s, color 0.15s; }
+        .chip:hover { background: var(--bg-hover); color: var(--text-primary); }
+        .chip[aria-pressed="true"] { background: var(--accent-primary-soft); border-color: var(--accent-primary); color: var(--text-primary); font-weight: 600; }
+        .store-section { margin: 4px 0 12px; font-size: 1.05rem; }
+        .apps-popular { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-md); }
+        .store-meta { font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 12px; }
+        .store-meta:empty { display: none; }
+        .store-more { margin: 8px 0 0; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; color: var(--text-secondary); font-size: 0.88rem; }
+
+        .compose-quick-add { display: none; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); padding: var(--space-md); margin: 14px 0; }
+        .compose-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        .compose-yaml-input { width: 100%; min-height: 220px; resize: vertical; border: 1px solid var(--border-default); border-radius: var(--radius-default); background: var(--console-bg); color: var(--console-fg); padding: 10px 12px; font-family: var(--font-mono); font-size: 0.84rem; line-height: 1.45; }
+        .compose-yaml-input:focus { outline: none; border-color: var(--accent-primary); box-shadow: 0 0 0 2px var(--accent-primary-soft); }
+
+        /* ── Install dialog ── */
+        #install-modal .modal-content { max-width: 560px; width: 92%; }
+        #install-modal .modal-body { margin-bottom: 1.25rem; padding-right: 2px; }
+        .install-app { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 18px; }
+        .install-app h3 { margin: 0 0 2px; font-size: 1.05rem; color: var(--text-primary); }
+        .install-app p { margin: 0; font-size: 0.88rem; line-height: 1.45; color: var(--text-secondary); }
+        .install-uses { margin: 0 0 16px; padding: 12px 14px; border-radius: var(--radius-default); background: var(--bg-raised); font-size: 0.85rem; color: var(--text-secondary); }
+        .install-uses strong { display: block; color: var(--text-primary); font-size: 0.85rem; margin-bottom: 4px; }
+        .install-uses ul { margin: 0; padding-left: 18px; line-height: 1.5; }
         .install-folders { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-        .install-folder label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; }
+        .install-folder label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; color: var(--text-primary); }
         .install-folder select { width: 100%; padding: 8px 10px; }
         .install-hint { font-size: 0.8rem; color: var(--text-secondary); margin: 4px 0 0; line-height: 1.4; }
-        .install-advanced { margin-top: 16px; }
-        .install-advanced summary { cursor: pointer; font-size: 0.85rem; color: var(--accent-primary); }
+        .install-advanced { margin-top: 14px; }
+        .install-advanced summary { cursor: pointer; font-size: 0.85rem; color: var(--text-secondary); }
+        .install-advanced summary:hover { color: var(--text-primary); }
         .install-port-fields { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
         .install-port { display: grid; grid-template-columns: 1fr 120px; align-items: center; gap: 10px; font-size: 0.85rem; }
         .install-port input { width: 100%; padding: 8px 10px; }
         .install-port small { display: block; color: var(--text-secondary); font-size: 0.78rem; }
         .install-port small.warn { color: var(--accent-warning); }
+        .install-progress { margin-top: 20px; }
+        .install-progress-head { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 0.85rem; }
+        .install-log { margin-top: 14px; padding: 12px; background: var(--console-bg); border-radius: var(--radius-default); font-family: var(--font-mono); font-size: 0.75rem; color: var(--console-fg); max-height: 150px; overflow-y: auto; white-space: pre-wrap; }
+
+        /* ── Installed app detail ── */
+        .modal-content.app-detail { max-width: 720px; width: 94%; }
+        .modal-content.app-detail .modal-body { margin-bottom: 0; }
+        .detail-head { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+        .detail-head .app-icon { width: 52px; height: 52px; }
+        .detail-name { font-size: 1.15rem; font-weight: 600; color: var(--text-primary); }
+        .detail-sub { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin-top: 3px; font-size: 0.84rem; color: var(--text-secondary); }
+        .detail-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 4px; }
+        .detail-actions a.btn-primary { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+        .detail-manage { display: flex; gap: 4px 6px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+        .detail-manage .btn-quiet { padding: 6px 10px; font-size: 0.86rem; }
+        .inspector-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 16px; margin: 4px 0 0; }
+        .inspector-label { font-size: 0.78rem; color: var(--text-secondary); }
+        .inspector-value { font-size: 0.9rem; color: var(--text-primary); overflow-wrap: anywhere; }
+        .btn-update { display: inline-flex; align-items: center; gap: 6px; background: var(--accent-primary-soft); border: 1px solid var(--accent-primary); color: var(--text-primary); padding: 0.5rem 1rem; border-radius: var(--radius-btn); font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+        .btn-update:hover { filter: brightness(1.08); }
+        .btn-update svg { width: 15px; height: 15px; }
+
+        /* ── Containers table (advanced) ── */
+        .containers-table { width: 100%; border-collapse: collapse; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-default); overflow: hidden; }
+        .table-scroll .containers-table { min-width: 640px; }
+        .containers-table th { background: var(--bg-body); padding: 10px 12px; text-align: left; font-size: 0.82rem; font-weight: 600; color: var(--text-secondary); border-bottom: 1px solid var(--border-default); }
+        .containers-table td { padding: 10px 12px; border-bottom: 1px solid var(--border-default); color: var(--text-primary); font-size: 0.88rem; }
+        .containers-table tr:last-child td { border-bottom: none; }
+        .container-status { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 12px; font-size: 0.8rem; font-weight: 500; background: var(--track); color: var(--text-secondary); }
+        .container-status.running { background: color-mix(in srgb, var(--accent-success) 15%, transparent); color: var(--accent-success); }
+        .container-actions { display: flex; gap: 6px; }
+        .btn-icon { background: var(--bg-body); border: 1px solid var(--border-default); color: var(--text-primary); padding: 6px 10px; border-radius: var(--radius-btn); cursor: pointer; font-size: 0.85rem; transition: border-color 0.15s, background 0.15s; }
+        .btn-icon:hover { border-color: var(--accent-primary); background: var(--bg-hover); }
+        .btn-danger { border-color: var(--accent-danger); color: var(--accent-danger); }
+        .btn-danger:hover { background: var(--accent-danger-soft); }
+        .port-badge { display: inline-block; background: var(--bg-body); border: 1px solid var(--border-default); padding: 2px 8px; border-radius: 4px; font-size: 0.8rem; font-family: var(--font-mono); color: var(--text-secondary); margin-right: 4px; }
+
+        .empty-state { text-align: center; padding: 3rem 1rem; color: var(--text-secondary); }
+        .empty-state-icon { margin-bottom: 1rem; opacity: 0.5; }
+        .empty-state-icon svg { width: 40px; height: 40px; }
+        .empty-state .btn-secondary { margin-top: 12px; }
+
+        /* ── Overflow (…) menu on installed cards ── */
+        .menu-wrap { position: relative; flex-shrink: 0; }
+        .menu-btn { background: none; border: 1px solid transparent; color: var(--text-secondary); width: 34px; height: 34px; border-radius: var(--radius-btn); cursor: pointer; font-size: 1.15rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+        .menu-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+        .menu-pop { position: absolute; right: 0; top: calc(100% + 4px); background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-default); padding: 6px; min-width: 200px; box-shadow: var(--shadow-md); display: none; z-index: 50; }
+        .menu-pop.open { display: block; }
+        .menu-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: none; color: var(--text-primary); padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 0.86rem; font-family: inherit; }
+        .menu-item:hover { background: var(--bg-hover); }
+        .menu-item.danger { color: var(--accent-danger); }
+        .menu-item.danger:hover { background: var(--accent-danger-soft); }
+        .menu-item svg { width: 15px; height: 15px; flex-shrink: 0; }
+        .menu-sep { height: 1px; background: var(--border-default); margin: 6px 2px; }
 
-        .app-needs {
-            font-size: 0.8rem;
-            color: var(--text-secondary);
-            margin: 6px 0 2px;
-        }
-
-        .app-needs.warn { color: var(--accent-warning); }
-
-        .app-footer-meta {
-            font-size: 0.8rem;
-            color: var(--text-secondary);
-        }
-
-        .app-state {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 3px 10px;
-            border-radius: 999px;
-            font-size: 0.78rem;
-            font-weight: 500;
-            white-space: nowrap;
-            flex-shrink: 0;
-            color: var(--text-secondary);
-            background: var(--track);
-        }
-
-        .app-state.running { color: var(--accent-success); background: color-mix(in srgb, var(--accent-success) 15%, transparent); }
-        .app-state.partial { color: var(--accent-warning); background: color-mix(in srgb, var(--accent-warning) 15%, transparent); }
-
-        .app-list-top,
-        .app-list-bottom {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .app-list-bottom { margin-top: 4px; min-height: 28px; }
-        .app-list-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .app-list-bottom .app-count { margin-top: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-
-        .app-quick {
-            padding: 4px 12px;
-            font-size: 0.8rem;
-            text-decoration: none;
-            flex-shrink: 0;
-        }
-
-        .app-update-dot {
-            color: var(--accent-primary);
-            font-weight: 600;
-            margin-left: 4px;
-        }
-
-        .app-name {
-            font-size: 1.05rem;
-            font-weight: 600;
-            color: var(--text-primary);
-            margin-bottom: 4px;
-        }
-
-        .app-description {
-            font-size: 0.85rem;
-            color: var(--text-secondary);
-            margin-bottom: var(--space-md);
-            flex: 1;
-            line-height: 1.4;
-        }
-
-        .app-category {
-            display: inline-block;
-            font-size: 0.75rem;
-            color: var(--text-secondary);
-            background: var(--bg-body);
-            padding: 4px 8px;
-            border-radius: 4px;
-            margin-bottom: var(--space-sm);
-        }
-
-        .app-footer {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .containers-table {
-            width: 100%;
-            border-collapse: collapse;
-            background: var(--bg-card);
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            overflow: hidden;
-        }
-
-        .table-scroll .containers-table {
-            min-width: 820px;
-        }
-
-        .containers-table th {
-            background: var(--bg-body);
-            padding: 12px;
-            text-align: left;
-            font-size: 0.85rem;
-            font-weight: 600;
-            color: var(--text-secondary);
-            text-transform: uppercase;
-            letter-spacing: 0.03em;
-            border-bottom: 1px solid var(--border-default);
-        }
-
-        .containers-table td {
-            padding: 12px;
-            border-bottom: 1px solid var(--border-default);
-            color: var(--text-primary);
-            font-size: 0.9rem;
-        }
-
-        .containers-table tr:last-child td {
-            border-bottom: none;
-        }
-
-        .containers-table tr:hover {
-            background: var(--bg-hover);
-        }
-
-        .container-status {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 4px 10px;
-            border-radius: 12px;
-            font-size: 0.8rem;
-            font-weight: 500;
-        }
-
-        .container-status.running {
-            background: rgba(35, 134, 54, 0.15);
-            color: var(--accent-success);
-        }
-
-        .container-status.stopped {
-            background: rgba(139, 148, 158, 0.15);
-            color: var(--text-secondary);
-        }
-
-        .container-actions {
-            display: flex;
-            gap: 6px;
-        }
-
-        .btn-icon {
-            background: var(--bg-body);
-            border: 1px solid var(--border-default);
-            color: var(--text-primary);
-            padding: 6px 10px;
-            border-radius: var(--radius-btn);
-            cursor: pointer;
-            font-size: 0.85rem;
-            transition: all 0.2s;
-        }
-
-        .btn-icon:hover {
-            border-color: var(--accent-primary);
-            background: var(--bg-hover);
-        }
-
-        .btn-danger {
-            border-color: var(--accent-danger);
-            color: var(--accent-danger);
-        }
-
-        .btn-danger:hover {
-            background: var(--accent-danger-soft);
-        }
-
-        .empty-state {
-            text-align: center;
-            padding: 3rem 1rem;
-            color: var(--text-secondary);
-        }
-
-        .empty-state-icon {
-            font-size: 3rem;
-            margin-bottom: 1rem;
-            opacity: 0.5;
-        }
-
-        .port-badge {
-            display: inline-block;
-            background: var(--bg-body);
-            border: 1px solid var(--border-default);
-            padding: 2px 8px;
-            border-radius: 4px;
-            font-size: 0.8rem;
-            font-family: var(--font-mono);
-            color: var(--text-secondary);
-            margin-right: 4px;
-        }
-
-        .apps-workspace {
-            display: grid;
-            grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
-            gap: var(--space-md);
-        }
-
-        .apps-list {
-            background: var(--bg-card);
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            padding: 8px;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            max-height: 70vh;
-            overflow-y: auto;
-        }
-
-        .app-list-item {
-            border: 1px solid var(--border-default);
-            background: var(--bg-body);
-            border-radius: var(--radius-default);
-            padding: 10px;
-            text-align: left;
-            color: var(--text-primary);
-            cursor: pointer;
-            transition: border-color 0.2s, background 0.2s;
-        }
-
-        .app-list-item:hover {
-            border-color: var(--accent-primary);
-            background: var(--bg-hover);
-        }
-
-        .app-list-item.active {
-            border-color: var(--accent-primary);
-            background: var(--accent-primary-soft);
-        }
-
-        .inspector-card {
-            background: var(--bg-card);
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            padding: var(--space-md);
-        }
-
-        .inspector-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-            gap: 8px 16px;
-            margin: 12px 0 14px;
-        }
-
-        .inspector-label {
-            font-size: 0.75rem;
-            color: var(--text-secondary);
-            text-transform: uppercase;
-            letter-spacing: 0.03em;
-        }
-
-        .inspector-value {
-            font-size: 0.9rem;
-            color: var(--text-primary);
-            overflow-wrap: anywhere;
-        }
-
-        .inspector-actions {
-            display: flex;
-            gap: 8px;
-            flex-wrap: wrap;
-            margin-bottom: 16px;
-        }
-
-        .btn-link {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            text-decoration: none;
-            font-weight: 600;
-            padding: 0.5rem 1rem;
-            border-radius: var(--radius-btn);
-            border: none;
-            color: #fff;
-            background: var(--accent-success);
-            font-size: 0.9rem;
-        }
-
-        .app-count {
-            font-size: 0.8rem;
-            color: var(--text-secondary);
-            margin-top: 4px;
-        }
-
-        .store-tools {
-            display: grid;
-            grid-template-columns: minmax(220px, 1fr) minmax(180px, 240px) auto;
-            gap: 10px;
-            margin-bottom: 10px;
-        }
-
-        .store-tools input,
-        .store-tools select {
-            width: 100%;
-        }
-
-        .store-meta {
-            font-size: 0.82rem;
-            color: var(--text-secondary);
-            margin-bottom: 12px;
-        }
-
-        .compose-quick-add {
-            display: none;
-            background: var(--bg-card);
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            padding: var(--space-md);
-            margin-bottom: 14px;
-        }
-
-        .btn-secondary.active {
-            background: rgba(88, 166, 255, 0.15);
-            border-color: var(--accent-primary);
-            color: var(--text-primary);
-        }
-
-        .compose-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 10px;
-        }
-
-        .compose-yaml-input {
-            width: 100%;
-            min-height: 220px;
-            resize: vertical;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--console-bg);
-            color: var(--console-fg);
-            padding: 10px 12px;
-            font-family: var(--font-mono);
-            font-size: 0.84rem;
-            line-height: 1.45;
-        }
-
-        .compose-yaml-input:focus {
-            outline: none;
-            border-color: var(--accent-primary);
-            box-shadow: 0 0 0 2px rgba(50, 120, 245, 0.2);
-        }
-
-        @media (max-width: 980px) {
-            .apps-workspace {
-                grid-template-columns: 1fr;
-            }
-
-            .apps-list {
-                max-height: none;
-            }
-        }
-
-        @media (max-width: 760px) {
-            .store-tools {
-                grid-template-columns: 1fr;
-            }
-
-            .compose-grid {
-                grid-template-columns: 1fr;
-            }
-
-            .app-footer {
-                flex-direction: column;
-                align-items: stretch;
-            }
-
-            .app-footer .btn-primary {
-                width: 100%;
-            }
-
-            .inspector-actions .btn-link,
-            .inspector-actions .btn-icon,
-            .inspector-actions .btn-secondary {
-                width: 100%;
-            }
-
-            .logs-modal {
-                padding: 12px;
-            }
-
-            .logs-modal-header {
-                flex-direction: column;
-                align-items: stretch;
-            }
-
-            .logs-modal-header>div:last-child {
-                width: 100%;
-                display: grid !important;
-                grid-template-columns: 1fr;
-            }
-
-            .logs-modal-header>div:last-child .btn-secondary {
-                width: 100%;
-            }
-
-            #install-app-info {
-                flex-direction: column;
-                align-items: flex-start;
-            }
-        }
-
-        .logs-modal {
-            display: none;
-            position: fixed;
-            inset: 0;
-            background: var(--scrim);
-            backdrop-filter: blur(4px);
-            z-index: 1200;
-            align-items: center;
-            justify-content: center;
-            padding: 24px;
-        }
-
-        .logs-modal-card {
-            width: min(1100px, 96vw);
-            max-height: 90vh;
-            background: var(--bg-card);
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-        }
-
-        .logs-modal-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            gap: 16px;
-            padding: 16px;
-            border-bottom: 1px solid var(--border-default);
-            background: var(--bg-body);
-        }
-
-        .logs-meta {
-            margin-top: 4px;
-            font-size: 0.8rem;
-            color: var(--text-secondary);
-            font-family: var(--font-mono);
-        }
-
-        .logs-output {
-            margin: 0;
-            padding: 16px;
-            overflow: auto;
-            font-family: var(--font-mono);
-            font-size: 0.8rem;
-            line-height: 1.45;
-            white-space: pre-wrap;
-            background: var(--console-bg);
-            color: #78f5a5;
-            flex: 1;
-        }
-
-        .terminal-toolbar {
-            display: flex;
-            gap: 8px;
-            align-items: center;
-        }
-
-        .terminal-command-row {
-            display: grid;
-            grid-template-columns: 1fr auto;
-            gap: 10px;
-            padding: 12px 16px;
-            border-top: 1px solid var(--border-default);
-            background: var(--bg-body);
-        }
-
-        .terminal-command-input {
-            width: 100%;
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--console-bg);
-            color: var(--console-fg);
-            padding: 10px 12px;
-            font-family: var(--font-mono);
-            font-size: 0.85rem;
-        }
-
-        .terminal-command-input:focus {
-            outline: none;
-            border-color: var(--accent-primary);
-            box-shadow: 0 0 0 2px rgba(50, 120, 245, 0.2);
-        }
-
-        /* --- Calm inspector: primary action --- */
-        .btn-primary-lg {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            text-decoration: none;
-            font-weight: 600;
-            padding: 0.6rem 1.2rem;
-            border-radius: var(--radius-btn);
-            border: none;
-            color: #fff;
-            background: var(--accent-primary);
-            font-size: 0.95rem;
-            cursor: pointer;
-        }
-
-        .btn-primary-lg:hover {
-            filter: brightness(1.08);
-        }
-
-        /* Update-available button: attention, not alarm (calm blue, never red) */
-        .btn-update {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            background: rgba(88, 166, 255, 0.15);
-            border: 1px solid var(--accent-primary);
-            color: var(--text-primary);
-            padding: 0.6rem 1rem;
-            border-radius: var(--radius-btn);
-            font-size: 0.9rem;
-            font-weight: 600;
-            cursor: pointer;
-        }
-
-        .btn-update:hover {
-            background: rgba(88, 166, 255, 0.25);
-        }
-
-        .btn-update i {
-            width: 15px;
-            height: 15px;
-        }
-
-        /* --- Overflow (...) menu --- */
-        .menu-wrap {
-            position: relative;
-            flex-shrink: 0;
-        }
-
-        .menu-btn {
-            background: var(--bg-body);
-            border: 1px solid var(--border-default);
-            color: var(--text-secondary);
-            width: 34px;
-            height: 34px;
-            border-radius: var(--radius-btn);
-            cursor: pointer;
-            font-size: 1.15rem;
-            line-height: 1;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-        }
-
-        .menu-btn:hover {
-            border-color: var(--accent-primary);
-            background: var(--bg-hover);
-        }
-
-        .menu-pop {
-            position: absolute;
-            right: 0;
-            top: calc(100% + 6px);
-            background: var(--bg-card);
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            padding: 6px;
-            min-width: 190px;
-            box-shadow: var(--shadow-md);
-            display: none;
-            z-index: 50;
-        }
-
-        .menu-pop.open {
-            display: block;
-        }
-
-        .menu-item {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            width: 100%;
-            text-align: left;
-            background: none;
-            border: none;
-            color: var(--text-primary);
-            padding: 8px 10px;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 0.85rem;
-            font-family: inherit;
-        }
-
-        .menu-item:hover {
-            background: var(--bg-hover);
-        }
-
-        .menu-item[disabled] {
-            color: var(--text-tertiary);
-            cursor: not-allowed;
-        }
-
-        .menu-item[disabled]:hover {
-            background: none;
-        }
-
-        .menu-item.danger {
-            color: var(--accent-danger);
-        }
-
-        .menu-item.danger:hover {
-            background: var(--accent-danger-soft);
-        }
-
-        .menu-item i {
-            width: 15px;
-            height: 15px;
-            flex-shrink: 0;
-        }
-
-        .menu-sep {
-            height: 1px;
-            background: var(--border-default);
-            margin: 6px 2px;
-        }
-
-        /* --- Progressive disclosure --- */
         /* Graphics card for an app: one line with a switch */
-        .app-gpu { display: flex; align-items: center; justify-content: space-between; gap: 14px;
-            margin: 16px 0 0; padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-default); }
-        .app-gpu-title { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+        .app-gpu { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 16px 0 0; padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-default); }
+        .app-gpu-title { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text-primary); }
         .app-gpu-title svg { width: 16px; height: 16px; color: var(--text-secondary); }
         .app-gpu-sub { color: var(--text-secondary); font-size: 0.86rem; margin-top: 3px; }
         .app-gpu .toggle { flex: none; }
         .app-gpu-pick { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 0.86rem; color: var(--text-secondary); }
         .app-gpu-pick select { min-width: 0; max-width: 100%; }
 
-        details.disc {
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-default);
-            background: var(--bg-body);
-            margin-top: 12px;
+        details.disc { border: 1px solid var(--border-default); border-radius: var(--radius-default); background: var(--bg-body); margin-top: 12px; }
+        details.disc>summary { cursor: pointer; list-style: none; padding: 10px 14px; font-size: 0.86rem; color: var(--text-secondary); display: flex; align-items: center; gap: 8px; user-select: none; }
+        details.disc>summary::-webkit-details-marker { display: none; }
+        details.disc>summary .chev { margin-left: auto; transition: transform 0.2s; width: 16px; height: 16px; }
+        details.disc[open]>summary .chev { transform: rotate(90deg); }
+        details.disc .disc-body { padding: 0 14px 14px; }
+
+        @media (max-width: 760px) {
+            .compose-grid { grid-template-columns: 1fr; }
+            .store-tools input[type="search"] { max-width: none; }
+            .detail-actions .btn-primary, .detail-actions .btn-secondary, .detail-actions .btn-update { flex: 1 1 auto; justify-content: center; }
+            .install-app { flex-direction: column; }
+            .logs-modal { padding: 12px; }
+            .logs-modal-header { flex-direction: column; align-items: stretch; }
+            .logs-modal-header>div:last-child { width: 100%; display: grid !important; grid-template-columns: 1fr; }
+            .logs-modal-header>div:last-child .btn-secondary { width: 100%; }
         }
 
-        details.disc>summary {
-            cursor: pointer;
-            list-style: none;
-            padding: 10px 14px;
-            font-size: 0.85rem;
-            color: var(--text-secondary);
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            user-select: none;
-        }
-
-        details.disc>summary::-webkit-details-marker {
-            display: none;
-        }
-
-        details.disc>summary .chev {
-            margin-left: auto;
-            transition: transform 0.2s;
-            width: 16px;
-            height: 16px;
-        }
-
-        details.disc[open]>summary .chev {
-            transform: rotate(90deg);
-        }
-
-        details.disc .disc-body {
-            padding: 0 14px 14px;
-        }
-
-        .inspector-substatus {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
-            margin-top: 6px;
-            font-size: 0.82rem;
-            color: var(--text-secondary);
-        }
+        /* ── Logs and terminal ── */
+        .logs-modal { display: none; position: fixed; inset: 0; background: var(--scrim); backdrop-filter: blur(4px); z-index: 10001; align-items: center; justify-content: center; padding: 24px; }
+        .logs-modal-card { width: min(1100px, 96vw); max-height: 90vh; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); display: flex; flex-direction: column; overflow: hidden; }
+        .logs-modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 16px; border-bottom: 1px solid var(--border-default); background: var(--bg-body); }
+        .logs-meta { margin-top: 4px; font-size: 0.8rem; color: var(--text-secondary); font-family: var(--font-mono); }
+        .logs-output { margin: 0; padding: 16px; overflow: auto; font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.45; white-space: pre-wrap; background: var(--console-bg); color: var(--console-fg); flex: 1; }
+        .terminal-toolbar { display: flex; gap: 8px; align-items: center; }
+        .terminal-command-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--border-default); background: var(--bg-body); }
+        .terminal-command-input { width: 100%; border: 1px solid var(--border-default); border-radius: var(--radius-default); background: var(--console-bg); color: var(--console-fg); padding: 10px 12px; font-family: var(--font-mono); font-size: 0.85rem; }
+        .terminal-command-input:focus { outline: none; border-color: var(--accent-primary); box-shadow: 0 0 0 2px var(--accent-primary-soft); }
     </style>
 </head>
 
@@ -874,78 +295,64 @@
 
         <main class="content-scroll" id="main-content" tabindex="-1">
             <div id="update-banner-slot"></div>
-            <div style="margin-bottom: 24px;">
-                <h1 style="font-size: 1.5rem; font-weight: 600; margin-bottom: 4px;">Apps</h1>
-                <p style="color: var(--text-secondary); font-size: 0.95rem;">Install and manage containerized
-                    applications.</p>
-            </div>
+            <header class="page-head">
+                <h1>Apps</h1>
+                <p>Programs that run on your NAS: a media server, photo backup, a password manager and more. One click to install.</p>
+            </header>
 
             <!-- Tab Navigation -->
             <div class="tab-bar">
                 <button class="tab-btn active" data-tab="installed"><i data-lucide="package" aria-hidden="true"></i> Installed</button>
-                <button class="tab-btn" data-tab="store"><i data-lucide="download" aria-hidden="true"></i> App Store</button>
+                <button class="tab-btn" data-tab="store"><i data-lucide="download" aria-hidden="true"></i> App store</button>
             </div>
 
             <!-- Installed Tab -->
             <div class="tab-panel active" id="tab-installed">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-                    <h2
-                        style="font-size: 1.1rem; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.03em;">
-                        Installed Apps and Containers</h2>
-                    <button id="refresh-installed-btn" class="btn-secondary"
-                        style="padding: 4px 10px; font-size: 0.85rem;">Refresh</button>
-                </div>
                 <div id="installed-container">
                     <div class="empty-state">
-                        <div class="empty-state-icon">...</div>
-                        <div>Loading installed apps...</div>
+                        <div class="empty-state-icon" aria-hidden="true"></div>
+                        <div>Loading your apps…</div>
                     </div>
                 </div>
             </div>
 
             <!-- App Store Tab -->
             <div class="tab-panel" id="tab-store">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-                    <h2
-                        style="font-size: 1.1rem; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.03em;">
-                        Available Apps</h2>
-                    <button id="refresh-apps-btn" class="btn-secondary"
-                        style="padding: 4px 10px; font-size: 0.85rem;">Refresh</button>
-                </div>
                 <div class="store-tools">
-                    <input id="app-search-input" type="search" placeholder="Search apps by name or description"
-                        aria-label="Search available apps">
-                    <select id="app-category-filter" aria-label="Filter apps by category">
-                        <option value="all">All categories</option>
-                    </select>
-                    <button id="toggle-compose-btn" class="btn-secondary" style="display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; justify-content: center;">
-                        <i data-lucide="plus" aria-hidden="true"></i> Custom App
-                    </button>
+                    <input id="app-search-input" type="search" placeholder="Search apps" aria-label="Search apps">
+                    <div id="app-category-chips" class="chip-row" role="group" aria-label="Categories"></div>
+                </div>
+                <div id="apps-store-meta" class="store-meta" aria-live="polite"></div>
+                <div id="apps-container" class="apps-grid">
+                    <div class="empty-state" style="grid-column: 1/-1;">
+                        <div>Loading apps…</div>
+                    </div>
+                </div>
+                <div class="store-more">
+                    Need something else?
+                    <button id="toggle-compose-btn" class="btn-quiet" type="button" aria-expanded="false">Add a custom app</button>
                 </div>
                 <div class="compose-quick-add">
-                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
-                        <h3 style="margin: 0; font-size: 1rem; font-weight: 600;">Add via Docker Compose</h3>
-                        <button id="compose-refresh-pools-btn" class="btn-secondary" style="padding: 4px 10px; font-size: 0.82rem;">Refresh Pools</button>
-                    </div>
-                    <p style="font-size: 0.82rem; color: var(--text-secondary); margin: 0 0 10px 0;">
-                        Paste a Docker Compose file, choose a pool, and deploy as a managed app.
+                    <h3 style="margin: 0 0 4px; font-size: 1rem; font-weight: 600;">Add a custom app</h3>
+                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 0 0 12px 0;">
+                        For people who know Docker: paste a Docker Compose file, choose where it keeps its files, and AlvaOS runs it like any other app.
                     </p>
                     <div class="compose-grid">
                         <div class="setting-group" style="margin: 0;">
-                            <label class="setting-label">App Name</label>
+                            <label class="setting-label" for="compose-app-name">App name</label>
                             <input id="compose-app-name" type="text" placeholder="e.g. my-homelab-app" style="width: 100%; padding: 10px;">
                             <div id="compose-app-name-error" class="field-error" style="display:none;"></div>
                         </div>
                         <div class="setting-group" style="margin: 0;">
-                            <label class="setting-label">Storage Pool</label>
+                            <label class="setting-label" for="compose-pool-select">Keep its files on</label>
                             <select id="compose-pool-select" style="width: 100%; padding: 10px;">
-                                <option value="">Loading pools...</option>
+                                <option value="">Loading pools…</option>
                             </select>
                             <div id="compose-pool-select-error" class="field-error" style="display:none;"></div>
                         </div>
                     </div>
                     <div class="setting-group" style="margin: 10px 0 0 0;">
-                        <label class="setting-label">Docker Compose YAML</label>
+                        <label class="setting-label" for="compose-yaml-input">Docker Compose file</label>
                         <textarea id="compose-yaml-input" class="compose-yaml-input" spellcheck="false" placeholder="services:
   app:
     image: nginx:latest
@@ -956,19 +363,11 @@
                         <div id="compose-yaml-input-error" class="field-error" style="display:none;"></div>
                     </div>
                     <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap;">
-                        <div id="compose-add-meta" class="store-meta" style="margin: 0;">Tip: Use <code>${POOL_PATH}</code> for data paths inside the selected app storage folder.</div>
-                        <button id="compose-deploy-btn" class="btn-primary" disabled>Deploy Compose App</button>
-                    </div>
-                </div>
-                <div id="apps-store-meta" class="store-meta">Loading app catalog...</div>
-                <div id="apps-container" class="apps-grid">
-                    <div class="empty-state" style="grid-column: 1/-1;">
-                        <div class="empty-state-icon">...</div>
-                        <div>Loading apps...</div>
+                        <div id="compose-add-meta" class="store-meta" style="margin: 0;">Tip: use <code>${POOL_PATH}</code> for data paths inside the app's folder.</div>
+                        <button id="compose-deploy-btn" class="btn-primary" disabled>Add app</button>
                     </div>
                 </div>
             </div>
-
 
             <footer
                 style="margin-top:2rem; padding-top:1rem; border-top:1px solid var(--border-subtle); color:var(--text-secondary); font-size:0.8rem;">
@@ -979,82 +378,63 @@
         </main>
     </div>
 
-    <!-- App Install Modal -->
-    <div id="install-modal" class="modal"
-        style="display:none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--scrim); backdrop-filter: blur(4px); z-index: 1000; align-items: center; justify-content: center;">
-        <div class="modal-content"
-            style="background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-default); padding: 24px; max-width: 550px; width: 90%; max-height: min(90vh, 720px); display: flex; flex-direction: column;">
-            <div class="modal-header"
-                style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-shrink: 0;">
-                <h2 style="font-size: 1.25rem; font-weight: 600; margin: 0;">Install Application</h2>
+    <!-- App install dialog -->
+    <div id="install-modal" class="modal-overlay" style="display:none;">
+        <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="install-modal-title">
+            <div class="modal-title">
+                <span id="install-modal-title">Install app</span>
                 <button class="close-modal-btn modal-close-x" type="button" aria-label="Close">&times;</button>
             </div>
 
-            <div style="overflow-y: auto; min-height: 0; flex: 1 1 auto;">
-
-            <div id="install-app-info"
-                style="display: flex; gap: 16px; margin-bottom: 24px; padding: 16px; background: var(--bg-body); border-radius: var(--radius-default); border: 1px solid var(--border-subtle);">
-                <div id="install-app-icon"
-                    style="position: relative; overflow: hidden; flex-shrink: 0; font-size: 2.5rem; width: 64px; height: 64px; display: flex; align-items: center; justify-content: center; background: var(--bg-card); border-radius: var(--radius-default); border: 1px solid var(--border-default);">
-                    <i data-lucide="package" aria-hidden="true"></i></div>
-                <div style="flex: 1;">
-                    <h3 id="install-app-name" style="margin: 0 0 4px 0; font-size: 1.1rem;">App Name</h3>
-                    <p id="install-app-version"
-                        style="margin: 0 0 8px 0; font-size: 0.8rem; color: var(--text-secondary);">Version: latest</p>
-                    <p id="install-app-desc"
-                        style="margin: 0; font-size: 0.85rem; color: var(--text-secondary); line-height: 1.4;">App
-                        description goes here...</p>
-                </div>
-            </div>
-
-            <div class="setting-group install-files">
-                <label class="setting-label" for="install-pool-select">Where it keeps its files</label>
-                <select id="install-pool-select" style="width: 100%; padding: 10px;"></select>
-                <div id="install-folders" class="install-folders"></div>
-            </div>
-
-            <details id="install-ports" class="install-advanced" hidden>
-                <summary>Advanced: ports</summary>
-                <p class="install-hint">The port is the number after the address, like :8096. Change it if another program already uses it.</p>
-                <div id="install-port-fields" class="install-port-fields"></div>
-            </details>
-
-            <p id="install-env-note" class="install-hint" style="margin-top: 16px; display: none;">Passwords the app needs inside were created for you and stay with the app.</p>
-            <details id="install-env-fields-group" class="install-advanced" style="display: none;">
-                <summary>Advanced: app settings</summary>
-                <p class="install-hint" style="margin-bottom: 8px;">Values the app reads when it starts. The defaults work for most homes.</p>
-                <div id="install-env-fields" style="display: flex; flex-direction: column; gap: 10px;"></div>
-            </details>
-
-            <div id="install-port-warning"
-                style="margin-top: 16px; padding: 12px; background: var(--accent-danger-soft); border: 1px solid var(--accent-danger); border-radius: var(--radius-default); display: none;">
-                <p style="font-size: 0.85rem; color: var(--accent-danger); margin: 0;"><i data-lucide="triangle-alert" aria-hidden="true"></i> Some default ports are already
-                    in use. You may need to remap them after installation.</p>
-            </div>
-
-            <div id="install-progress-container" style="display: none; margin-top: 24px;">
-                <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-                    <span id="install-progress-status"
-                        style="font-size: 0.85rem; color: var(--text-secondary);">Installing...</span>
-                    <span id="install-progress-percent" style="font-size: 0.85rem; font-weight: 600;">0%</span>
-                </div>
-                <div class="progress-track"
-                    style="height: 8px; background: var(--bg-body); border-radius: 4px; overflow: hidden;">
-                    <div id="install-progress-bar" class="progress-bar"
-                        style="width: 0%; height: 100%; background: var(--accent-primary); transition: width 0.3s ease;">
+            <div class="modal-body">
+                <div class="install-app">
+                    <div id="install-app-icon" class="app-icon"></div>
+                    <div>
+                        <h3 id="install-app-name">App</h3>
+                        <p id="install-app-version" style="display:none;"></p>
+                        <p id="install-app-desc"></p>
                     </div>
                 </div>
-                <div id="install-log-container"
-                    style="margin-top: 16px; padding: 12px; background: var(--console-bg); border-radius: var(--radius-default); border: 1px solid var(--border-default); font-family: monospace; font-size: 0.75rem; color: #78f5a5; max-height: 150px; overflow-y: auto; white-space: pre-wrap;">
-                    <div id="install-log-content"></div>
+
+                <div id="install-uses" class="install-uses" hidden></div>
+
+                <div class="setting-group install-files">
+                    <label class="setting-label" for="install-pool-select">Where it keeps its files</label>
+                    <select id="install-pool-select" style="width: 100%; padding: 10px;"></select>
+                    <div id="install-folders" class="install-folders"></div>
+                </div>
+
+                <details id="install-ports" class="install-advanced" hidden>
+                    <summary>Advanced: ports</summary>
+                    <p class="install-hint">The port is the number after the address, like :8096. Change it if another program already uses it.</p>
+                    <div id="install-port-fields" class="install-port-fields"></div>
+                </details>
+
+                <p id="install-env-note" class="install-hint" style="margin-top: 16px; display: none;">Passwords the app needs inside were created for you and stay with the app.</p>
+                <details id="install-env-fields-group" class="install-advanced" style="display: none;">
+                    <summary>Advanced: app settings</summary>
+                    <p class="install-hint" style="margin-bottom: 8px;">Values the app reads when it starts. The defaults work for most homes.</p>
+                    <div id="install-env-fields" style="display: flex; flex-direction: column; gap: 10px;"></div>
+                </details>
+
+                <div id="install-progress-container" class="install-progress" style="display: none;">
+                    <div class="install-progress-head">
+                        <span id="install-progress-status" style="color: var(--text-secondary);">Installing…</span>
+                        <span id="install-progress-percent" style="font-weight: 600; color: var(--text-primary);">0%</span>
+                    </div>
+                    <div class="progress-track" style="height: 8px; background: var(--track); border-radius: 4px; overflow: hidden;">
+                        <div id="install-progress-bar" class="progress-bar"
+                            style="width: 0%; height: 100%; background: var(--accent-primary); transition: width 0.3s ease;"></div>
+                    </div>
+                    <div id="install-log-container" class="install-log">
+                        <div id="install-log-content"></div>
+                    </div>
                 </div>
             </div>
 
-            </div>
-
-            <div style="display: flex; gap: 12px; margin-top: 32px; flex-shrink: 0;">
-                <button class="btn-secondary close-modal-btn" style="flex: 1;">Cancel</button>
-                <button id="confirm-install-btn" class="btn-primary" style="flex: 2;">Install Application</button>
+            <div class="modal-actions">
+                <button class="btn-secondary close-modal-btn" type="button">Cancel</button>
+                <button id="confirm-install-btn" class="btn-primary" type="button">Install</button>
             </div>
         </div>
     </div>
@@ -1064,11 +444,11 @@
         <div class="logs-modal-card">
             <div class="logs-modal-header">
                 <div>
-                    <h2 id="container-logs-title" style="font-size: 1.1rem; margin: 0;">Container Logs</h2>
+                    <h2 id="container-logs-title" style="font-size: 1.1rem; margin: 0;">Logs</h2>
                     <div id="container-logs-meta" class="logs-meta">Loading...</div>
                 </div>
                 <div style="display: flex; gap: 8px; align-items: center;">
-                    <button id="container-logs-refresh-btn" class="btn-secondary">Refresh</button>
+                    <button id="container-logs-refresh-btn" class="btn-secondary">Reload</button>
                     <button id="container-logs-close-btn" class="btn-secondary">Close</button>
                     <button id="container-logs-close-x" class="modal-close-x" aria-label="Close">&times;</button>
                 </div>
@@ -1082,7 +462,7 @@
         <div class="logs-modal-card">
             <div class="logs-modal-header">
                 <div>
-                    <h2 id="container-terminal-title" style="font-size: 1.1rem; margin: 0;">Container Terminal</h2>
+                    <h2 id="container-terminal-title" style="font-size: 1.1rem; margin: 0;">Terminal</h2>
                     <div id="container-terminal-meta" class="logs-meta">Ready</div>
                 </div>
                 <div class="terminal-toolbar">
@@ -1094,7 +474,7 @@
             <pre id="container-terminal-output" class="logs-output"></pre>
             <div class="terminal-command-row">
                 <input id="container-terminal-input" class="terminal-command-input" type="text"
-                    placeholder="Enter command, e.g. ls -la /">
+                    placeholder="Type a command, e.g. ls -la /">
                 <button id="container-terminal-run-btn" class="btn-primary">Run</button>
             </div>
         </div>

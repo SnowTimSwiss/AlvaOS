@@ -126,7 +126,7 @@ def test_start_stop_and_switching_off_go_through_the_unit(box):
     box.units[vm["id"]] = "active"
     assert box.manager.status()["vms"][0]["state"] == "running"
     assert box.manager.action(vm["id"], "start")[0] is False
-    assert box.manager.action(vm["id"], "force") == (True, '"Windows 11" is switched off.')
+    assert box.manager.action(vm["id"], "force") == (True, '"Windows 11" was forced off.')
     assert ["/usr/bin/systemctl", "kill", "--signal=SIGKILL", unit] in box.ran
     box.units[vm["id"]] = "inactive"
     assert box.manager.action(vm["id"], "stop")[0] is False and box.manager.action(vm["id"], "fly")[0] is False
@@ -309,7 +309,7 @@ def test_snapshots_are_taken_and_used_only_while_the_machine_is_off(box):
     box.set_up()
     vm, _ = box.manager.create(NEW)
     ok, message = box.manager.snapshot(vm["id"], "take")
-    assert ok and "taken" in message and box.helped[-1] == ["vm-snapshot", vm["id"], "take"]
+    assert ok and "created" in message and box.helped[-1] == ["vm-snapshot", vm["id"], "take"]
     assert box.manager.snapshot(vm["id"], "apply", "alvaos-20261128-010000")[0]
     assert box.helped[-1] == ["vm-snapshot", vm["id"], "apply", "alvaos-20261128-010000"]
     assert box.manager.snapshot(vm["id"], "format")[0] is False

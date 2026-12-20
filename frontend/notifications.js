@@ -439,8 +439,8 @@ function renderUpdateBanner(versionLabel, versionKey) {
             <div class="banner-sub">AlvaOS ${versionLabel} is ready to install.</div>
         </div>
         <div class="banner-actions">
-            <a class="btn-secondary" href="updates.html">View updates</a>
-            <button class="btn-primary" id="update-banner-dismiss">Dismiss</button>
+            <button class="btn-quiet" id="update-banner-dismiss">Not now</button>
+            <a class="btn-primary" href="updates.html">View update</a>
         </div>
     `;
 

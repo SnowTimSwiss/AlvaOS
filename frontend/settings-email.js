@@ -25,31 +25,51 @@
 
     function render() {
         const email = settings?.email || {};
-        const status = $('email-summary-status');
-        const dot = $('email-summary-dot');
+        const status = $('email-summary-state');
         if (!status) return;
-        let text = 'Off';
-        let color = 'var(--text-secondary)';
-        if (email.enabled && email.configured) {
-            text = email.last_error ? 'Last email failed' : 'On';
-            color = email.last_error ? 'var(--accent-warning)' : 'var(--accent-success)';
-        }
-        status.textContent = text;
-        if (dot) dot.style.background = color;
+        if (email.enabled && email.configured) window.setStatus(status, email.last_error ? 'warn' : 'on', email.last_error ? 'Last email failed' : 'On');
+        else window.setStatus(status, 'off', 'Off');
         $('email-summary').textContent = email.enabled && email.recipient
             ? `Problems that need action are emailed to ${email.recipient}.`
             : 'Problems that need action are emailed to you.';
         $('configure-email-btn').textContent = email.configured ? 'Change' : 'Set up';
-        const toggle = $('weekly-report-toggle');
-        if (toggle) toggle.checked = !!settings?.report?.weekly;
+        updateWeekly();
     }
+
+    // The weekly report goes out by email and Telegram: with neither set up the switch waits.
+    function updateWeekly() {
+        const toggle = $('weekly-report-toggle');
+        const desc = $('weekly-desc');
+        if (!toggle) return;
+        const email = settings?.email || {};
+        const telegram = (typeof currentAlertSettings !== 'undefined' && currentAlertSettings && currentAlertSettings.telegram) || {};
+        const hasEmail = !!(email.enabled && email.configured);
+        const hasTelegram = !!(telegram.enabled && telegram.paired);
+        const ready = hasEmail || hasTelegram;
+        toggle.checked = !!settings?.report?.weekly;
+        toggle.disabled = !ready;
+        if (!desc) return;
+        desc.textContent = 'Every Sunday morning: all is well, or what to look at.';
+        if (settings && !ready) {
+            desc.append(' Set up ');
+            for (const [label, id] of [['email', 'configure-email-btn'], ['Telegram', 'configure-telegram-btn']]) {
+                const link = document.createElement('button');
+                link.type = 'button';
+                link.className = 'set-hint-link';
+                link.textContent = label;
+                link.addEventListener('click', () => $(id)?.click());
+                desc.append(link, label === 'email' ? ' or ' : ' first.');
+            }
+        }
+    }
+    window.updateWeeklyReport = updateWeekly;
 
     async function load() {
         try {
             settings = await api('/alerts/email');
         } catch (_e) {
             settings = null;
-            if ($('email-summary-status')) $('email-summary-status').textContent = 'Unavailable';
+            window.setStatus($('email-summary-state'), 'off', 'Unavailable');
             return;
         }
         render();
@@ -64,7 +84,7 @@
             actions: `
                 ${email.enabled ? '<button type="button" class="btn-secondary" id="mail-off">Turn off</button>' : ''}
                 <button type="button" class="btn-secondary" id="mail-test">Send test email</button>
-                <button type="submit" class="btn-primary" id="mail-save">Save</button>`,
+                <button type="submit" class="btn-primary" id="mail-save">Save email settings</button>`,
             body: `
                     <label class="pw-field">Send messages to
                         <input type="email" id="mail-to" autocomplete="email" placeholder="you@example.com" value="${esc(email.recipient || '')}"></label>
@@ -145,11 +165,11 @@
             }
         };
 
-        overlay.querySelector('#mail-test').onclick = (event) => busy(event.target, 'Sending...', async () => {
+        overlay.querySelector('#mail-test').onclick = (event) => busy(event.target, 'Sending…', async () => {
             const data = await api('/alerts/email/test', { method: 'POST', body: JSON.stringify({ email: collect(true) }) });
             ok.textContent = data.message;
         });
-        overlay.querySelector('#mail-off')?.addEventListener('click', (event) => busy(event.target, 'Turning off...', async () => {
+        overlay.querySelector('#mail-off')?.addEventListener('click', (event) => busy(event.target, 'Turning off…', async () => {
             settings = await api('/alerts/email', { method: 'POST', body: JSON.stringify({ email: { enabled: false } }) });
             render();
             close();
@@ -157,7 +177,7 @@
         }));
         overlay.querySelector('form').addEventListener('submit', (event) => {
             event.preventDefault();
-            busy(overlay.querySelector('#mail-save'), 'Saving...', async () => {
+            busy(overlay.querySelector('#mail-save'), 'Saving…', async () => {
                 settings = await api('/alerts/email', { method: 'POST', body: JSON.stringify({ email: collect(true) }) });
                 render();
                 close();

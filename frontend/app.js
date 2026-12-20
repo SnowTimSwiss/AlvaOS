@@ -191,6 +191,34 @@ window.escapeHtml = escapeHtml;
 window.escapeJsString = escapeJsString;
 window.jsArg = jsArg;
 
+// ── Sizes ──────────────────────────────────────────────────────────────────────
+// One way to write sizes on every page: decimal units, like the label on the
+// disk's box (a 4 TB disk is "4 TB", not "3.6 TB"). Pass raw bytes.
+function alvaosFormatBytes(bytes, { digits } = {}) {
+    const value = Number(bytes);
+    if (!Number.isFinite(value) || value < 0) return '-';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    let i = 0;
+    let v = value;
+    while (v >= 1000 && i < units.length - 1) { v /= 1000; i += 1; }
+    const places = digits ?? (i === 0 || v >= 100 ? 0 : (v >= 10 ? 1 : 2));
+    return `${Number(v.toFixed(places))} ${units[i]}`;
+}
+window.alvaosFormatBytes = alvaosFormatBytes;
+
+// ── The NAS's own name ─────────────────────────────────────────────────────────
+// Addresses meant for other devices (\\name\share, smb://name/share) use the
+// NAS's name, not whatever is in this browser's address bar (it may be an IP
+// that changes, or localhost through a tunnel). nav.js keeps the name fresh.
+function alvaosNasHost() {
+    let name = '';
+    try { name = localStorage.getItem('alvaos_nas_name') || ''; } catch (_e) { /* storage off */ }
+    name = String(name).trim();
+    if (name && name !== 'unknown' && /^[a-z0-9-]+$/i.test(name)) return name;
+    return window.location.hostname;
+}
+window.alvaosNasHost = alvaosNasHost;
+
 // Ends the session on the server too. Sessions outlive a backend restart, so
 // dropping the local token alone would leave it usable until it expires.
 async function alvaosLogout() {

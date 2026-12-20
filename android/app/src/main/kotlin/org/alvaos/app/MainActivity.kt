@@ -639,9 +639,12 @@ class MainActivity : AppCompatActivity() {
         ui.space(page, 8)
         ui.headline(page, "Which albums?", 8).gravity = Gravity.CENTER
         ui.body(page, "Each one becomes an album in Photos on your NAS.").gravity = Gravity.CENTER
-        val counts = gallery.counts()
+        val read = gallery.countsOrNull()
+        val counts = read.orEmpty()
         val chosen = store.albums.ifEmpty { counts.keys.filter { it.equals("Camera", true) }.toSet() }.toMutableSet()
-        if (counts.isEmpty()) {
+        if (read == null) {
+            ui.body(page, "The pictures on this phone cannot be read. Allow AlvaOS to see photos and videos in the phone's settings.", 16).gravity = Gravity.CENTER
+        } else if (counts.isEmpty()) {
             ui.body(page, "There are no pictures on this phone yet.", 16).gravity = Gravity.CENTER
         } else {
             counts.entries.sortedByDescending { it.value }.forEach { (album, count) ->
@@ -851,9 +854,12 @@ class MainActivity : AppCompatActivity() {
     private fun chooseAlbums() {
         val page = ui.screen(frame, "What to back up", back = { choosing = false; show() })
         ui.caption(page, "Choose the albums of this phone. Each one becomes an album in Photos on your NAS.", 0)
-        val counts = gallery.counts()
+        val read = gallery.countsOrNull()
+        val counts = read.orEmpty()
         val chosen = store.albums.ifEmpty { counts.keys.filter { it.equals("Camera", true) }.toSet() }.toMutableSet()
-        if (counts.isEmpty()) {
+        if (read == null) {
+            ui.body(page, "The pictures on this phone cannot be read. Allow AlvaOS to see photos and videos in the phone's settings.", 16)
+        } else if (counts.isEmpty()) {
             ui.body(page, "There are no pictures on this phone yet.", 16)
         } else {
             val group = ui.group(page, 14)

@@ -70,7 +70,7 @@ def ai_chat():
     (ai_assistant.chat_events), the last one {"done": {...}} like the whole answer."""
     settings = ai_assistant.load_settings()
     if not settings['enabled']:
-        return jsonify({'error': 'The assistant is off. Turn it on in Settings › AI.'}), 409
+        return jsonify({'error': 'The assistant is off. Turn it on in Settings › Assistant.'}), 409
     data = request.get_json(silent=True) or {}
     token = request.headers.get('Authorization', '')
     events = ai_assistant.chat_events(settings, data.get('messages'), _reader(token),

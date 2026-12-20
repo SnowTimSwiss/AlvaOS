@@ -87,6 +87,8 @@
         }
 
         .field input { width: 100%; }
+        .caps-hint { display: block; margin-top: 6px; font-size: 0.8rem; color: var(--accent-warning); }
+        .caps-hint[hidden] { display: none; }
 
         .code-input {
             font-family: var(--font-mono);
@@ -134,6 +136,9 @@
             background: var(--accent-primary-soft);
         }
 
+        @media (max-width: 480px) {
+            body { align-items: flex-start; padding-top: 48px; }
+        }
         .signin-foot {
             margin-top: 16px;
             text-align: center;
@@ -162,6 +167,7 @@
                 <div class="field">
                     <label for="password">Password</label>
                     <input type="password" id="password" name="password" required autofocus autocomplete="current-password">
+                    <small class="caps-hint" id="caps-hint" hidden>Caps Lock is on.</small>
                 </div>
                 <button type="submit" class="btn-primary" id="login-btn">Sign in</button>
             </form>
@@ -174,7 +180,7 @@
                         placeholder="000000" autocomplete="one-time-code">
                 </div>
                 <button type="submit" class="btn-primary" id="totp-btn">Verify</button>
-                <button type="button" class="linklike" id="back-btn">Use a different password</button>
+                <button type="button" class="linklike" id="back-btn">Back</button>
             </form>
         </div>
         <div class="signin-foot">AlvaOS {{VERSION}}</div>
@@ -197,7 +203,8 @@
                 const raw = String((data && data.error) || '');
                 if (status === 401 && /password/i.test(raw)) return 'That password is not right. Check Caps Lock and try again.';
                 if (status === 401 && /2fa|code/i.test(raw)) return 'That code is not right. Codes change every 30 seconds; use the newest one.';
-                if (status === 401) return 'This step took too long. Sign in again.';
+                if (status === 401 && pendingTempToken) return 'This step took too long. Sign in again.';
+                if (status === 401) return 'Signing in did not work. Try again.';
                 if (status === 429) return raw.replace('Too many login attempts.', 'Too many attempts.') || 'Too many attempts. Wait a moment.';
                 if (status >= 500) return 'The NAS could not check the password right now. Try again in a moment.';
                 return raw || 'Signing in did not work.';
@@ -241,7 +248,7 @@
                 notice('');
                 const button = $('login-btn');
                 button.disabled = true;
-                button.textContent = 'Signing in...';
+                button.textContent = 'Signing in…';
                 try {
                     const data = await post('/api/v1/auth/login', { password: $('password').value });
                     if (data.require_2fa) {
@@ -266,7 +273,7 @@
                 notice('');
                 const button = $('totp-btn');
                 button.disabled = true;
-                button.textContent = 'Checking...';
+                button.textContent = 'Checking…';
                 try {
                     const data = await post('/api/v1/auth/2fa/complete', { temp_token: pendingTempToken, code: $('totp-code').value });
                     storeAuth(data);
@@ -287,6 +294,11 @@
                 if (code.length === 6 && !$('totp-btn').disabled) $('step-2fa').requestSubmit();
             });
 
+            const capsLock = (event) => {
+                if (typeof event.getModifierState === 'function') $('caps-hint').hidden = !event.getModifierState('CapsLock');
+            };
+            $('password').addEventListener('keydown', capsLock);
+            $('password').addEventListener('keyup', capsLock);
             $('back-btn').addEventListener('click', () => {
                 pendingTempToken = null;
                 notice('');

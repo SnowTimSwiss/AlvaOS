@@ -28,6 +28,8 @@ let availableAppsLoadPromise = null;
 let availableAppsCache = [];
 let availableSearchQuery = '';
 let availableCategoryFilter = 'all';
+let detailDialog = null;
+let installedLoadedOnce = false;
 let composePoolsLoadPromise = null;
 
 function showNotification(message, type = 'info') {
@@ -64,11 +66,11 @@ function generateSecret(length = 28) {
     return out;
 }
 
-function setLoadingButtonState(button, isLoading, loadingLabel = 'Loading...') {
+function setLoadingButtonState(button, isLoading, loadingLabel = 'Loading…') {
     if (!button) return;
     if (isLoading) {
         if (!button.dataset.defaultLabel) {
-            button.dataset.defaultLabel = button.textContent.trim() || 'Refresh';
+            button.dataset.defaultLabel = button.textContent.trim() || 'Done';
         }
         button.disabled = true;
         button.textContent = loadingLabel;
@@ -85,7 +87,7 @@ function formatDate(value) {
     if (!value) return 'Unknown';
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return 'Unknown';
-    return date.toLocaleString();
+    return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 async function loadAppUpdateStatus(appId, forceRefresh = false) {
@@ -148,26 +150,21 @@ function normalizeSearchText(value) {
     return String(value || '').toLowerCase().trim();
 }
 
+const CATEGORY_LABELS = { 'Home': 'Smart home', 'Smart Home': 'Smart home' };
+function categoryLabel(category) {
+    const value = String(category || 'Other');
+    if (CATEGORY_LABELS[value]) return CATEGORY_LABELS[value];
+    return value.length <= 3 ? value : value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
+}
+
+// Category chips instead of a drop-down: one tap, and they scroll sideways on a phone.
 function populateCategoryFilter(apps) {
-    const selectEl = document.getElementById('app-category-filter');
-    if (!selectEl) return;
-
-    const categories = Array.from(new Set(
-        apps.map((app) => String(app?.category || 'Other'))
-    )).sort((a, b) => a.localeCompare(b));
-
-    const previousValue = availableCategoryFilter;
-    selectEl.innerHTML = `
-        <option value="all">All categories</option>
-        ${categories.map((category) => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join('')}
-    `;
-
-    if (previousValue !== 'all' && categories.includes(previousValue)) {
-        selectEl.value = previousValue;
-    } else {
-        selectEl.value = 'all';
-        availableCategoryFilter = 'all';
-    }
+    const row = document.getElementById('app-category-chips');
+    if (!row) return;
+    const categories = Array.from(new Set(apps.map((app) => categoryLabel(app?.category)))).sort((a, b) => a.localeCompare(b));
+    if (availableCategoryFilter !== 'all' && !categories.includes(availableCategoryFilter)) availableCategoryFilter = 'all';
+    row.innerHTML = ['all', ...categories].map((category) => `
+        <button type="button" class="chip" data-category="${escapeHtml(category)}" aria-pressed="${availableCategoryFilter === category}">${category === 'all' ? 'All' : escapeHtml(category)}</button>`).join('');
 }
 
 function getFilteredAvailableApps() {
@@ -175,14 +172,36 @@ function getFilteredAvailableApps() {
     const categoryFilter = String(availableCategoryFilter || 'all');
 
     return availableAppsCache.filter((app) => {
-        const category = String(app?.category || 'Other');
-        if (categoryFilter !== 'all' && category !== categoryFilter) return false;
-
+        if (categoryFilter !== 'all' && categoryLabel(app?.category) !== categoryFilter) return false;
         if (!query) return true;
-
-        const haystack = `${app?.name || ''} ${app?.description || ''} ${app?.id || ''}`;
+        const haystack = `${app?.name || ''} ${app?.description || ''} ${app?.id || ''} ${categoryLabel(app?.category)}`;
         return normalizeSearchText(haystack).includes(query);
     });
+}
+
+// Well-known apps get a short "Popular" row on top while nothing is filtered.
+const POPULAR_APPS = ['jellyfin', 'immich', 'nextcloud', 'homeassistant'];
+
+function storeCardHtml(app, installedIds) {
+    const installed = installedIds.has(app.id);
+    const needs = describeNeeds(app);
+    const id = jsArg(app.id);
+    return `
+        <div class="app-card" role="button" tabindex="0" onclick="showAppDetails('${id}')"
+            onkeydown="if (event.key === 'Enter' && event.target === this) showAppDetails('${id}')">
+            <div class="app-head">
+                <div class="app-icon">${getAppIcon(app)}</div>
+                <div class="app-title">
+                    <div class="app-name">${escapeHtml(app.name)}</div>
+                    <div class="app-sub">${escapeHtml(categoryLabel(app.category))}</div>
+                </div>
+                ${installed
+                    ? `<span class="app-tag">${window.alvaIcon ? window.alvaIcon('circle-check', '', 'aria-hidden="true"') : ''} Installed</span>`
+                    : `<button type="button" class="btn-secondary app-cta" aria-label="Install ${escapeHtml(app.name)}" onclick="event.stopPropagation(); installApp('${id}')">Install</button>`}
+            </div>
+            <p class="app-description">${escapeHtml(app.description)}</p>
+            ${needs.conflict && !installed ? `<p class="app-needs warn">${escapeHtml(needs.conflict)}</p>` : ''}
+        </div>`;
 }
 
 function renderAvailableApps() {
@@ -191,54 +210,41 @@ function renderAvailableApps() {
 
     const total = availableAppsCache.length;
     if (total === 0) {
-        setStoreMeta('No apps available in the catalog.');
+        setStoreMeta('');
         container.innerHTML = `
             <div class="empty-state" style="grid-column: 1/-1;">
-                <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('package', '', 'aria-hidden="true"') : '...'}</div>
-                <div>No apps available</div>
+                <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('package', '', 'aria-hidden="true"') : ''}</div>
+                <div>No apps are available right now.</div>
             </div>
         `;
         return;
     }
 
     const filteredApps = getFilteredAvailableApps();
-    setStoreMeta(`Showing ${filteredApps.length} of ${total} app${total === 1 ? '' : 's'}.`);
+    const filtering = Boolean(normalizeSearchText(availableSearchQuery)) || availableCategoryFilter !== 'all';
+    setStoreMeta(filtering ? `${filteredApps.length} app${filteredApps.length === 1 ? '' : 's'} match.` : '');
 
     if (filteredApps.length === 0) {
         container.innerHTML = hubHint() + `
             <div class="empty-state" style="grid-column: 1/-1;">
-                <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('triangle-alert', '', 'aria-hidden="true"') : '!'}</div>
-                <div>No apps match your current filters</div>
+                <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('search', '', 'aria-hidden="true"') : ''}</div>
+                <div>No apps match. Try another word or category.</div>
             </div>
         `;
         return;
     }
 
     const installedIds = new Set(installedAppsCache.map((a) => a.app_id));
-    container.innerHTML = hubHint() + filteredApps.map((app) => {
-        const installed = installedIds.has(app.id);
-        const needs = describeNeeds(app);
-        const version = String(app.version || '');
-        const versionText = version && version !== 'latest' ? `v${escapeHtml(version.replace(/^v/i, ''))}` : '';
-        return `
-        <div class="app-card" onclick="showAppDetails('${jsArg(app.id)}')">
-            <div class="app-head">
-                <div class="app-icon">${getAppIcon(app)}</div>
-                <div class="app-title">
-                    <div class="app-name">${escapeHtml(app.name)}</div>
-                    <div class="app-footer-meta">${escapeHtml(app.category || '')}${versionText ? ` · ${versionText}` : ''}</div>
-                </div>
-            </div>
-            <div class="app-description">${escapeHtml(app.description)}</div>
-            ${needs.conflict && !installed ? `<div class="app-needs warn">${escapeHtml(needs.conflict)}</div>` : ''}
-            <div class="app-footer">
-                <span class="app-needs">${escapeHtml(needs.text)}</span>
-                ${installed
-                    ? `<button class="btn-secondary" style="padding: 6px 12px; font-size: 0.85rem;" onclick="event.stopPropagation(); showInstalledApp('${jsArg(app.id)}')">Installed</button>`
-                    : `<button class="btn-primary" style="padding: 6px 12px; font-size: 0.85rem;" onclick="event.stopPropagation(); installApp('${jsArg(app.id)}')">Install</button>`}
-            </div>
-        </div>`;
-    }).join('');
+    const popular = filtering ? [] : POPULAR_APPS.map((id) => availableAppsCache.find((a) => a.id === id)).filter(Boolean);
+    if (popular.length >= 3) {
+        const popularIds = new Set(popular.map((a) => a.id));
+        container.innerHTML = `<h2 class="store-section section-heading" style="grid-column: 1/-1; margin: 0;">Popular</h2>`
+            + `<div class="apps-popular">${popular.map((app) => storeCardHtml(app, installedIds)).join('')}</div>`
+            + `<h2 class="store-section section-heading" style="grid-column: 1/-1; margin: 12px 0 0;">More apps</h2>`
+            + filteredApps.filter((app) => !popularIds.has(app.id)).map((app) => storeCardHtml(app, installedIds)).join('');
+        return;
+    }
+    container.innerHTML = hubHint() + filteredApps.map((app) => storeCardHtml(app, installedIds)).join('');
 }
 
 // Files, Photos and the other Hub apps are part of AlvaOS, not store apps.
@@ -249,7 +255,7 @@ function hubHint() {
     return `
         <a class="app-card hub-hint" href="files.html" style="grid-column: 1/-1; text-decoration: none;">
             <div class="app-name">Files and Photos are in the AlvaOS Hub</div>
-            <div class="app-description">They are built into AlvaOS: turn them on and choose who sees them on the Hub page.</div>
+            <p class="app-description">They are built into AlvaOS: turn them on and choose who sees them on the Hub page.</p>
         </a>`;
 }
 
@@ -267,6 +273,7 @@ function getCategoryIconMarkup(category) {
         'Media': 'film',
         'Development': 'code-xml',
         'Smart Home': 'house',
+        'Home': 'house',
         'Network': 'globe',
         'Security': 'shield-check',
         'Monitoring': 'activity',
@@ -296,6 +303,8 @@ const APP_MARKS = {
     syncthing: ['#1f6f8b', 'refresh-cw'],
     navidrome: ['#8a3a7a', 'play'],
     homeassistant: ['#1b7fa8', 'house'],
+    plex: ['#b8791a', 'play'],
+    frigate: ['#2a5f8f', 'monitor'],
 };
 
 function appMark(appId) {
@@ -350,6 +359,11 @@ function describeNeeds(app) {
 function showInstalledApp(appId) {
     setActiveTab('installed');
     selectInstalledApp(appId);
+}
+
+function anyDialogOpen() {
+    return Array.from(document.querySelectorAll('.modal-overlay')).some((el) => el.style.display !== 'none')
+        || Array.from(document.querySelectorAll('.logs-modal')).some((el) => el.style.display === 'flex');
 }
 
 // Running / stopped / partly running, in words a person understands.
@@ -486,8 +500,10 @@ async function getAppDetails(appId) {
     }
 }
 
-function buildWebUiUrl(appId, appDetails, appContainers) {
-    const host = window.location.hostname || 'localhost';
+// `host` is this browser's address by default: right for the Open button. The
+// address for other devices passes the NAS's own name.
+function buildWebUiUrl(appId, appDetails, appContainers, hostOverride) {
+    const host = hostOverride || window.location.hostname || 'localhost';
     let configuredPath = String(
         appDetails?.config_schema?.webui_path || appDetails?.webui_path || '/'
     );
@@ -531,61 +547,93 @@ function buildWebUiUrl(appId, appDetails, appContainers) {
     return null;
 }
 
-function renderInstalledList() {
-    const list = document.getElementById('apps-list');
-    if (!list) return;
-
-    list.innerHTML = installedAppsCache.map((app) => {
-        const state = appRunState(app.app_id);
-        const toggling = appTogglePending.has(app.app_id);
-        const address = state.key === 'running' ? appQuickAddress(app.app_id) : '';
-        const cachedUpdate = appUpdateStatusCache[app.app_id] || {};
-        const updateReady = (cachedUpdate.update_available ?? app.update_available) === true && app.source !== 'custom_compose';
-        const sub = toggling
-            ? 'Working...'
-            : state.key === 'partial'
-                ? 'Part of it stopped. Restart it in the details.'
-                : address
-                    ? `Open at ${address.replace(/^https?:\/\//, '')}`
-                    : (state.key === 'stopped' ? 'Not running' : (containersLoading ? 'Checking...' : ''));
-        const action = toggling
-            ? ''
-            : address
-                ? `<a class="btn-secondary app-quick" href="${escapeHtml(address)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Open</a>`
-                : (state.key === 'stopped' && getContainersForApp(app.app_id).length
-                    ? `<button class="btn-secondary app-quick" onclick="event.stopPropagation(); toggleAppRunning('${jsArg(app.app_id)}')">Start</button>`
-                    : '');
-        return `
-            <div class="app-list-item ${selectedAppId === app.app_id ? 'active' : ''}" role="button" tabindex="0"
-                onclick="selectInstalledApp('${jsArg(app.app_id)}')"
-                onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectInstalledApp('${jsArg(app.app_id)}'); }">
-                <div class="app-list-top">
-                    <div class="app-list-name">${appMark(app.app_id) ? `<span class="app-mini">${appMark(app.app_id)}</span>` : ''}${escapeHtml(app.name || app.app_id)}</div>
-                    ${state.label ? `<span class="app-state ${state.key}">${escapeHtml(state.label)}</span>` : ''}
-                </div>
-                <div class="app-list-bottom">
-                    <div class="app-count">${escapeHtml(sub)}${updateReady ? ' <span class="app-update-dot">Update ready</span>' : ''}</div>
-                    ${action}
-                </div>
-            </div>
-        `;
-    }).join('');
+// What an installed app looks like: its own mark, or the catalog's category icon.
+function appVisual(app) {
+    const meta = availableAppsCache.find((a) => a.id === app.app_id) || {};
+    return { id: app.app_id, category: app.category || meta.category, icon: app.icon || meta.icon };
 }
 
+function appMenuItem(label, icon, js, danger = false) {
+    return `<button type="button" class="menu-item${danger ? ' danger' : ''}" onclick="closeAllInspectorMenus(); ${js}">${window.alvaIcon ? window.alvaIcon(icon) : ''} ${label}</button>`;
+}
+
+function installedCardHtml(app) {
+    const appId = app.app_id;
+    const jsId = jsArg(appId);
+    const state = appRunState(appId);
+    const toggling = appTogglePending.has(appId);
+    const hasContainers = getContainersForApp(appId).length > 0;
+    const address = state.key === 'running' ? appQuickAddress(appId) : '';
+    const isCustom = String(app.source || 'catalog') === 'custom_compose';
+    const cachedUpdate = appUpdateStatusCache[appId] || {};
+    const updateReady = (cachedUpdate.update_available ?? app.update_available) === true && !isCustom;
+    const word = toggling ? 'Working…' : (state.label || (containersLoading ? 'Checking…' : ''));
+    const statusKey = toggling ? 'unknown' : state.key;
+
+    let cta;
+    if (toggling) {
+        cta = '<button type="button" class="btn-secondary app-cta" disabled>Working…</button>';
+    } else if (address) {
+        cta = `<a class="btn-secondary app-cta" href="${escapeHtml(address)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Open</a>`;
+    } else if (hasContainers && state.key !== 'running') {
+        cta = `<button type="button" class="btn-secondary app-cta" onclick="event.stopPropagation(); toggleAppRunning('${jsId}')">Start</button>`;
+    } else {
+        cta = `<button type="button" class="btn-secondary app-cta" onclick="event.stopPropagation(); selectInstalledApp('${jsId}')">Details</button>`;
+    }
+
+    const anyRunning = getContainersForApp(appId).some((c) => c.State === 'running');
+    const menuId = `app-menu-${escapeHtml(appId)}`;
+    const menu = `
+        <div class="menu-wrap" onclick="event.stopPropagation()">
+            <button type="button" class="menu-btn" aria-label="More for ${escapeHtml(app.name || appId)}" onclick="toggleInspectorMenu('${menuId}', event)">&#8943;</button>
+            <div class="menu-pop" id="${menuId}">
+                ${appMenuItem('Details', 'info', `selectInstalledApp('${jsId}')`)}
+                ${hasContainers ? appMenuItem(anyRunning ? 'Stop' : 'Start', 'power', `toggleAppRunning('${jsId}')`) : ''}
+                ${hasContainers ? appMenuItem('Restart', 'rotate-cw', `restartApp('${jsId}')`) : ''}
+                ${updateReady ? appMenuItem('Update', 'circle-arrow-up', `updateApp('${jsId}')`) : ''}
+                ${!isCustom ? appMenuItem('Change folders and ports…', 'folder-open', `showAppSettingsDialog('${jsId}')`) : ''}
+                <div class="menu-sep"></div>
+                ${appMenuItem('Uninstall…', 'trash-2', `uninstallApp('${jsId}')`, true)}
+            </div>
+        </div>`;
+
+    return `
+        <div class="app-card" role="button" tabindex="0" onclick="selectInstalledApp('${jsId}')"
+            onkeydown="if (event.key === 'Enter' && event.target === this) selectInstalledApp('${jsId}')">
+            <div class="app-head">
+                <div class="app-icon">${getAppIcon(appVisual(app))}</div>
+                <div class="app-title">
+                    <div class="app-name">${escapeHtml(app.name || appId)}</div>
+                    <div class="app-sub">${word ? `<span class="app-status ${statusKey}">${escapeHtml(word)}</span>` : ''}${updateReady ? ` <span class="app-update-dot">&middot; Update ready</span>` : ''}</div>
+                </div>
+                ${menu}
+            </div>
+            ${state.key === 'partial' ? '<p class="app-description">Part of this app is stopped. Open Details to restart it.</p>' : ''}
+            <div class="app-footer">${cta}</div>
+        </div>`;
+}
+
+function renderInstalledList() {
+    const container = document.getElementById('installed-container');
+    if (!container || !installedAppsCache.length) return;
+    // Keep an open (…) menu open across a quiet refresh.
+    const openMenu = document.querySelector('.menu-pop.open')?.id;
+    container.innerHTML = `<div class="apps-grid">${installedAppsCache.map(installedCardHtml).join('')}</div>`;
+    if (openMenu) document.getElementById(openMenu)?.classList.add('open');
+}
+
+function manageButton(label, js, danger = false) {
+    return `<button type="button" class="${danger ? 'btn-danger-quiet' : 'btn-quiet'}" onclick="${js}">${label}</button>`;
+}
+
+// The detail of one installed app: a dialog, which is a sheet on a phone.
 async function renderInspector() {
     const inspector = document.getElementById('app-inspector');
     if (!inspector) return;
 
     const selected = installedAppsCache.find((app) => app.app_id === selectedAppId);
     if (!selected) {
-        inspector.innerHTML = `
-            <div class="inspector-card">
-                <div class="empty-state">
-                    <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('package', '', 'aria-hidden="true"') : '...'}</div>
-                    <div>Select an app to see details.</div>
-                </div>
-            </div>
-        `;
+        if (detailDialog) detailDialog.close();
         return;
     }
 
@@ -602,7 +650,7 @@ async function renderInspector() {
                 : { ...selected, update_status: selected.source === 'custom_compose' ? 'unsupported' : 'checking' }
         );
 
-    if (selectedAppId !== selectedAtRender) {
+    if (selectedAppId !== selectedAtRender || !inspector.isConnected) {
         return;
     }
 
@@ -611,113 +659,110 @@ async function renderInspector() {
     }
 
     const webUiUrl = buildWebUiUrl(selected.app_id, appDetails, appContainers);
+    const networkUrl = buildWebUiUrl(selected.app_id, appDetails, appContainers, window.alvaosNasHost ? window.alvaosNasHost() : '');
     const appId = selected.app_id;
     const escId = escapeHtml(appId);
     const jsId = jsArg(appId);
     const isCustom = String(selected.source || 'catalog') === 'custom_compose';
     const toggling = appTogglePending.has(appId);
     const updateAvailable = effectiveUpdateState.update_available === true && !isCustom;
+    const state = appRunState(appId);
+    const name = selected.name || appId;
 
-    // Calm sub-status line: installed date + a quiet update hint (never red).
     const statusBits = [`Installed ${escapeHtml(formatDate(selected.installed_at))}`];
     if (isCustom) {
         statusBits.push('Custom app');
+    } else if (updateAvailable) {
+        statusBits.push('<span class="app-update-dot">Update ready</span>');
     } else if (String(effectiveUpdateState.update_status || '') === 'checking') {
-        statusBits.push('Checking for updates&hellip;');
+        statusBits.push('Checking for updates…');
     } else if (effectiveUpdateState.update_available === false) {
         statusBits.push('Up to date');
     }
 
+    // Keep the folded sections as the person left them across a refresh.
+    const openStates = Array.from(inspector.querySelectorAll('details.disc')).map((d) => d.open);
+
     inspector.innerHTML = `
-        <div class="inspector-card">
-            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:16px;">
-                <div style="min-width:0;">
-                    <div style="font-size:1.2rem; font-weight:600;">${escapeHtml(selected.name || appId)}</div>
-                    <div class="inspector-substatus">
-                        <span class="app-state ${appRunState(appId).key}">${escapeHtml(appRunState(appId).label || (runningCount > 0 ? 'Running' : 'Stopped'))}</span>
-                        <span>${statusBits.join(' &middot; ')}</span>
-                    </div>
+        <div class="detail-head">
+            <div class="app-icon">${getAppIcon(appVisual(selected))}</div>
+            <div>
+                <div class="detail-sub" style="margin-top:0;">
+                    <span class="app-status ${toggling ? 'unknown' : state.key}">${escapeHtml(toggling ? 'Working…' : (state.label || (runningCount > 0 ? 'Running' : 'Stopped')))}</span>
+                    <span>${statusBits.join(' &middot; ')}</span>
                 </div>
-                <div class="menu-wrap">
-                    <button class="menu-btn" aria-label="More actions" onclick="toggleInspectorMenu('app-actions-menu', event)">&#8943;</button>
-                    <div class="menu-pop" id="app-actions-menu">
-                        ${appContainers.length > 0 ? `
-                            <button class="menu-item" onclick="toggleInspectorMenu('app-actions-menu', event); restartApp('${jsId}')">
-                                ${window.alvaIcon ? window.alvaIcon('rotate-cw') : ''} Restart app
-                            </button>` : ''}
-                        ${!isCustom ? `
-                            <button class="menu-item" onclick="toggleInspectorMenu('app-actions-menu', event); showAppSettingsDialog('${jsId}')">
-                                ${window.alvaIcon ? window.alvaIcon('folder-open') : ''} Folders and ports&hellip;
-                            </button>` : ''}
-                        ${!isCustom ? `
-                            <button class="menu-item" onclick="toggleInspectorMenu('app-actions-menu', event); checkAppForUpdates('${jsId}')">
-                                ${window.alvaIcon ? window.alvaIcon('refresh-cw') : ''} Check for updates
-                            </button>` : ''}
-                        <div class="menu-sep"></div>
-                        <button class="menu-item danger" onclick="toggleInspectorMenu('app-actions-menu', event); uninstallApp('${jsId}')">
-                            ${window.alvaIcon ? window.alvaIcon('trash-2') : ''} Uninstall app&hellip;
-                        </button>
+            </div>
+        </div>
+
+        <div class="detail-actions">
+            ${webUiUrl
+                ? `<a class="btn-primary" href="${escapeHtml(webUiUrl)}" target="_blank" rel="noopener noreferrer">${window.alvaIcon ? window.alvaIcon('external-link') : ''} Open ${escapeHtml(name)}</a>`
+                : '<span class="install-hint">This app has no web page to open.</span>'}
+            ${appContainers.length > 0 ? `
+                <button type="button" class="btn-secondary" ${toggling ? 'disabled' : ''}
+                    onclick="toggleAppRunning('${jsId}')">${toggling ? 'Working…' : (runningCount > 0 ? 'Stop' : 'Start')}</button>
+            ` : ''}
+            ${updateAvailable ? `
+                <button type="button" class="btn-update" onclick="updateApp('${jsId}')">
+                    ${window.alvaIcon ? window.alvaIcon('circle-arrow-up') : ''} Update
+                </button>
+            ` : ''}
+        </div>
+
+        ${gpuBlock(selected, escId, jsId)}
+
+        <details class="disc">
+            <summary>${window.alvaIcon ? window.alvaIcon('info') : ''} Details <span class="chev">${window.alvaIcon ? window.alvaIcon('chevron-right') : '&rsaquo;'}</span></summary>
+            <div class="disc-body">
+                <div class="inspector-grid">
+                    ${networkUrl ? `
+                    <div>
+                        <div class="inspector-label">Address on your network</div>
+                        <div class="inspector-value mono-text">${escapeHtml(networkUrl)}</div>
+                    </div>` : ''}
+                    <div>
+                        <div class="inspector-label">Where it keeps its files</div>
+                        <div class="inspector-value mono-text">${escapeHtml(selected.storage_path || '-')}</div>
+                    </div>
+                    <div>
+                        <div class="inspector-label">Storage pool</div>
+                        <div class="inspector-value mono-text">${escapeHtml(selected.pool_path || '-')}</div>
+                    </div>
+                    ${selected.parent_subvolume ? `
+                    <div>
+                        <div class="inspector-label">Folder</div>
+                        <div class="inspector-value mono-text">${escapeHtml(selected.parent_subvolume)}</div>
+                    </div>` : ''}
+                    <div>
+                        <div class="inspector-label">Source</div>
+                        <div class="inspector-value">${isCustom ? 'Custom app' : 'AlvaOS app store'}</div>
                     </div>
                 </div>
             </div>
+        </details>
 
-            <div class="inspector-actions" style="margin-bottom:0;">
-                ${webUiUrl
-                    ? `<a class="btn-primary-lg" href="${escapeHtml(webUiUrl)}" target="_blank" rel="noopener noreferrer">${window.alvaIcon ? window.alvaIcon('external-link') : ''} Open Web UI</a>`
-                    : '<button class="btn-secondary" disabled style="opacity:0.6; cursor:not-allowed;">No Web UI detected</button>'}
-                ${appContainers.length > 0 ? `
-                    <button class="btn-secondary" ${toggling ? 'disabled style="opacity:0.6; cursor:not-allowed;"' : ''}
-                        onclick="toggleAppRunning('${jsId}')">${toggling ? '...' : (runningCount > 0 ? 'Stop' : 'Start')}</button>
-                ` : ''}
-                ${updateAvailable ? `
-                    <button class="btn-update" onclick="updateApp('${jsId}')">
-                        ${window.alvaIcon ? window.alvaIcon('circle-arrow-up') : ''} Update
-                    </button>
-                ` : ''}
-            </div>
-
-            ${gpuBlock(selected, escId, jsId)}
-
-            <details class="disc">
-                <summary>${window.alvaIcon ? window.alvaIcon('info') : ''} Details &amp; storage <span class="chev">${window.alvaIcon ? window.alvaIcon('chevron-right') : '&rsaquo;'}</span></summary>
-                <div class="disc-body">
-                    <div class="inspector-grid" style="margin:4px 0 0;">
-                        <div>
-                            <div class="inspector-label">App ID</div>
-                            <div class="inspector-value mono-text">${escId}</div>
-                        </div>
-                        <div>
-                            <div class="inspector-label">Storage path</div>
-                            <div class="inspector-value mono-text">${escapeHtml(selected.storage_path || '-')}</div>
-                        </div>
-                        <div>
-                            <div class="inspector-label">Pool</div>
-                            <div class="inspector-value mono-text">${escapeHtml(selected.pool_path || '-')}</div>
-                        </div>
-                        <div>
-                            <div class="inspector-label">Folder (Btrfs subvolume)</div>
-                            <div class="inspector-value mono-text">${escapeHtml(selected.parent_subvolume || '-')}</div>
-                        </div>
-                        <div>
-                            <div class="inspector-label">Source</div>
-                            <div class="inspector-value">${isCustom ? 'Custom compose' : 'App catalog'}</div>
-                        </div>
+        <details class="disc">
+            <summary>${window.alvaIcon ? window.alvaIcon('layers') : ''} Advanced: containers${containersLoaded ? ` (${appContainers.length})` : ''} <span class="chev">${window.alvaIcon ? window.alvaIcon('chevron-right') : '&rsaquo;'}</span></summary>
+            <div class="disc-body">
+                ${containersLoaded ? renderContainerTable(appContainers) : `
+                    <div class="empty-state" style="padding: 1.5rem 1rem;">
+                        <div>Loading…</div>
                     </div>
-                </div>
-            </details>
+                `}
+            </div>
+        </details>
 
-            <details class="disc">
-                <summary>${window.alvaIcon ? window.alvaIcon('layers') : ''} Advanced &middot; Containers${containersLoaded ? ` (${appContainers.length})` : ''} <span class="chev">${window.alvaIcon ? window.alvaIcon('chevron-right') : '&rsaquo;'}</span></summary>
-                <div class="disc-body">
-                    ${containersLoaded ? renderContainerTable(appContainers) : `
-                        <div class="empty-state" style="padding: 1.5rem 1rem;">
-                            <div>Loading container data...</div>
-                        </div>
-                    `}
-                </div>
-            </details>
+        <div class="detail-manage">
+            ${appContainers.length > 0 ? manageButton('Restart', `restartApp('${jsId}')`) : ''}
+            ${!isCustom ? manageButton('Change folders and ports…', `showAppSettingsDialog('${jsId}')`) : ''}
+            ${!isCustom ? manageButton('Check for updates', `checkAppForUpdates('${jsId}')`) : ''}
+            ${manageButton('Uninstall…', `uninstallApp('${jsId}')`, true)}
         </div>
     `;
+    inspector.querySelectorAll('details.disc').forEach((d, i) => { if (openStates[i]) d.open = true; });
+    if (window.renderAlvaIcons) window.renderAlvaIcons(inspector);
+    const title = detailDialog && detailDialog.$('.modal-title span');
+    if (title) title.textContent = name;
 }
 
 function renderContainerTable(containers) {
@@ -781,51 +826,39 @@ function renderContainerTable(containers) {
     `;
 }
 
-function renderInstalledWorkspace() {
-    const container = document.getElementById('installed-container');
-    if (!container) return;
-
-    container.innerHTML = `
-        <div class="apps-workspace">
-            <div id="apps-list" class="apps-list"></div>
-            <div id="app-inspector"></div>
-        </div>
-    `;
-
-    renderInstalledList();
-    renderInspector();
-}
-
 async function loadInstalledWorkspace(preserveSelection = true) {
     const container = document.getElementById('installed-container');
-    const refreshBtn = document.getElementById('refresh-installed-btn');
     if (!container) return;
     const requestId = ++installedLoadRequestId;
-    setLoadingButtonState(refreshBtn, true, 'Refreshing...');
 
-    container.innerHTML = `
-        <div class="empty-state">
-            <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('loader-circle', '', 'aria-hidden="true"') : '...'}</div>
-            <div>Loading installed apps...</div>
-        </div>
-    `;
+    // The first load shows a placeholder; later loads update in place, so the page never blinks.
+    if (!installedLoadedOnce) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('loader-circle', '', 'aria-hidden="true"') : ''}</div>
+                <div>Loading your apps…</div>
+            </div>
+        `;
+    }
 
     try {
         const apps = await fetchInstalledAppsData();
         if (requestId !== installedLoadRequestId) return;
         installedAppsCache = apps;
+        installedLoadedOnce = true;
 
         if (installedAppsCache.length === 0) {
             selectedAppId = null;
             containersLoaded = false;
             containersLoading = false;
             containersCache = [];
+            if (detailDialog) detailDialog.close();
             container.innerHTML = `
                 <div class="empty-state">
-                    <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('package', '', 'aria-hidden="true"') : '...'}</div>
-                    <div>No apps installed yet</div>
-                    <p style="font-size: 0.9rem; margin-top: 8px;">Install your first app from the store.</p>
-                    <button id="open-store-btn" class="btn-link" style="margin-top: 12px;">Open App Store</button>
+                    <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('package', '', 'aria-hidden="true"') : ''}</div>
+                    <div style="color: var(--text-primary); font-weight: 600;">No apps yet</div>
+                    <p style="font-size: 0.9rem; margin-top: 6px;">Install your first app from the app store.</p>
+                    <button id="open-store-btn" class="btn-primary" style="margin-top: 14px;">Browse the app store</button>
                 </div>
             `;
 
@@ -837,12 +870,12 @@ async function loadInstalledWorkspace(preserveSelection = true) {
         }
 
         if (!preserveSelection || !installedAppsCache.some((app) => app.app_id === selectedAppId)) {
-            selectedAppId = installedAppsCache[0].app_id;
+            selectedAppId = detailDialog ? null : installedAppsCache[0].app_id;
         }
 
-        containersLoading = true;
-        containersLoaded = false;
-        renderInstalledWorkspace();
+        const firstPaint = !containersLoaded;
+        if (firstPaint) containersLoading = true;
+        renderInstalledList();
 
         try {
             const containers = await fetchContainersData();
@@ -852,51 +885,58 @@ async function loadInstalledWorkspace(preserveSelection = true) {
         } catch (containersError) {
             if (requestId !== installedLoadRequestId) return;
             console.error('Error loading containers:', containersError);
-            containersCache = [];
-            containersLoaded = false;
+            if (firstPaint) { containersCache = []; containersLoaded = false; }
         } finally {
-            if (requestId !== installedLoadRequestId) return;
-            containersLoading = false;
-            renderInstalledList();
-            renderInspector();
-            // The store marks installed apps and port clashes, so it needs
-            // the installed list and the containers too.
-            if (availableAppsCache.length) renderAvailableApps();
+            if (requestId === installedLoadRequestId) {
+                containersLoading = false;
+                renderInstalledList();
+                if (detailDialog) renderInspector();
+                // The store marks installed apps and port clashes, so it needs
+                // the installed list and the containers too.
+                if (availableAppsCache.length) renderAvailableApps();
+            }
         }
     } catch (error) {
         if (requestId !== installedLoadRequestId) return;
-        console.error('Error loading installed workspace:', error);
+        console.error('Error loading installed apps:', error);
+        if (installedLoadedOnce && installedAppsCache.length) return;   // keep what is on screen
         containersLoaded = false;
         containersLoading = false;
         containersCache = [];
         container.innerHTML = `
             <div class="empty-state">
-                <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('triangle-alert', '', 'aria-hidden="true"') : '!'}</div>
-                <div>Failed to load installed apps</div>
-                <p style="font-size: 0.85rem; margin-top: 8px; color: var(--accent-danger);">${escapeHtml(error.message)}</p>
+                <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('triangle-alert', '', 'aria-hidden="true"') : ''}</div>
+                <div>Your apps could not be loaded.</div>
+                <button type="button" class="btn-secondary" onclick="loadInstalledWorkspace(true)">Try again</button>
             </div>
         `;
-    } finally {
-        if (requestId === installedLoadRequestId) {
-            setLoadingButtonState(refreshBtn, false);
-        }
     }
 }
+
 function selectInstalledApp(appId) {
     selectedAppId = appId;
+    closeAllInspectorMenus();
     renderInstalledList();
+    if (detailDialog && !detailDialog.closed) {
+        renderInspector();
+        return;
+    }
+    detailDialog = openDialog({
+        title: escapeHtml((installedAppsCache.find((a) => a.app_id === appId) || {}).name || appId),
+        body: '<div id="app-inspector"></div>',
+        size: 'wide',
+        className: 'app-detail',
+        onClose: () => { detailDialog = null; },
+    });
     renderInspector();
 }
 
 async function loadAvailableApps() {
     const container = document.getElementById('apps-container');
-    const refreshBtn = document.getElementById('refresh-apps-btn');
     if (!container) return;
     if (availableAppsLoadPromise) return availableAppsLoadPromise;
 
     availableAppsLoadPromise = (async () => {
-        setLoadingButtonState(refreshBtn, true, 'Refreshing...');
-
         try {
             const response = await apiFetch(`${API_BASE}/apps/available`, {
                 headers: { 'Authorization': authToken }
@@ -911,17 +951,16 @@ async function loadAvailableApps() {
         } catch (error) {
             console.error('Error loading apps:', error);
             availableAppsCache = [];
-            setStoreMeta('Failed to load app catalog.');
+            setStoreMeta('');
             container.innerHTML = `
                 <div class="empty-state" style="grid-column: 1/-1;">
                     <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('triangle-alert', '', 'aria-hidden="true"') : '!'}</div>
-                    <div>Failed to load apps</div>
-                    <p style="font-size: 0.85rem; margin-top: 8px; color: var(--accent-danger);">${escapeHtml(error.message)}</p>
+                    <div>The app store could not be loaded. Check the internet connection.</div>
+                    <button type="button" class="btn-secondary" onclick="loadAvailableApps()">Try again</button>
                 </div>
             `;
         } finally {
             availableAppsLoadPromise = null;
-            setLoadingButtonState(refreshBtn, false);
         }
     })();
 
@@ -962,7 +1001,7 @@ async function loadComposePoolOptions() {
 
     composePoolsLoadPromise = (async () => {
         poolSelect.disabled = true;
-        poolSelect.innerHTML = '<option value="">Loading pools...</option>';
+        poolSelect.innerHTML = '<option value="">Loading pools…</option>';
         if (deployBtn) deployBtn.disabled = true;
 
         try {
@@ -975,13 +1014,13 @@ async function loadComposePoolOptions() {
             const pools = Array.isArray(data?.pools) ? data.pools : [];
 
             if (pools.length === 0) {
-                poolSelect.innerHTML = '<option value="">No pools available</option>';
-                setComposeMeta('Create a storage pool first to deploy compose apps.', true);
+                poolSelect.innerHTML = '<option value="">No storage pools yet</option>';
+                setComposeMeta('Create a storage pool first (Storage › Pools).', true);
                 return;
             }
 
             poolSelect.innerHTML = pools.map((pool) => `
-                <option value="${escapeHtml(pool.mount_point)}">${escapeHtml(pool.name)} (${escapeHtml(pool.total_size)} total, ${escapeHtml(pool.mount_point)})</option>
+                <option value="${escapeHtml(pool.mount_point)}">${escapeHtml(pool.name)} (${escapeHtml(pool.total_size)} total)</option>
             `).join('');
 
             if (previousValue && pools.some((pool) => String(pool.mount_point) === previousValue)) {
@@ -989,11 +1028,11 @@ async function loadComposePoolOptions() {
             }
 
             poolSelect.disabled = false;
-            setComposeMeta('Tip: Use ${POOL_PATH} for data paths inside the selected app storage folder.', false);
+            setComposeMeta('Tip: use ${POOL_PATH} for data paths inside the app\'s folder.', false);
         } catch (error) {
             console.error('Error loading compose pools:', error);
-            poolSelect.innerHTML = '<option value="">Storage pools unavailable - try again shortly</option>';
-            setComposeMeta(`Failed to load pools: ${error.message}`, true);
+            poolSelect.innerHTML = '<option value="">Storage pools are not available right now</option>';
+            setComposeMeta(`The storage pools could not be loaded: ${error.message}`, true);
         } finally {
             composePoolsLoadPromise = null;
             updateComposeDeployButtonState();
@@ -1029,23 +1068,23 @@ async function deployComposeApp() {
     const appId = slugifyAppId(appName);
 
     if (!appName) {
-        setFieldError(nameError, 'Please enter an app name');
+        setFieldError(nameError, 'Enter a name for the app.');
         return;
     }
     if (!appId) {
-        setFieldError(nameError, 'App name contains no valid characters');
+        setFieldError(nameError, 'Use letters or numbers in the name.');
         return;
     }
     if (!poolPath) {
-        setFieldError(poolError, 'Please select a storage pool');
+        setFieldError(poolError, 'Choose where the app keeps its files.');
         return;
     }
     if (!composeYaml) {
-        setFieldError(yamlError, 'Please paste a Docker Compose YAML file');
+        setFieldError(yamlError, 'Paste the Docker Compose file.');
         return;
     }
 
-    setLoadingButtonState(deployBtn, true, 'Deploying...');
+    setLoadingButtonState(deployBtn, true, 'Adding…');
     try {
         const response = await apiFetch(`${API_BASE}/apps/install/compose`, {
             method: 'POST',
@@ -1063,20 +1102,20 @@ async function deployComposeApp() {
 
         const payload = await response.json();
         if (!response.ok) {
-            throw new Error(payload?.error || 'Failed to start compose deployment');
+            throw new Error(payload?.error || 'The app could not be added.');
         }
 
         const resolvedAppId = String(payload?.app_id || appId);
-        showNotification(`Deployment started for "${appName}"`, 'info');
+        showNotification(`Adding "${appName}"…`, 'info');
 
         await waitForAppOperation(resolvedAppId, 'install', 1800);
 
-        showNotification(`App "${appName}" deployed successfully`, 'success');
+        showNotification(`"${appName}" is running`, 'success');
         nameInput.value = '';
         setActiveTab('installed');
     } catch (error) {
         console.error('Compose deploy error:', error);
-        showNotification(`Compose deployment failed: ${error.message}`, 'error');
+        showNotification(`"${appName}" could not be added: ${error.message}`, 'error');
     } finally {
         setLoadingButtonState(deployBtn, false);
         updateComposeDeployButtonState();
@@ -1143,14 +1182,6 @@ function renderInstallFolders(app, pools, shares) {
     render();
 }
 
-function formatFreeSpace(bytes) {
-    const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-    let v = Number(bytes) || 0;
-    let i = 0;
-    while (v >= 1000 && i < units.length - 1) { v /= 1000; i += 1; }
-    return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
-}
-
 function nextFreePort(port, used) {
     let candidate = port;
     while (used[candidate] && candidate < 65535) candidate += 1;
@@ -1199,6 +1230,23 @@ function collectInstallChoices() {
     return { volumeMappings, portMappings, badPort };
 }
 
+// "What it uses": the technical facts of an app, kept out of the store cards.
+function renderInstallUses(app, box) {
+    if (!box) return;
+    const schema = app?.config_schema || {};
+    const ports = Array.isArray(schema.ports) ? schema.ports : [];
+    const volumes = Array.isArray(schema.volumes) ? schema.volumes : [];
+    const web = ports.find((p) => /web|ui/i.test(p.description || '')) || ports[0];
+    const lines = [];
+    if (web) lines.push(`Opens on port ${escapeHtml(web.external)}`);
+    if (ports.length > 1) lines.push(`${ports.length - 1} more port${ports.length > 2 ? 's' : ''}`);
+    if (volumes.length) lines.push(`${volumes.length} folder${volumes.length === 1 ? '' : 's'} on your storage`);
+    if (app.gpu) lines.push('Can use your graphics card');
+    if (!lines.length) return;
+    box.innerHTML = `<strong>What it uses</strong><ul>${lines.map((l) => `<li>${l}</li>`).join('')}</ul>`;
+    box.hidden = false;
+}
+
 async function showInstallWizard(appId) {
     const modal = document.getElementById('install-modal');
     const poolSelect = document.getElementById('install-pool-select');
@@ -1209,7 +1257,11 @@ async function showInstallWizard(appId) {
 
     // Reset modal
     modal.style.display = 'flex';
-    poolSelect.innerHTML = '<option value="">Loading pools...</option>';
+    poolSelect.innerHTML = '<option value="">Loading pools…</option>';
+    const usesBox = document.getElementById('install-uses');
+    if (usesBox) { usesBox.hidden = true; usesBox.innerHTML = ''; }
+    const titleEl = document.getElementById('install-modal-title');
+    if (titleEl) titleEl.textContent = 'Install app';
     if (envFields) envFields.innerHTML = '';
     if (envFieldsGroup) envFieldsGroup.style.display = 'none';
     const envNote = document.getElementById('install-env-note');
@@ -1223,7 +1275,7 @@ async function showInstallWizard(appId) {
     const progressBar = document.getElementById('install-progress-bar');
     if (progressBar) progressBar.style.width = '0%';
     confirmBtn.disabled = true;
-    confirmBtn.textContent = 'Install Application';
+    confirmBtn.textContent = 'Install';
 
     const closeInstallModal = () => { modal.style.display = 'none'; };
     closeBtns.forEach(btn => {
@@ -1238,14 +1290,21 @@ async function showInstallWizard(appId) {
         const appRes = await apiFetch(`${API_BASE}/apps/available/${appId}`, {
             headers: { 'Authorization': authToken }
         });
-        if (!appRes.ok) throw new Error('Failed to load app details');
+        if (!appRes.ok) throw new Error('The app details could not be loaded.');
         const app = await appRes.json();
 
         // Populate info
         document.getElementById('install-app-name').textContent = app.name || appId;
-        document.getElementById('install-app-version').textContent = `Version: ${app.version || 'latest'}`;
+        document.getElementById('install-modal-title').textContent = `Install ${app.name || appId}`;
+        confirmBtn.textContent = `Install ${app.name || appId}`;
+        // Only a real number is worth showing ("latest" and "stable" say nothing).
+        const versionEl = document.getElementById('install-app-version');
+        const versionNumber = /^v?\d/i.test(String(app.version || '')) ? `Version ${String(app.version).replace(/^v/i, '')}` : '';
+        versionEl.textContent = versionNumber;
+        versionEl.style.display = versionNumber ? '' : 'none';
+        renderInstallUses(app, usesBox);
         document.getElementById('install-app-desc').textContent = app.description || '';
-        document.getElementById('install-app-icon').innerHTML = getAppIcon(app);
+        document.getElementById('install-app-icon').innerHTML = getAppIcon({ ...app, id: appId });
 
         const environmentSchema = Array.isArray(app?.config_schema?.environment)
             ? app.config_schema.environment
@@ -1323,16 +1382,16 @@ async function showInstallWizard(appId) {
         const poolsRes = await apiFetch(`${API_BASE}/storage/pools`, {
             headers: { 'Authorization': authToken }
         });
-        if (!poolsRes.ok) throw new Error('Failed to load storage pools');
+        if (!poolsRes.ok) throw new Error('The storage pools could not be loaded.');
         const poolsData = await poolsRes.json();
         const pools = poolsData.pools || [];
 
         const usable = pools.filter((p) => p.mount_point && p.mount_point !== '/' && p.is_managed !== false);
         if (usable.length === 0) {
-            poolSelect.innerHTML = '<option value="">No storage yet: set up a pool in Storage first</option>';
+            poolSelect.innerHTML = '<option value="">No storage yet: create a pool in Storage first</option>';
         } else {
             poolSelect.innerHTML = usable.map(p => `
-                <option value="${escapeHtml(p.mount_point)}">${escapeHtml(p.name)}${p.free_bytes ? ` (${escapeHtml(formatFreeSpace(p.free_bytes))} free)` : ''}</option>
+                <option value="${escapeHtml(p.mount_point)}">${escapeHtml(p.name)}${p.free_bytes ? ` (${escapeHtml(window.alvaosFormatBytes(p.free_bytes))} free)` : ''}</option>
             `).join('');
             confirmBtn.disabled = false;
         }
@@ -1378,7 +1437,7 @@ async function showInstallWizard(appId) {
             }
 
             if (!poolPath) {
-                showNotification('Please select a storage pool', 'error');
+                showNotification('Choose where the app keeps its files.', 'error');
                 return;
             }
             const choices = collectInstallChoices();
@@ -1389,7 +1448,7 @@ async function showInstallWizard(appId) {
             }
 
             confirmBtn.disabled = true;
-            confirmBtn.textContent = 'Starting...';
+            confirmBtn.textContent = 'Starting…';
 
             try {
                 const installRes = await apiFetch(`${API_BASE}/apps/install`, {
@@ -1409,7 +1468,7 @@ async function showInstallWizard(appId) {
 
                 if (!installRes.ok) {
                     const errorData = await installRes.json();
-                    throw new Error(errorData.error || 'Failed to initiate installation');
+                    throw new Error(errorData.error || 'The installation did not start.');
                 }
 
                 // Show progress container
@@ -1420,9 +1479,9 @@ async function showInstallWizard(appId) {
 
             } catch (error) {
                 console.error('Install error:', error);
-                showNotification(`Installation failed: ${error.message}`, 'error');
+                showNotification(`The app could not be installed: ${error.message}`, 'error');
                 confirmBtn.disabled = false;
-                confirmBtn.textContent = 'Install Application';
+                confirmBtn.textContent = `Install ${app.name || appId}`;
             }
         };
 
@@ -1522,7 +1581,7 @@ async function showAppSettingsDialog(appId) {
             if (String(Number(input.value)) !== input.dataset.default) portMappings[input.dataset.internal] = Number(input.value);
         });
         save.disabled = true;
-        save.textContent = 'Restarting...';
+        save.textContent = 'Restarting…';
         try {
             const res = await apiFetch(`${API_BASE}/apps/${encodeURIComponent(appId)}/settings`, {
                 method: 'POST',
@@ -1552,7 +1611,7 @@ function gpuBlock(app, escId, jsId) {
     let sub;
     if (g.on && g.card) sub = `Uses the ${escapeHtml(g.card)}.`;
     else if (g.card) sub = `Can use the ${escapeHtml(g.card)}: video converts faster, AI models run faster.`;
-    else sub = `${escapeHtml(g.why_not || 'No graphics card is ready.')} <a href="/system.html#graphics">Settings › Graphics</a>`;
+    else sub = `${escapeHtml(g.why_not || 'No graphics card is ready.')} <a href="/system.html#graphics">Settings › Power &amp; hardware</a>`;
     // With more than one card that fits (say the processor's and a dedicated one): which one this app uses.
     const choose = (g.choices || []).length > 1 ? `
         <label class="app-gpu-pick">Use
@@ -1602,7 +1661,12 @@ async function setAppGpu(appId, box) {
     await loadInstalledWorkspace(true);
 }
 
+// A card opens what fits: the app's own page when it is installed, the install dialog when not.
 function showAppDetails(appId) {
+    if (installedAppsCache.some((a) => a.app_id === appId)) {
+        showInstalledApp(appId);
+        return;
+    }
     showInstallWizard(appId);
 }
 
@@ -1614,18 +1678,18 @@ async function showUninstallDialog(appId) {
     return new Promise((resolve) => {
         let result = null;
         const dlg = openDialog({
-            title: `Uninstall ${escapeHtml(appId)}?`,
+            title: `Uninstall ${escapeHtml((installedAppsCache.find((a) => a.app_id === appId) || {}).name || appId)}?`,
             danger: true,
             body: `
-                <p style="margin-top: 0;">This stops the app and removes its containers.</p>
+                <p style="margin-top: 0;">The app stops and is removed from this NAS.</p>
                 <label class="modal-check">
                     <input type="checkbox" class="uninstall-keep-data" checked>
                     <span>Keep the app's data</span>
                 </label>
-                <p class="install-hint">Untick to delete its data for good.</p>`,
+                <p class="install-hint">Untick this to delete its data for good.</p>`,
             actions: `
                 <button type="button" class="btn-secondary" data-close>Cancel</button>
-                <button type="button" class="btn-primary btn-danger" data-action="confirm">Uninstall</button>`,
+                <button type="button" class="btn-primary btn-danger" data-action="confirm">Uninstall app</button>`,
             onClose: () => resolve(result),
         });
         dlg.$('[data-action="confirm"]').onclick = () => {
@@ -1651,15 +1715,15 @@ async function uninstallApp(appId) {
 
         if (!response.ok) {
             const error = await response.json();
-            throw new Error(error.error || 'Uninstallation failed');
+            throw new Error(error.error || 'The app could not be uninstalled.');
         }
 
-        showNotification('App uninstalled successfully!', 'success');
+        showNotification('The app is uninstalled.', 'success');
         await loadInstalledWorkspace(false);
 
     } catch (error) {
         console.error('Uninstallation error:', error);
-        showNotification(`Uninstallation failed: ${error.message}`, 'error');
+        showNotification(`The app could not be uninstalled: ${error.message}`, 'error');
     }
 }
 
@@ -1712,7 +1776,8 @@ async function waitForAppOperation(appId, expectedAction = 'update', timeoutSeco
 }
 
 async function updateApp(appId) {
-    const ok = await window.showConfirm(`Update "${appId}" now?\nThis pulls new images and recreates app containers.`);
+    const appName = (installedAppsCache.find((a) => a.app_id === appId) || {}).name || appId;
+    const ok = await window.showConfirm(`Update ${appName}?\nThe app restarts briefly. Its data stays.`, { confirmLabel: `Update ${appName}` });
     if (!ok) return;
 
     try {
@@ -1726,16 +1791,16 @@ async function updateApp(appId) {
 
         const payload = await response.json();
         if (!response.ok) {
-            throw new Error(payload?.error || 'Failed to start update');
+            throw new Error(payload?.error || 'The update did not start.');
         }
 
-        showNotification(`Update started for "${appId}"`, 'info');
+        showNotification(`Updating ${appName}…`, 'info');
         await waitForAppOperation(appId, 'update', 1800);
-        showNotification(`App "${appId}" updated successfully`, 'success');
+        showNotification(`${appName} is up to date`, 'success');
         await loadInstalledWorkspace(true);
     } catch (error) {
         console.error('Update error:', error);
-        showNotification(`Update failed: ${error.message}`, 'error');
+        showNotification(`${appName} could not be updated: ${error.message}`, 'error');
     }
 }
 
@@ -1757,17 +1822,17 @@ function closeAllInspectorMenus() {
 
 // Force a fresh update check from the (...) menu and report the outcome calmly.
 async function checkAppForUpdates(appId) {
-    showNotification('Checking for updates...', 'info');
+    showNotification('Checking for updates…', 'info');
     await loadAppUpdateStatus(appId, true);
     if (selectedAppId === appId) await renderInspector();
 
     const state = appUpdateStatusCache[appId] || {};
     if (state.update_available === true) {
-        showNotification('Update available', 'info');
+        showNotification('An update is ready.', 'info');
     } else if (state.update_available === false) {
-        showNotification('App is up to date', 'success');
+        showNotification('This app is up to date.', 'success');
     } else {
-        showNotification(state.update_check_error || 'Update status unavailable right now', 'error');
+        showNotification(state.update_check_error || 'The update status is not available right now.', 'error');
     }
 }
 
@@ -1800,13 +1865,13 @@ async function restartApp(appId) {
 
         const failedCount = results.filter((r) => r.status === 'rejected').length;
         if (failedCount > 0) {
-            showNotification(`Restarted with ${failedCount} container(s) failing to start`, 'error');
+            showNotification(`The app restarted, but ${failedCount} part${failedCount === 1 ? '' : 's'} did not start.`, 'error');
         } else {
-            showNotification('App restarted', 'success');
+            showNotification('The app restarted.', 'success');
         }
     } catch (error) {
         console.error('Restart app error:', error);
-        showNotification(`Failed to restart app: ${error.message}`, 'error');
+        showNotification(`The app could not be restarted: ${error.message}`, 'error');
     } finally {
         appTogglePending.delete(appId);
         await loadInstalledWorkspace(true);
@@ -1840,13 +1905,13 @@ async function toggleAppRunning(appId) {
 
         const failedCount = results.filter((r) => r.status === 'rejected').length;
         if (failedCount > 0) {
-            showNotification(`Failed to ${action} ${failedCount} container(s)`, 'error');
+            showNotification(`The app could not be ${action === 'stop' ? 'stopped' : 'started'}.`, 'error');
         } else {
-            showNotification(`App ${action === 'stop' ? 'stopped' : 'started'}`, 'success');
+            showNotification(`The app is ${action === 'stop' ? 'stopped' : 'running'}.`, 'success');
         }
     } catch (error) {
         console.error('Toggle app running error:', error);
-        showNotification(`Failed to ${action} app: ${error.message}`, 'error');
+        showNotification(`The app could not be ${action === 'stop' ? 'stopped' : 'started'}: ${error.message}`, 'error');
     } finally {
         appTogglePending.delete(appId);
         await loadInstalledWorkspace(true);
@@ -1935,7 +2000,7 @@ function openLogsModal(containerId) {
 
     titleEl.textContent = `Container Logs: ${displayName}`;
     metaEl.textContent = `Container ID: ${containerId}`;
-    contentEl.textContent = 'Loading logs...';
+    contentEl.textContent = 'Loading logs…';
 
     modal.style.display = 'flex';
     modal.setAttribute('aria-hidden', 'false');
@@ -2003,7 +2068,7 @@ async function runTerminalCommand() {
 
     const command = String(inputEl.value || '').trim();
     if (!command) {
-        showNotification('Please enter a command', 'error');
+        showNotification('Type a command first.', 'error');
         return;
     }
 
@@ -2082,22 +2147,15 @@ function viewLogs(containerId) {
     openLogsModal(containerId);
 }
 
-document.getElementById('refresh-apps-btn')?.addEventListener('click', async () => {
-    const composeEl = document.querySelector('.compose-quick-add');
-    const isComposeVisible = composeEl && window.getComputedStyle(composeEl).display !== 'none';
-    const promises = [loadAvailableApps()];
-    if (isComposeVisible) {
-        promises.push(loadComposePoolOptions());
-    }
-    await Promise.all(promises);
-});
-document.getElementById('refresh-installed-btn')?.addEventListener('click', () => loadInstalledWorkspace(true));
 document.getElementById('app-search-input')?.addEventListener('input', (event) => {
     availableSearchQuery = String(event.target?.value || '');
     renderAvailableApps();
 });
-document.getElementById('app-category-filter')?.addEventListener('change', (event) => {
-    availableCategoryFilter = String(event.target?.value || 'all');
+document.getElementById('app-category-chips')?.addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-category]');
+    if (!chip) return;
+    availableCategoryFilter = chip.dataset.category || 'all';
+    populateCategoryFilter(availableAppsCache);
     renderAvailableApps();
 });
 document.getElementById('container-logs-close-btn')?.addEventListener('click', closeLogsModal);
@@ -2126,7 +2184,6 @@ document.getElementById('compose-app-name')?.addEventListener('input', updateCom
 document.getElementById('compose-pool-select')?.addEventListener('change', updateComposeDeployButtonState);
 document.getElementById('compose-yaml-input')?.addEventListener('input', updateComposeDeployButtonState);
 document.getElementById('compose-deploy-btn')?.addEventListener('click', deployComposeApp);
-document.getElementById('compose-refresh-pools-btn')?.addEventListener('click', loadComposePoolOptions);
 document.getElementById('toggle-compose-btn')?.addEventListener('click', () => {
     const composeEl = document.querySelector('.compose-quick-add');
     if (!composeEl) return;
@@ -2135,11 +2192,13 @@ document.getElementById('toggle-compose-btn')?.addEventListener('click', () => {
 
     const toggleBtn = document.getElementById('toggle-compose-btn');
     if (toggleBtn) {
-        toggleBtn.classList.toggle('active', isHidden);
+        toggleBtn.setAttribute('aria-expanded', String(isHidden));
+        toggleBtn.textContent = isHidden ? 'Hide the custom app form' : 'Add a custom app';
     }
 
     if (isHidden) {
         loadComposePoolOptions();
+        composeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
 });
 document.getElementById('container-terminal-modal')?.addEventListener('click', (event) => {
@@ -2152,6 +2211,10 @@ document.addEventListener('keydown', (event) => {
         closeLogsModal();
         closeTerminalModal();
         closeAllInspectorMenus();
+        const installModal = document.getElementById('install-modal');
+        if (installModal && installModal.style.display !== 'none' && !document.querySelector('.modal-overlay:not(#install-modal)')) {
+            installModal.style.display = 'none';
+        }
     }
 });
 // Any click outside an open (...) menu dismisses it. Menu buttons/items call
@@ -2189,7 +2252,7 @@ async function pollInstallStatus(appId) {
             }
 
             const progress = Number.isFinite(Number(data.progress)) ? Math.max(0, Math.min(100, Number(data.progress))) : null;
-            statusEl.textContent = data.message || 'Installing...';
+            statusEl.textContent = data.message || 'Installing…';
             percentEl.textContent = progress === null ? '' : `${Math.round(progress)}%`;
             barEl.style.width = `${progress ?? 5}%`;
 
@@ -2199,7 +2262,7 @@ async function pollInstallStatus(appId) {
             }
 
             if (data.status === 'success') {
-                showNotification(`App "${appId}" installed successfully!`, 'success');
+                showNotification('The app is installed.', 'success');
                 confirmBtn.textContent = 'Done';
                 setTimeout(async () => {
                     document.getElementById('install-modal').style.display = 'none';
@@ -2210,10 +2273,10 @@ async function pollInstallStatus(appId) {
             }
 
             if (data.status === 'error') {
-                showNotification(`Installation failed: ${data.message}`, 'error');
+                showNotification(`The app could not be installed: ${data.message}`, 'error');
                 confirmBtn.disabled = false;
-                confirmBtn.textContent = 'Retry Installation';
-                statusEl.textContent = 'Installation failed';
+                confirmBtn.textContent = 'Try again';
+                statusEl.textContent = 'The installation did not finish';
                 statusEl.style.color = 'var(--accent-danger)';
                 return;
             }
@@ -2231,3 +2294,12 @@ async function pollInstallStatus(appId) {
 
 // Default view: installed apps + containers
 setActiveTab('installed');
+
+// The page keeps itself current: no Refresh button. A quiet reload every 20 s and when the tab is shown again,
+// but never while a dialog is open or an app is being changed.
+function quietRefresh() {
+    if (document.hidden || anyDialogOpen() || appTogglePending.size || document.querySelector('.menu-pop.open')) return;
+    if (document.getElementById('tab-installed')?.classList.contains('active')) loadInstalledWorkspace(true);
+}
+setInterval(quietRefresh, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) quietRefresh(); });

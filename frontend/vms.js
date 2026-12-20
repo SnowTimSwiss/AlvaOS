@@ -26,21 +26,16 @@
     const post = (path, body, method = 'POST') => call(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
 
     const gb = (mb) => (mb % 1024 === 0 ? String(mb / 1024) : (mb / 1024).toFixed(1));
-    const bytes = (n) => {
-        if (n === null || n === undefined) return '';
-        const g = n / 2 ** 30;
-        if (g < 0.1) return `${Math.max(1, Math.round(n / 2 ** 20))} MB`;
-        return g >= 10 ? `${Math.round(g)} GB` : `${g.toFixed(1)} GB`;
-    };
-    const fileSize = (n) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${Math.round(n / 2 ** 20)} MB`);
+    const bytes = (n) => (n === null || n === undefined ? '' : window.alvaosFormatBytes(n));
+    const fileSize = (n) => window.alvaosFormatBytes(n);
 
     // ── The page ───────────────────────────────────────────────────────────
     function render() {
-        $('vm-hero-ic').innerHTML = svg('server');
         const actions = $('vm-actions');
         const ok = state.ready;
-        actions.innerHTML = ok ? '<button type="button" class="btn-primary" id="vm-new">New virtual machine</button>' : '';
-        if (ok) $('vm-new').onclick = () => newDialog();
+        // One primary button on the page: the empty state carries it until a machine exists.
+        actions.innerHTML = ok && state.vms.length ? '<button type="button" class="btn-secondary" id="vm-new">New virtual machine</button>' : '';
+        if (actions.firstChild) $('vm-new').onclick = () => newDialog();
         renderSetup();
         renderList();
     }
@@ -98,27 +93,35 @@
         const list = $('vm-list');
         if (!state.ready) { list.innerHTML = ''; return; }
         if (!state.vms.length) {
-            list.innerHTML = `<div class="vm-card vm-empty"><strong>No virtual machines yet</strong>Make one for Windows or Linux, start it and use its screen right here.</div>`;
+            list.innerHTML = `<div class="vm-card vm-empty"><strong>No virtual machines yet</strong>Make one for Windows or Linux, start it and use its screen right here.
+                <div style="margin-top:16px"><button type="button" class="btn-primary" id="vm-new-empty">New virtual machine</button></div></div>`;
+            $('vm-new-empty').onclick = () => newDialog();
             return;
         }
         list.innerHTML = state.vms.map((vm) => {
             const busy = vm.state === 'starting' || vm.state === 'stopping';
+            const offTip = 'Shut the machine down to change this.';
+            const menu = (items) => `<details class="vm-menu"><summary aria-label="More actions" title="More actions">&#8943;</summary><div class="vm-menu-pop">${items}</div></details>`;
+            const forceItem = '<button type="button" class="danger" data-act="force">Force off<small>Like pulling the plug: unsaved work is lost.</small></button>';
             const buttons = {
                 running: `<button type="button" class="btn-primary" data-act="screen">Open screen</button>
-                    <button type="button" class="btn-secondary" data-act="stop">Shut down</button>
-                    <button type="button" class="btn-secondary btn-quiet" data-act="restart">Restart</button>
-                    <button type="button" class="btn-danger-quiet" data-act="force">Switch off</button>`,
+                    <button type="button" class="btn-secondary" data-act="stop" title="Asks the machine to close itself properly">Shut down</button>
+                    ${menu(`<button type="button" data-act="restart">Restart</button>
+                        <button type="button" disabled title="${offTip}">Settings<small>${offTip}</small></button>
+                        <button type="button" disabled title="${offTip}">Restore points<small>${offTip}</small></button>
+                        ${forceItem}`)}`,
                 starting: '<button type="button" class="btn-secondary" disabled>Starting…</button>',
-                stopping: '<button type="button" class="btn-secondary" disabled>Shutting down…</button><button type="button" class="btn-danger-quiet" data-act="force">Switch off</button>',
+                stopping: `<button type="button" class="btn-secondary" disabled>Shutting down…</button>
+                    <button type="button" class="btn-danger-quiet" data-act="force" title="Like pulling the plug: unsaved work is lost">Force off</button>`,
             }[vm.state] || (vm.image && vm.image.state !== 'failed'
                 ? `<button type="button" class="btn-secondary" disabled>${vm.image.state === 'installing' ? 'Putting in the disk…' : `Downloading ${Number(vm.image.percent) || 0}%`}</button>
                     <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>`
                 : vm.image ? `<button type="button" class="btn-primary" data-act="fetch">Try again</button>
                     <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>` : '') || `<button type="button" class="btn-primary" data-act="start">Start</button>
                     <button type="button" class="btn-secondary" data-act="settings">Settings</button>
-                    <button type="button" class="btn-secondary btn-quiet" data-act="snapshots">Snapshots</button>
+                    <button type="button" class="btn-quiet" data-act="snapshots">Restore points</button>
                     <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>`;
-            const meta = [`${vm.os_name}`, `${vm.cpus} core${vm.cpus === 1 ? '' : 's'}`, `${gb(vm.memory_mb)} GB memory`,
+            const meta = [...(String(vm.os_name || '').toLowerCase() === String(vm.name || '').toLowerCase() ? [] : [`${vm.os_name}`]), `${vm.cpus} core${vm.cpus === 1 ? '' : 's'}`, `${gb(vm.memory_mb)} GB memory`,
                 `${vm.disk_gb} GB disk${vm.disk_used_bytes !== null ? ` (${bytes(vm.disk_used_bytes)} used)` : ''}`];
             if (vm.autostart) meta.push('starts with the NAS');
             return `
@@ -150,11 +153,16 @@
                 { danger: true, confirmLabel: 'Delete', onConfirm: () => run(() => post(`/${vm.id}`, undefined, 'DELETE')) });
         }
         if (act === 'force') {
-            return window.confirmModal(`Switch off "${vm.name}"?\nLike pulling the plug: unsaved work in it is lost and its disk may need repairing.`,
-                { danger: true, confirmLabel: 'Switch off', onConfirm: () => run(() => post(`/${vm.id}/action`, { action: 'force' })) });
+            return window.confirmModal(`Force off "${vm.name}"?\nLike pulling the plug: unsaved work in it is lost and its disk may need repairing. Use it only when Shut down does not work.`,
+                { danger: true, confirmLabel: 'Force off', onConfirm: () => run(() => post(`/${vm.id}/action`, { action: 'force' })) });
         }
         btn.disabled = true;
         run(() => post(`/${vm.id}/action`, { action: act }));
+    });
+
+    // The (…) menu closes on a click anywhere else.
+    document.addEventListener('click', (e) => {
+        document.querySelectorAll('.vm-menu[open]').forEach((m) => { if (!m.contains(e.target)) m.removeAttribute('open'); });
     });
 
     async function run(work) {
@@ -181,19 +189,19 @@
         return { el: d.dialog, close: () => d.close() };
     }
 
-    // Snapshots: the disks as they were, kept inside the disk files; taken and used while the machine is off.
+    // Restore points: the disks as they were, kept inside the disk files; taken and used while the machine is off.
     async function snapshotsDialog(vm) {
-        const d = dialog(`Snapshots of "${vm.name}"`, '<p class="vm-meta">Loading…</p>',
-            '<button type="button" class="btn-secondary" data-close>Close</button><button type="button" class="btn-primary" data-take>Take a snapshot now</button>');
+        const d = dialog(`Restore points of "${vm.name}"`, '<p class="vm-meta">Loading…</p>',
+            '<button type="button" class="btn-secondary" data-close>Close</button><button type="button" class="btn-primary" data-take>Create a restore point now</button>');
         const body = d.el.querySelector('.modal-body') || d.el;
         const when = (sec) => new Date(sec * 1000).toLocaleString();
         const paint = (snaps, error) => {
             body.innerHTML = error ? `<p class="vm-meta">${esc(error)}</p>`
-                : `<p class="vm-meta">A snapshot keeps the machine's disks as they are now; going back to one undoes everything done in the machine since. It is taken while the machine is off and uses space on the pool as the machine changes. The UEFI settings and the TPM are not part of it.</p>
+                : `<p class="vm-meta">A restore point keeps the machine's disks as they are now; going back to one undoes everything done in the machine since. It is created while the machine is off and uses space on the pool as the machine changes. The UEFI settings and the TPM are not part of it.</p>
                 ${snaps.length ? `<ul class="vm-snaps">${snaps.slice().reverse().map((x) => `<li data-at="${Number(x.at) || 0}"><span>${esc(when(x.at))}</span>
                     <span><button type="button" class="btn-secondary btn-quiet" data-apply="${esc(x.name)}">Go back to this</button>
                     <button type="button" class="btn-danger-quiet" data-del="${esc(x.name)}">Delete</button></span></li>`).join('')}</ul>`
-        : '<p class="vm-meta">No snapshots yet.</p>'}`;
+        : '<p class="vm-meta">No restore points yet.</p>'}`;
         };
         const act = async (body2, done) => {
             d.el.querySelectorAll('button').forEach((b) => { b.disabled = true; });
@@ -204,12 +212,12 @@
             } catch (e) { toast(e.message, 'error'); }
             d.el.querySelectorAll('button').forEach((b) => { b.disabled = false; });
         };
-        d.el.querySelector('[data-take]')?.addEventListener('click', () => act({ action: 'take' }, 'Snapshot taken.'));
+        d.el.querySelector('[data-take]')?.addEventListener('click', () => act({ action: 'take' }, 'Restore point created.'));
         body.addEventListener('click', (e) => {
             const back = e.target.closest('[data-apply]');
             const del = e.target.closest('[data-del]');
             if (back) {
-                window.confirmModal(`Go back to the snapshot of ${when(Number(back.closest('li').dataset.at))}?\nEverything done in "${vm.name}" since is lost. Take a snapshot first to keep it.`,
+                window.confirmModal(`Go back to the restore point of ${when(Number(back.closest('li').dataset.at))}?\nEverything done in "${vm.name}" since is lost. Create a restore point first to keep it.`,
                     { danger: true, confirmLabel: 'Go back', onConfirm: () => act({ action: 'apply', name: back.dataset.apply }) });
             } else if (del) {
                 act({ action: 'delete', name: del.dataset.del });

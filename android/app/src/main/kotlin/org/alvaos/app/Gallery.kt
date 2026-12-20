@@ -66,6 +66,9 @@ class Gallery(private val context: Context) : Library {
 
     fun counts(): Map<String, Int> = (query('i', null) + query('v', null)).groupingBy { it.album }.eachCount()
 
+    /** Like counts(), but null when the gallery cannot be read (no permission, provider down). */
+    fun countsOrNull(): Map<String, Int>? = try { counts() } catch (e: java.io.IOException) { null }
+
     override fun photos(albums: Set<String>): List<LocalPhoto> =
         if (albums.isEmpty()) emptyList() else query('i', albums) + query('v', albums)
 

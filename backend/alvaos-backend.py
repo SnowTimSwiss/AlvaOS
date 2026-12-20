@@ -316,7 +316,7 @@ if __name__ == '__main__':
     import vm_console
     vm_console.serve_in_background()
 
-    # The admin terminal (Settings › Terminal), only with a ticket, ends with the sign-in.
+    # The admin terminal (Settings › Command line), only with a ticket, ends with the sign-in.
     import admin_terminal
     import auth_manager
     admin_terminal.setup(auth_manager.admin_signed_in)

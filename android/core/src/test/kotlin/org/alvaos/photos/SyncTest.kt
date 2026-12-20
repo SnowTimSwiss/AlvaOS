@@ -129,14 +129,16 @@ class SyncTest {
 
     @Test
     fun freeingUpSpaceKeepsThemOnTheNas() {
-        library.add("1"); library.add("2")
+        // "3" stays on the phone: an empty library counts as a failed read, not as freed-up space.
+        library.add("1"); library.add("2"); library.add("3")
         engine.run()
-        assertEquals(listOf("1", "2"), engine.backedUp(library.photos).map { it.id })
-        library.photos.clear()
+        assertEquals(listOf("1", "2", "3"), engine.backedUp(library.photos).map { it.id })
+        library.photos.removeIf { it.id != "3" }
         engine.freedUp(listOf("1", "2"))
         assertEquals(0, engine.run().trashedOnNas)
-        assertEquals(2, hub.files.size)
-        assertTrue(state.keep.isEmpty() && state.known.isEmpty())
+        assertEquals(3, hub.files.size)
+        assertTrue(state.keep.isEmpty())
+        assertEquals(setOf("3"), state.known.keys)
     }
 
     @Test

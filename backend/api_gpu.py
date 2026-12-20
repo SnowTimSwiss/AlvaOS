@@ -1,4 +1,4 @@
-"""Graphics cards and their drivers (Settings › Graphics). See gpu_manager.py."""
+"""Graphics cards and their drivers (Settings › Power & hardware). See gpu_manager.py."""
 
 from flask import Blueprint, jsonify, request
 

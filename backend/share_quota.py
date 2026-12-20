@@ -12,7 +12,7 @@ import os
 import re
 from typing import Callable
 
-GB = 1024 ** 3
+GB = 10 ** 9   # decimal, like the label on a drive (and like every size in the UI)
 MAX_LIMIT_BYTES = 10 ** 16      # 10 PB: anything above is a typo
 
 

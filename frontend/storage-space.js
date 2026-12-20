@@ -3,7 +3,7 @@
 // One button measures the pool in the background (folders, apps, restore
 // points). The answer stays until the next check. The safe cleanup offered
 // here is deleting restore points, showing about how much each one frees.
-// Uses helpers from storage-pools.js (formatBytes, icon, storagePoolsCache).
+// Uses helpers from storage.js and storage-pools.js (sizeText, icon, storagePoolsCache).
 
 const poolSpace = {};
 let poolSpaceTimer = null;
@@ -19,12 +19,14 @@ function spaceAge(iso) {
     return when.toLocaleDateString();
 }
 
-function spaceRow(label, bytes, max, kind, extra) {
-    const width = max > 0 ? Math.max(1, Math.round((bytes / max) * 100)) : 0;
+// Bars are drawn against the size of the pool, so a bar's length is its share
+// of the whole pool.
+function spaceRow(label, bytes, total, kind, extra) {
+    const width = total > 0 && bytes > 0 ? Math.max(1, Math.round((bytes / total) * 100)) : 0;
     return `
         <div class="space-row ${kind}">
-            <div class="space-row-head"><span class="space-name">${icon(kind === 'app' ? 'package' : kind === 'snap' ? 'clock-3' : 'folder')}${escapeHtml(label)}</span>
-                <span class="space-size">${escapeHtml(formatBytes(bytes))}</span></div>
+            <div class="space-row-head"><span class="space-name">${icon(kind === 'app' ? 'package' : kind === 'snap' ? 'clock-3' : kind === 'other' ? 'layers' : 'folder')}${escapeHtml(label)}</span>
+                <span class="space-size">${escapeHtml(sizeText(bytes))}</span></div>
             <div class="space-bar"><span style="width: ${width}%"></span></div>
             ${extra || ''}
         </div>`;
@@ -34,7 +36,7 @@ function renderPoolSpace(poolId) {
     const report = poolSpace[poolId];
     const id = jsArg(poolId);
     const head = '<h3>What uses the space</h3>';
-    if (!report) return `${head}<div class="pool-line">${icon('loader-circle')}<span>Loading...</span></div>`;
+    if (!report) return `${head}<div class="pool-line">${icon('loader-circle')}<span>Loading…</span></div>`;
     if (report.state === 'running') {
         return `${head}<div class="pool-line">${icon('loader-circle')}<span>Measuring every folder. On a big pool this takes a few minutes; you can leave this page.</span></div>`;
     }
@@ -49,7 +51,11 @@ function renderPoolSpace(poolId) {
     const apps = result.apps || [];
     const snaps = result.restore_points || { count: 0, exclusive_bytes: 0, items: [] };
     const appsTotal = apps.reduce((sum, a) => sum + a.bytes, 0);
-    const max = Math.max(1, ...folders.map((f) => f.bytes), appsTotal, snaps.exclusive_bytes);
+    const pool = storagePoolsCache.find((p) => String(p.id) === String(poolId)) || {};
+    const usage = usageSummary(pool);
+    const accounted = folders.reduce((s, f) => s + f.bytes, 0) + appsTotal + snaps.exclusive_bytes;
+    // Scale to the pool; fall back to the biggest row when the pool size is unknown.
+    const max = usage.totalBytes || Math.max(1, ...folders.map((f) => f.bytes), appsTotal, snaps.exclusive_bytes);
     const rows = folders.slice(0, 6).map((f) => spaceRow(f.name, f.bytes, max, 'folder'));
     const restFolders = folders.slice(6);
     if (restFolders.length) {
@@ -57,26 +63,32 @@ function renderPoolSpace(poolId) {
     }
     if (apps.length) {
         rows.push(spaceRow(`Apps (${apps.length})`, appsTotal, max, 'app',
-            `<div class="space-sub">${apps.slice(0, 4).map((a) => `${escapeHtml(a.name)} ${escapeHtml(formatBytes(a.bytes))}`).join(' · ')}</div>`));
+            `<div class="space-sub">${apps.slice(0, 4).map((a) => `${escapeHtml(a.name)} ${escapeHtml(sizeText(a.bytes))}`).join(' · ')}</div>`));
     }
     if (snaps.count) {
         const biggest = (snaps.items || []).filter((s) => s.exclusive_bytes > 0).slice(0, 5);
         rows.push(spaceRow(`Restore points (${snaps.count})`, snaps.exclusive_bytes, max, 'snap', `
             <div class="space-sub">Only what changed since is kept, so they take less than a copy would.</div>
-            ${biggest.length ? `<details class="space-more"><summary>Free space by deleting restore points</summary>
+            ${biggest.length ? `<details class="space-more"><summary>Free up space by deleting restore points</summary>
                 <p class="space-sub">Deleting one frees about the size shown. Your current files are not touched.</p>
                 ${biggest.map((s) => `
                     <div class="space-snap">
-                        <span><strong>${escapeHtml(String(s.source_path || '').split('/').pop() || 'Folder')}</strong> · ${escapeHtml(new Date(s.created_at || '').toLocaleString())}</span>
-                        <span class="space-size">${escapeHtml(formatBytes(s.exclusive_bytes))}</span>
+                        <span><strong>${escapeHtml(String(s.source_path || '').split('/').pop() || 'Folder')}</strong> · ${escapeHtml(new Date(s.created_at || '').toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span>
+                        <span class="space-size">${escapeHtml(sizeText(s.exclusive_bytes))}</span>
                         <button type="button" class="btn-secondary" onclick="deleteRestorePointForSpace('${id}', '${jsArg(s.snapshot_path)}')">Delete</button>
                     </div>`).join('')}
             </details>` : ''}`));
     }
+    // What is left over (system files, metadata, copies) so the rows add up to "used".
+    const other = (usage.usedBytes || 0) - accounted;
+    if (usage.usedBytes && other > 0 && rows.length) {
+        rows.push(spaceRow('Other', other, max, 'other',
+            '<div class="space-sub">System files and everything that is not in a folder above.</div>'));
+    }
     if (!rows.length) rows.push(`<div class="pool-line">${icon('circle-check')}<span>This pool is empty.</span></div>`);
     return `${head}${rows.join('')}
-        <div class="space-foot">Measured ${escapeHtml(spaceAge(report.finished_at))}
-            <button type="button" class="btn-secondary btn-quiet" onclick="startPoolSpaceCheck('${id}')">Check again</button></div>`;
+        <div class="space-foot">Measured ${escapeHtml(spaceAge(report.finished_at))} ·
+            <button type="button" class="btn-link" onclick="startPoolSpaceCheck('${id}')">Measure again</button></div>`;
 }
 
 function paintPoolSpace(poolId) {
@@ -116,7 +128,7 @@ async function startPoolSpaceCheck(poolId) {
 }
 
 async function deleteRestorePointForSpace(poolId, snapshotPath) {
-    if (!await showConfirm('Delete this restore point?\nYour current files stay as they are. You can no longer go back to this point in time.', { confirmLabel: 'Delete' })) return;
+    if (!await showConfirm('Delete this restore point?\nYour current files stay as they are. You can no longer go back to this point in time.', { confirmLabel: 'Delete restore point' })) return;
     try {
         const token = localStorage.getItem('alvaos_token');
         const response = await apiFetch(`${API_BASE}/backup/snapshots`, {
@@ -138,6 +150,6 @@ async function deleteRestorePointForSpace(poolId, snapshotPath) {
         snaps.count = Math.max(0, snaps.count - 1);
         snaps.exclusive_bytes = Math.max(0, snaps.exclusive_bytes - (gone?.exclusive_bytes || 0));
     }
-    showSuccess('Restore point deleted. Btrfs frees the space in the background.');
+    showSuccess('Restore point deleted. The space is freed within a few minutes.');
     paintPoolSpace(poolId);
 }

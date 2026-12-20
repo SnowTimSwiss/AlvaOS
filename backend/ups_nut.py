@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A UPS on USB (Settings › Power › Battery backup), run by NUT.
+"""A UPS on USB (Settings › Power & hardware › Power cuts), run by NUT.
 
 The most common failure at home is a power cut. With a UPS, AlvaOS shuts
 down cleanly while the battery still has charge, and the UPS switches itself

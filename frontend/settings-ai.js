@@ -1,4 +1,4 @@
-// Settings › AI: the AI services (each with its models) and the assistant.
+// Settings › Assistant: the AI services (each with its models) and the assistant.
 // Chat in the Hub offers the models; who may use which is on the Hub page.
 (function () {
     const $ = (id) => document.getElementById(id);
@@ -7,7 +7,7 @@
         'ollama-local': 'Free and private: Ollama on this NAS or another computer at home. Install it from ollama.com and download a model, like "ollama pull llama3.1".',
         'ollama-cloud': 'Ollama\'s own servers. Make a key at ollama.com › Settings › Keys.',
         openai: 'Make a key at platform.openai.com › API keys. Use costs money per question.',
-        other: 'Any service that speaks the OpenAI chat API: OpenRouter, LM Studio, LocalAI, vLLM, Mistral, Groq...',
+        other: 'Any service that speaks the OpenAI chat API: OpenRouter, LM Studio, LocalAI, vLLM, Mistral, Groq…',
     };
     // What a model can is asked from the service when it is saved (backend/api_ai.py), not set here.
     const CAN = { on: 'thinks', effort: 'thinks · low/medium/high' };
@@ -67,17 +67,22 @@
             <div class="pw-error" id="svc-error" role="alert"></div>
             <div class="pw-ok" id="svc-ok" role="status"></div>
             <div class="modal-actions">
-                <button type="button" class="btn-secondary" id="svc-test">Try it</button>
+                <button type="button" class="btn-secondary" id="svc-test">Try the service</button>
                 <button type="button" class="btn-secondary btn-quiet" id="svc-cancel">Cancel</button>
-                <button type="submit" class="btn-primary" id="svc-save">Save</button>
+                <button type="submit" class="btn-primary" id="svc-save">Save service</button>
             </div>
         </form>`;
     }
     function renderServices() {
         const list = settings.connections.map((c) => (editing && editing.id === c.id ? editorHtml(editing) : serviceHtml(c)));
         if (editing && !editing.id) list.push(editorHtml(editing));
-        $('ai-services').innerHTML = list.join('') || '<p class="set-group-desc">No AI service yet. Add one: Ollama at home is free and keeps everything in your house.</p>';
-        $('ai-add').hidden = !!editing;
+        $('ai-services').innerHTML = list.join('');
+        $('ai-add').hidden = !!editing || !settings.connections.length;
+        // No service yet: one calm empty state with a single next step.
+        const empty = !settings.connections.length && !editing;
+        $('ai-empty').hidden = !empty;
+        $('ai-services-group').hidden = empty;
+        $('ai-more').hidden = empty;
         if (editing) bindEditor();
     }
     function fromForm() {
@@ -114,7 +119,7 @@
             $('svc-model').focus();
         });
         $('svc-model').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('svc-model-add').click(); } });
-        $('svc-find').addEventListener('click', (e) => busy(e.target, 'Asking...', 'svc', async () => {
+        $('svc-find').addEventListener('click', (e) => busy(e.target, 'Asking…', 'svc', async () => {
             fromForm();
             try {
                 const data = await api('/ai/models', { method: 'POST', body: JSON.stringify({ connection: draft() }) });
@@ -135,7 +140,7 @@
             renderServices();
         }));
         $('svc-cancel').addEventListener('click', () => { editing = null; found = null; renderServices(); });
-        $('svc-test').addEventListener('click', (e) => busy(e.target, 'Asking...', 'svc', async () => {
+        $('svc-test').addEventListener('click', (e) => busy(e.target, 'Asking…', 'svc', async () => {
             fromForm();
             if (!editing.models.length) throw new Error('Add a model first.');
             const data = await api('/ai/test', { method: 'POST', body: JSON.stringify({ connection: draft(), model: editing.models[0] }) });
@@ -143,7 +148,7 @@
         }));
         $('ai-svc-form').addEventListener('submit', (e) => {
             e.preventDefault();
-            busy($('svc-save'), 'Saving...', 'svc', async () => {
+            busy($('svc-save'), 'Saving…', 'svc', async () => {
                 fromForm();
                 const others = settings.connections.map((c) => (c.id === editing.id ? editing : c));
                 if (!editing.id) others.push(editing);
@@ -200,7 +205,7 @@
         $('ai-search-test').addEventListener('click', async (e) => {
             const btn = e.target;
             btn.disabled = true;
-            btn.textContent = 'Searching...';
+            btn.textContent = 'Searching…';
             try {
                 const data = await api('/ai/search-test', { method: 'POST', body: '{}' });
                 window.showToast?.(`DuckDuckGo answered: ${data.titles.join(' · ')}`, 'success');
@@ -208,7 +213,7 @@
                 window.showToast?.(err.message, 'error');
             } finally {
                 btn.disabled = false;
-                btn.textContent = 'Try it';
+                btn.textContent = 'Try a search';
             }
         });
     }
@@ -274,20 +279,26 @@
             renderServices();
             $('svc-name').focus();
         });
-        $('ai-test').addEventListener('click', (event) => busy(event.target, 'Asking...', 'ai', async () => {
+        $('ai-test').addEventListener('click', (event) => busy(event.target, 'Asking…', 'ai', async () => {
             const pick = chosen().assistant;
-            if (!pick) throw new Error('Add an AI service with a model first.');
+            if (!pick) throw new Error('Choose an AI service with a model first.');
             const data = await api('/ai/test', { method: 'POST', body: JSON.stringify({ connection: { id: pick.connection }, model: pick.model }) });
-            $('ai-ok').textContent = `It answered: "${data.reply || '(nothing)'}"`;
+            $('ai-ok').textContent = `It answered: “${data.reply || '(nothing)'}”`;
         }));
-        $('ai-form').addEventListener('submit', (event) => {
-            event.preventDefault();
-            busy($('ai-save'), 'Saving...', 'ai', async () => {
+        // Settings apply when changed: no Save button to forget.
+        $('ai-form').addEventListener('submit', (event) => event.preventDefault());
+        $('ai-form').addEventListener('change', async () => {
+            $('ai-error').textContent = '';
+            $('ai-ok').textContent = '';
+            try {
                 settings = await api('/ai/settings', { method: 'POST', body: JSON.stringify(chosen()) });
                 renderAssistant();
-                window.showToast?.('Assistant settings saved.', 'success');
-            });
+                window.showToast?.('Saved.', 'success');
+            } catch (e) {
+                $('ai-error').textContent = e.message;
+            }
         });
+        $('ai-empty-add').addEventListener('click', () => $('ai-add').click());
         $('ai-enabled').addEventListener('change', async (event) => {
             const on = event.target.checked;
             try {

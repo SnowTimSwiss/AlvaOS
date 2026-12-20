@@ -34,14 +34,19 @@ Expected: no errors on the console; the address opens the setup page.
 ## 2. First setup (browser)
 
 1. Welcome › Continue.
-2. Name and password: a name like `alva-test`, a password of 8+ characters.
-3. Storage: disks 2 and 3 are offered (not the system disk). Choose both;
-   "Erase and set up storage" makes a mirrored pool.
+2. Name and password: a name like `alva-test`, a password of 8+ characters
+   (Caps Lock on: a warning shows).
+3. Disks: disks 2 and 3 are offered (not the system disk), with kind, the end
+   of the serial and health. Both are ticked; "Mirrored" is chosen. A disk
+   with old data has "Erase…": it needs ERASE typed. Continue.
    - Also try once with no free disk: "Look again" must look again, not
      complain about devices.
-4. Shared folder: keep "Files", add a person (e.g. `anna`), keep "Back up
-   this folder".
-5. Done: shows how to open the folder on Windows, Mac and the phone.
+4. Shared folder: keep "Files", add a person (e.g. `anna`), keep restore
+   points on. Continue.
+5. Almost done: name, storage (each disk "will be erased") and folder are
+   listed. "Erase 2 disks and finish" stays grey until "I understand…" is
+   ticked. Nothing on the disks changed before this button.
+6. Done: the addresses by name and by IP, Windows and Mac paths with Copy.
 
 Expected: the dashboard shows "Getting started" with the steps done ticked,
 storage healthy, one shared folder.
@@ -311,6 +316,17 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
    card: `ollama ps` in the app's terminal shows "GPU". NVIDIA: if
    NVIDIA's driver was installed before this version, Settings › Graphics
    offers "Install what apps need" (the container toolkit) first.
+
+## 12zzm. Design refresh for 1.0-rc1 (2026-12-19)
+
+1. Every page, light and dark, on a computer and a phone: one big title, no UPPERCASE labels, cards without hard borders, at most one blue button per view (dialogs aside). Tabs scroll sideways on a phone.
+2. Sizes: Dashboard, Storage, Backup, Apps and VMs show the same size for the same disk ("4 TB", not "3.6 TB" on one page and "4 TB" on another). A share with a limit of 100 GB shows 100 GB.
+3. Dashboard: "X TB free of Y TB"; "Updated just now" changes to "1 minute ago"; with an update waiting the top says "Everything is fine" and the Updates card says the version.
+4. Settings: old links work (system.html#network opens General, #link Remote access, #graphics Power & hardware). On a computer the sections are a list on the left.
+5. Storage › Create pool with an HDD and an SSD free: neither mix is ticked for you; ticking both shows a warning. "Replace" shows only on a failing disk.
+6. Backup › Your files: restore points by day; "Get files back" opens the browser; "⋯" › Delete restore point asks with a red button. At a friend's without a buddy: one card with "Pair a buddy".
+7. Apps › App store: Popular, chips, Install opens the dialog (Escape closes it). Installed: a card opens the detail; "Update all apps" on the Updates page with two apps that have updates.
+8. Sign-in: wrong password says so; with Caps Lock on a warning shows.
 
 ## 12zzl. Files, Photos and Chat for 1.0 (night of 2026-11-28)
 

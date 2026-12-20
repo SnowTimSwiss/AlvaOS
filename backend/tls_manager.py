@@ -2,7 +2,7 @@
 """HTTPS on the home network: a certificate authority of this NAS alone, and a
 server certificate it signs for the NAS's names and addresses.
 
-People trust the authority once on each device (Settings › Security explains
+People trust the authority once on each device (Settings › Sign-in & security explains
 how); after that every page of the NAS opens without a warning, also when the
 server certificate is renewed because the NAS got a new address or name.
 

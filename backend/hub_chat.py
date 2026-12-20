@@ -3,7 +3,7 @@
 
 Only a chat: no tools, nothing on the NAS is read or changed (that is the
 assistant in the admin pages, ai_assistant.py, a different thing). It uses
-the AI services set up in Settings › AI (address, key, models); keys never
+the AI services set up in Settings › Assistant (address, key, models); keys never
 leave the NAS. On the Hub page the admin chooses which models Chat offers
 (all, only some, all but some; whole services or single models), and may
 narrow that further for single people.
@@ -197,8 +197,8 @@ def offered(user: str, ai: dict[str, Any] | None = None,
     every = catalog(ai)
     if not every:
         if not any(ai_assistant.usable(c) for c in ai['connections']):
-            return [], 'No AI service is set up yet. Ask the person who looks after the NAS (Settings › AI).'
-        return [], 'The AI service has no models yet. Ask the person who looks after the NAS (Settings › AI).'
+            return [], 'No AI service is set up yet. Ask the person who looks after the NAS (Settings › Assistant).'
+        return [], 'The AI service has no models yet. Ask the person who looks after the NAS (Settings › Assistant).'
     items = _apply(every, entry['access'])
     if user in entry['people_access']:
         items = _apply(items, entry['people_access'][user])
@@ -206,7 +206,7 @@ def offered(user: str, ai: dict[str, Any] | None = None,
 
 
 def may_search(user: str, ai: dict[str, Any] | None = None, hub: dict[str, Any] | None = None) -> bool:
-    """Web search is on (Settings › AI) and open to this person (Hub page)."""
+    """Web search is on (Settings › Assistant) and open to this person (Hub page)."""
     ai = ai or ai_assistant.load_settings()
     if not ai.get('search', {}).get('enabled'):
         return False

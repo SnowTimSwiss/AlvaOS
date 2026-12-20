@@ -26,6 +26,16 @@ function escapeHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
+// One status look for every row: dot + word. tone is on (green), off (grey),
+// warn (amber, needs attention) or bad (red).
+function setStatus(el, tone, text) {
+    if (!el) return;
+    el.dataset.tone = tone;
+    const t = el.querySelector('.set-status-text');
+    if (t) t.textContent = text;
+}
+window.setStatus = setStatus;
+
 // Persistent page elements (status views; forms live inside modals built on demand)
 const els = {
     // Network
@@ -39,7 +49,6 @@ const els = {
     // Time
     timeDisplay: document.getElementById('system-time-display'),
     timezoneDisplay: document.getElementById('timezone-display'),
-    ntpDisplay: document.getElementById('ntp-display'),
 
     // Logs
     logViewer: document.getElementById('log-viewer'),
@@ -55,20 +64,18 @@ const els = {
     upsLastAction: document.getElementById('ups-last-action'),
 
     // Alerts summary
-    telegramSummaryDot: document.getElementById('telegram-summary-dot'),
-    telegramSummaryStatus: document.getElementById('telegram-summary-status'),
+    telegramStatus: document.getElementById('telegram-summary'),
     telegramSummaryChat: document.getElementById('telegram-summary-chat'),
 
     // 2FA
-    tfaStatusText: document.getElementById('tfa-status-text'),
-    tfaStatusDot: document.getElementById('tfa-status-dot'),
+    tfaStatus: document.getElementById('tfa-status'),
     tfaEnableBtn: document.getElementById('tfa-enable-btn'),
     tfaInstallBtn: document.getElementById('tfa-install-btn'),
     tfaDisableBtn: document.getElementById('tfa-disable-btn'),
 
     // SSH remote access
-    sshStatusText: document.getElementById('ssh-status-text'),
-    sshStatusDot: document.getElementById('ssh-status-dot'),
+    sshStatus: document.getElementById('ssh-status'),
+    sshOptions: document.getElementById('ssh-options'),
     sshEnableBtn: document.getElementById('ssh-enable-btn'),
     sshDisableBtn: document.getElementById('ssh-disable-btn'),
 
@@ -225,7 +232,7 @@ async function updateHostname(newHostname, confirmBtn) {
 
     if (confirmBtn) {
         confirmBtn.disabled = true;
-        confirmBtn.textContent = 'Saving...';
+        confirmBtn.textContent = 'Saving…';
     }
 
     try {
@@ -260,12 +267,10 @@ async function updateHostname(newHostname, confirmBtn) {
 
 function renderTimeSummary() {
     if (els.timezoneDisplay) els.timezoneDisplay.textContent = String(currentTimeSettings.timezone || '-').replace(/_/g, ' ');
-    if (els.ntpDisplay) {
-        if (currentTimeSettings.ntp === null) {
-            els.ntpDisplay.textContent = '-';
-        } else {
-            els.ntpDisplay.textContent = currentTimeSettings.ntp ? 'On' : 'Off';
-        }
+    const ntpToggle = document.getElementById('ntp-toggle');
+    if (ntpToggle) {
+        ntpToggle.disabled = currentTimeSettings.ntp === null;
+        ntpToggle.checked = !!currentTimeSettings.ntp;
     }
 }
 
@@ -280,23 +285,18 @@ function openTimeModal() {
     ).join('');
 
     const { panel, close } = openSysModal({
-        title: 'Change time settings',
-        description: 'Set the timezone and whether the clock syncs automatically over NTP.',
-        confirmLabel: 'Save time settings',
+        title: 'Change time zone',
+        description: 'Night-time jobs, backups and logs follow this zone.',
+        confirmLabel: 'Save time zone',
         bodyHtml: `
             <div class="setting-group">
                 <label class="setting-label" for="m-timezone-select">Timezone</label>
                 <select id="m-timezone-select" style="width:100%;">${options}</select>
             </div>
-            <label style="display:flex; align-items:center; cursor:pointer; margin-top:8px;">
-                <input type="checkbox" id="m-ntp-toggle" style="margin-right:8px;" ${currentTimeSettings.ntp ? 'checked' : ''}>
-                <span style="font-size:0.85rem; color:var(--text-secondary);">Enable NTP Sync</span>
-            </label>
         `,
         onConfirm: async ({ confirmBtn }) => {
             const tz = panel.querySelector('#m-timezone-select')?.value;
-            const ntp = !!panel.querySelector('#m-ntp-toggle')?.checked;
-            const ok = await updateTimeSettings(tz, ntp, confirmBtn);
+            const ok = await updateTimeSettings(tz, currentTimeSettings.ntp, confirmBtn);
             if (ok) close();
         }
     });
@@ -313,13 +313,13 @@ async function updateTimeSettings(timezone, ntp, confirmBtn) {
     }
 
     if (Object.keys(payload).length === 0) {
-        showError('No time settings changed.');
+        showNotification('Nothing changed.', 'info');
         return false;
     }
 
     if (confirmBtn) {
         confirmBtn.disabled = true;
-        confirmBtn.textContent = 'Saving...';
+        confirmBtn.textContent = 'Saving…';
     }
 
     try {
@@ -354,7 +354,7 @@ async function updateTimeSettings(timezone, ntp, confirmBtn) {
     } finally {
         if (confirmBtn) {
             confirmBtn.disabled = false;
-            confirmBtn.textContent = 'Save time settings';
+            confirmBtn.textContent = 'Save time zone';
         }
     }
 }
@@ -367,14 +367,18 @@ function renderUpsSettings(data) {
     currentUpsSettings = settings;
     currentUpsStatus = status;
 
+    // Only a laptop has a battery: no battery, no row (unless it was set up before).
+    const hasBattery = !!status.battery_present || !!settings.enabled;
+    const batteryRow = document.getElementById('battery-row');
+    const batteryDetails = document.getElementById('battery-details');
+    if (batteryRow) batteryRow.hidden = !hasBattery;
+    if (batteryDetails) batteryDetails.hidden = !hasBattery;
+
     if (els.upsSummary) {
-        if (settings.enabled) {
-            els.upsSummary.textContent = `Shuts down at ${Number(settings.shutdown_percent || 20)}%`;
-            els.upsSummary.style.color = 'var(--accent-success)';
-        } else {
-            els.upsSummary.textContent = 'Off';
-            els.upsSummary.style.color = 'var(--text-secondary)';
-        }
+        els.upsSummary.innerHTML = '<span class="set-status"><span class="set-status-dot" aria-hidden="true"></span><span class="set-status-text"></span></span>';
+        const st = els.upsSummary.firstChild;
+        if (settings.enabled) setStatus(st, 'on', `Shuts down at ${Number(settings.shutdown_percent || 20)}%`);
+        else setStatus(st, 'off', 'Off');
     }
 
     if (els.upsDevice) {
@@ -483,7 +487,7 @@ async function saveUpsSettings(enabled, chargeLimit, shutdownLimit, confirmBtn) 
 
     if (confirmBtn) {
         confirmBtn.disabled = true;
-        confirmBtn.textContent = 'Saving...';
+        confirmBtn.textContent = 'Saving…';
     }
 
     try {
@@ -523,21 +527,11 @@ function renderAlertsSummary() {
     const telegram = settings.telegram || {};
     const pairing = settings.pairing || {};
 
-    if (els.telegramSummaryStatus) {
-        let text = 'Off';
-        let color = 'var(--text-secondary)';
-        if (telegram.enabled && telegram.paired) {
-            text = 'On';
-            color = 'var(--accent-success)';
-        } else if (telegram.paired) {
-            text = 'Paired, sending is off';
-            color = 'var(--accent-warning)';
-        } else if (pairing.active) {
-            text = 'Waiting for pairing';
-            color = 'var(--accent-warning)';
-        }
-        els.telegramSummaryStatus.textContent = text;
-        if (els.telegramSummaryDot) els.telegramSummaryDot.style.background = color;
+    if (els.telegramStatus) {
+        if (telegram.enabled && telegram.paired) setStatus(els.telegramStatus, 'on', 'On');
+        else if (telegram.paired) setStatus(els.telegramStatus, 'warn', 'Paired, sending is off');
+        else if (pairing.active) setStatus(els.telegramStatus, 'warn', 'Waiting for pairing');
+        else setStatus(els.telegramStatus, 'off', 'Off');
     }
 
     if (els.telegramSummaryChat) {
@@ -547,6 +541,7 @@ function renderAlertsSummary() {
     }
     const telegramBtn = document.getElementById('configure-telegram-btn');
     if (telegramBtn) telegramBtn.textContent = telegram.paired ? 'Change' : 'Set up';
+    if (typeof window.updateWeeklyReport === 'function') window.updateWeeklyReport();
 }
 
 function renderTelegramModal() {
@@ -846,13 +841,8 @@ async function fetch2faStatus() {
         const enabled = !!data.enabled;
         const totpAvailable = !!data.totp_available;
 
-        if (!totpAvailable) {
-            els.tfaStatusText.textContent = 'Needs a component';
-            els.tfaStatusDot.style.background = 'var(--accent-warning)';
-        } else {
-            els.tfaStatusText.textContent = enabled ? 'On' : 'Off';
-            els.tfaStatusDot.style.background = enabled ? 'var(--accent-success)' : 'var(--text-secondary)';
-        }
+        if (!totpAvailable) setStatus(els.tfaStatus, 'warn', 'Needs an add-on');
+        else setStatus(els.tfaStatus, enabled ? 'on' : 'off', enabled ? 'On' : 'Off');
 
         if (els.tfaEnableBtn) {
             els.tfaEnableBtn.style.display = (!totpAvailable || enabled) ? 'none' : 'block';
@@ -871,7 +861,7 @@ async function fetch2faStatus() {
 // --- SSH remote access ---
 
 async function fetchSshStatus() {
-    if (!els.sshStatusText) return;
+    if (!els.sshStatus) return;
     try {
         const res = await fetch(`${API_BASE}/system/ssh`, { headers: getHeaders() });
         const data = await res.json().catch(() => ({}));
@@ -886,28 +876,26 @@ async function fetchSshStatus() {
         if (sshPassword && !sshPassword.dataset.loaded) { sshPassword.checked = data.password_login !== false; sshPassword.dataset.loaded = '1'; }
         if (sshKeys && !sshKeys.dataset.loaded) { sshKeys.value = (data.keys || []).join('\n'); sshKeys.dataset.loaded = '1'; }
 
+        if (els.sshOptions) els.sshOptions.hidden = !(available && enabled);
         if (!available) {
-            els.sshStatusText.textContent = 'Not available';
-            els.sshStatusDot.style.background = 'var(--text-secondary)';
+            setStatus(els.sshStatus, 'off', 'Not available');
             if (els.sshEnableBtn) els.sshEnableBtn.style.display = 'none';
             if (els.sshDisableBtn) els.sshDisableBtn.style.display = 'none';
             return;
         }
 
-        els.sshStatusText.textContent = enabled ? 'On' : 'Off';
-        // Enabled SSH is a deliberate choice, not a fault: amber, never red.
-        els.sshStatusDot.style.background = enabled ? 'var(--accent-warning)' : 'var(--text-secondary)';
+        // Enabled SSH is a deliberate choice: shown as needing a look, never red.
+        setStatus(els.sshStatus, enabled ? 'warn' : 'off', enabled ? 'On' : 'Off');
         if (els.sshEnableBtn) els.sshEnableBtn.style.display = enabled ? 'none' : 'block';
         if (els.sshDisableBtn) els.sshDisableBtn.style.display = enabled ? 'block' : 'none';
     } catch (e) {
-        els.sshStatusText.textContent = 'Unknown';
-        els.sshStatusDot.style.background = 'var(--text-secondary)';
+        setStatus(els.sshStatus, 'off', 'Unknown');
     }
 }
 
 async function saveSshSettings(enabled) {
     const button = document.getElementById('ssh-save-settings');
-    if (button) { button.disabled = true; button.textContent = 'Saving...'; }
+    if (button) { button.disabled = true; button.textContent = 'Saving…'; }
     try {
         const res = await fetch(`${API_BASE}/system/ssh`, {
             method: 'POST', headers: getHeaders(true),
@@ -926,8 +914,7 @@ async function saveSshSettings(enabled) {
 async function setSshAccess(enabled) {
     if (enabled) {
         const confirmed = await showConfirm(
-            'Enable SSH access?\n\n' +
-            'This opens a command line over the network. You sign in as root with an admin public key, or with the admin password while password sign-in is on. Leave it off unless you need SSH.'
+            'Turn on SSH?\n\nThis opens a command line over the network. You sign in as root with an admin public key, or with the admin password while that is allowed. Leave it off unless you need it.', { confirmLabel: 'Turn on SSH' }
         );
         if (!confirmed) return;
     }
@@ -936,7 +923,7 @@ async function setSshAccess(enabled) {
     const originalText = button?.textContent;
     if (button) {
         button.disabled = true;
-        button.textContent = enabled ? 'Enabling...' : 'Disabling...';
+        button.textContent = enabled ? 'Turning on…' : 'Turning off…';
     }
 
     try {
@@ -952,13 +939,13 @@ async function setSshAccess(enabled) {
 }
 
 async function install2faLibrary() {
-    if (!await showConfirm('Install missing 2FA libraries now?')) return;
+    if (!await showConfirm('Add two-step sign-in?\nAlvaOS downloads a small add-on for it.', { confirmLabel: 'Download and turn on' })) return;
 
     const installButton = els.tfaInstallBtn;
-    const originalText = installButton?.textContent || 'Install 2FA Library';
+    const originalText = installButton?.textContent || 'Add two-step sign-in';
     if (installButton) {
         installButton.disabled = true;
-        installButton.textContent = 'Installing...';
+        installButton.textContent = 'Downloading…';
     }
 
     try {
@@ -968,12 +955,12 @@ async function install2faLibrary() {
             body: JSON.stringify({})
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'Failed to install 2FA library');
+        if (!res.ok) throw new Error(data.error || 'Could not add two-step sign-in.');
 
-        if (window.showToast) window.showToast(data.message || '2FA library installed.', 'success');
+        if (window.showToast) window.showToast(data.message || 'Two-step sign-in is ready to turn on.', 'success');
         await fetch2faStatus();
     } catch (e) {
-        showError(e.message || 'Failed to install 2FA library');
+        showError(e.message || 'Could not add two-step sign-in.');
     } finally {
         if (installButton) {
             installButton.disabled = false;
@@ -1008,7 +995,7 @@ async function setup2fa() {
             onConfirm: async ({ confirmBtn }) => {
                 const code = panel.querySelector('#tfa-verify-code')?.value;
                 confirmBtn.disabled = true;
-                confirmBtn.textContent = 'Verifying...';
+                confirmBtn.textContent = 'Verifying…';
                 try {
                     const verifyRes = await fetch(`${API_BASE}/auth/2fa/verify-setup`, {
                         method: 'POST',
@@ -1125,7 +1112,7 @@ function renderWatchdog(data) {
 
 async function runWatchdogCheck() {
     els.watchdogCheckBtn.disabled = true;
-    els.watchdogCheckBtn.textContent = 'Checking...';
+    els.watchdogCheckBtn.textContent = 'Checking…';
     try {
         const res = await fetch(`${API_BASE}/watchdog/check`, {
             method: 'POST',
@@ -1151,30 +1138,49 @@ async function runWatchdogCheck() {
 
 // --- Tab switching ---
 
+function renderClock() {
+    if (els.timeDisplay) els.timeDisplay.textContent = new Date().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+// Old addresses (system.html#network, #alerts, ...) open the section that now holds them.
+const TAB_ALIASES = {
+    network: 'general', time: 'general',
+    alerts: 'notifications', link: 'remote',
+    graphics: 'power', logs: 'diagnostics', ssh: 'terminal',
+};
+// Where to scroll inside a section when the old address pointed at a part of it.
+const TAB_ANCHORS = { graphics: 'graphics-group' };
+
 function setupTabs() {
-    const tabBtns = document.querySelectorAll('.tab-btn');
+    const tabBtns = Array.from(document.querySelectorAll('.tab-btn[data-tab]'));
     const tabPanels = document.querySelectorAll('.tab-panel');
 
-    const show = (btn) => {
-        const tabName = btn.dataset.tab;
+    const show = (name) => {
+        const btn = tabBtns.find((b) => b.dataset.tab === name);
+        if (!btn) return false;
         tabBtns.forEach(b => b.classList.remove('active'));
         tabPanels.forEach(p => p.classList.remove('active'));
         btn.classList.add('active');
-        document.getElementById(`tab-${tabName}`)?.classList.add('active');
+        document.getElementById(`tab-${name}`)?.classList.add('active');
+        // Panels that poll (Remote access) start when they are opened.
+        document.dispatchEvent(new CustomEvent('settings-tab', { detail: name }));
+        return true;
     };
 
     tabBtns.forEach(btn => {
         btn.addEventListener('click', () => {
-            show(btn);
-            // Keep the tab in the URL (system.html#security), like Storage does.
+            show(btn.dataset.tab);
+            // Keep the section in the URL (system.html#security), like Storage does.
             history.replaceState(null, '', `#${btn.dataset.tab}`);
         });
     });
 
     const fromHash = () => {
-        const name = window.location.hash.slice(1);
-        const btn = Array.from(tabBtns).find((b) => b.dataset.tab === name);
-        if (btn) show(btn);
+        const raw = window.location.hash.slice(1);
+        const name = TAB_ALIASES[raw] || raw;
+        if (!show(name)) return;
+        const anchor = TAB_ANCHORS[raw];
+        if (anchor && anchor !== `tab-${name}`) setTimeout(() => document.getElementById(anchor)?.scrollIntoView({ block: 'start' }), 60);
     };
     fromHash();
     window.addEventListener('hashchange', fromHash);
@@ -1183,11 +1189,17 @@ function setupTabs() {
 document.addEventListener('DOMContentLoaded', () => {
     setupTabs();
 
-    setInterval(() => {
-        if (els.timeDisplay) els.timeDisplay.textContent = new Date().toLocaleString();
-    }, 1000);
+    setInterval(renderClock, 15000);
 
     fetchSettings();
+    renderClock();
+    document.getElementById('ntp-toggle')?.addEventListener('change', async (e) => {
+        const want = e.target.checked;
+        e.target.disabled = true;
+        const ok = await updateTimeSettings(currentTimeSettings.timezone, want);
+        if (!ok) e.target.checked = !want;
+        e.target.disabled = false;
+    });
 
     document.getElementById('change-hostname-btn')?.addEventListener('click', openHostnameModal);
     document.getElementById('change-time-btn')?.addEventListener('click', openTimeModal);
