@@ -39,7 +39,8 @@
     function diskLabel(d) {
         const name = d.model && d.model !== 'Unknown' ? d.model : (d.is_removable ? 'USB disk' : 'Disk');
         const serial = d.serial && d.serial !== 'Unknown' ? ` \u00b7 ${d.serial}` : '';
-        return `${name}${serial} \u00b7 ${d.size || ''}${d.is_removable ? ' \u00b7 USB' : ''}`;
+        const size = d.size_bytes ? window.alvaosFormatBytes(d.size_bytes) : (d.size || '');
+        return `${name}${serial} \u00b7 ${size}${d.is_removable ? ' \u00b7 USB' : ''}`;
     }
 
     async function useNewDisk(path) {
@@ -53,7 +54,7 @@
                 details: [
                     { label: 'Disk', value: disk.model && disk.model !== 'Unknown' ? disk.model : (disk.is_removable ? 'USB disk' : 'Disk') },
                     { label: 'Serial', value: disk.serial && disk.serial !== 'Unknown' ? disk.serial : '-' },
-                    { label: 'Size', value: disk.size || '-' },
+                    { label: 'Size', value: disk.size_bytes ? window.alvaosFormatBytes(disk.size_bytes) : (disk.size || '-') },
                 ],
             });
         if (!ok) return;

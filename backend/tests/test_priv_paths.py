@@ -219,3 +219,18 @@ def test_the_policy_sends_the_path_commands_here():
                  ["/usr/bin/cp", "-a", "--reflink=auto", "--no-clobber", "--",
                   "/mnt/alvaos/main/a", "/mnt/alvaos/main/b"]):
         assert policy.validate(argv, system).pin, argv
+
+
+def test_mkdir_makes_a_missing_data_root(tmp_path):
+    # A fresh system without /mnt/alvaos: creating a pool's mount point must work.
+    root = tmp_path / "mnt" / "alvaos"
+    (tmp_path / "mnt").mkdir()
+    pp.run_builtin(["/usr/bin/mkdir", "-p", str(root / "main")], (str(root),))
+    assert (root / "main").is_dir()
+    assert mode(root) == 0o755 & ~_umask()
+
+
+def _umask():
+    old = os.umask(0)
+    os.umask(old)
+    return old

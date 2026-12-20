@@ -9,6 +9,7 @@ import re
 import subprocess
 import time
 from datetime import datetime
+from typing import Any
 
 # ── Third-party ───────────────────────────────────────────────────────────────
 import psutil
@@ -89,7 +90,7 @@ def get_disks():
 
 def _smart_summary(name):
     """healthy / failed / unknown, plus temperature and power-on hours when reported."""
-    summary = {'smart_status': 'unknown', 'temp': None, 'power_on_hours': None}
+    summary: dict[str, Any] = {'smart_status': 'unknown', 'temp': None, 'power_on_hours': None}
     try:
         data, _, _ = _collect_smart_report(name, detailed=False, timeout=5)
     except Exception:  # noqa: BLE001 - a failed SMART probe leaves the summary at its default
@@ -100,16 +101,18 @@ def _smart_summary(name):
         summary['smart_status'] = 'healthy'
     elif isinstance(data.get('smart_status'), dict):
         summary['smart_status'] = 'failed'
-    for attr in data.get('ata_smart_attributes', {}).get('table', []):
-        if attr.get('id') in (194, 190):
-            summary['temp'] = attr.get('raw', {}).get('value')
-        elif attr.get('id') == 9:
-            summary['power_on_hours'] = attr.get('raw', {}).get('value')
     nvme = data.get('nvme_smart_health_information_log', {})
-    if summary['temp'] is None:
-        summary['temp'] = data.get('temperature', {}).get('current') or nvme.get('temperature')
-    if summary['power_on_hours'] is None:
-        summary['power_on_hours'] = data.get('power_on_time', {}).get('hours') or nvme.get('power_on_hours')
+    # smartctl's own reading first: the raw value of attribute 194/190 also
+    # holds the lowest and highest temperature on many disks (Hitachi, WD),
+    # which read as one huge number.
+    summary['temp'] = data.get('temperature', {}).get('current') or nvme.get('temperature')
+    summary['power_on_hours'] = data.get('power_on_time', {}).get('hours') or nvme.get('power_on_hours')
+    for attr in data.get('ata_smart_attributes', {}).get('table', []):
+        raw = attr.get('raw', {}).get('value')
+        if attr.get('id') in (194, 190) and summary['temp'] is None and isinstance(raw, int):
+            summary['temp'] = raw & 0xFF
+        elif attr.get('id') == 9 and summary['power_on_hours'] is None and isinstance(raw, int):
+            summary['power_on_hours'] = raw & 0xFFFFFFFF
     return summary
 
 @bp.route('/api/v1/storage/disks/<disk_name>/smart', methods=['GET'])
@@ -219,6 +222,10 @@ def manage_pools():
                     pool_state = pools_state.get(state_key, {}) if state_key else {}
                     mount_point = pool_state.get('mount_point', '')
                     pool['is_managed'] = bool(pool_state and mount_point)
+                    if not mount_point and pool.get('is_system_pool'):
+                        # The disk AlvaOS runs from: read its space at /, by the device it fails.
+                        mount_point = '/'
+                        pool['name'] = 'System'
                     if mount_point:
                         pool['mount_point'] = mount_point
                         if mount_point == '/':

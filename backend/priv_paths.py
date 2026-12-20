@@ -60,6 +60,10 @@ def open_parent(path: str, roots: Sequence[str] = policy.WRITE_ROOTS, create: bo
     path = os.path.normpath(path)
     root = _root_of(path, roots)
     parts = _parts(path, root)
+    if create and not os.path.lexists(root):
+        # A data root that went missing (e.g. /mnt/alvaos on a fresh system):
+        # make it root-owned, as the package does. Its parents are root's.
+        os.makedirs(root, 0o755, exist_ok=True)
     fd = os.open(root, _DIR_FLAGS)
     try:
         for name in parts[:-1]:

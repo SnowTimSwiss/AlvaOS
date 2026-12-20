@@ -88,6 +88,9 @@ mkdir -p "${PKG_DIR}/opt/alvaos/webui"
 mkdir -p "${PKG_DIR}/opt/alvaos/scripts"
 mkdir -p "${PKG_DIR}/etc/alvaos"
 mkdir -p "${PKG_DIR}/etc/systemd/system"
+# Data roots that must exist at every boot (pools are mounted below /mnt/alvaos).
+mkdir -p "${PKG_DIR}/usr/lib/tmpfiles.d"
+printf 'd /mnt/alvaos 0755 root root -\n' > "${PKG_DIR}/usr/lib/tmpfiles.d/alvaos.conf"
 
 log "Copying backend and frontend..."
 # Copy backend modules

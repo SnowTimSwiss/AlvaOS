@@ -102,7 +102,7 @@ function poolState(pool) {
             needsReplace: true
         };
     }
-    return { pill: pool.is_system_pool ? '<span class="pill">System</span>' : '<span class="pill ok">Healthy</span>', tone: '', line: null };
+    return { pill: pool.is_system_pool ? '<span class="pill">Runs AlvaOS</span>' : '<span class="pill ok">Healthy</span>', tone: '', line: null };
 }
 
 function usageSummary(pool) {
@@ -305,7 +305,9 @@ function renderPoolCard(pool) {
                     </div>
                 </div>` : ''}
             ${state.line ? `<div class="pool-line ${state.line.tone}">${icon('triangle-alert')}<span>${escapeHtml(state.line.text)}</span></div>`
-                : `<div class="pool-line">${icon('shield-check')}<span>${escapeHtml(poolProtection(pool).text)}</span></div>`}
+                : pool.is_system_pool
+                    ? `<div class="pool-line">${icon('server')}<span>AlvaOS runs from this disk. Your files go on a pool of their own.</span></div>`
+                    : `<div class="pool-line">${icon('shield-check')}<span>${escapeHtml(poolProtection(pool).text)}</span></div>`}
             ${activityLine(pool)}
             <div class="member-chips">${members.map((m) => memberChip(pool, m)).join('')}</div>
             <div class="pool-actions">${actions.join('')}</div>
