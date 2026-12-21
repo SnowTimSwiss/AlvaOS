@@ -46,6 +46,7 @@ import api_ai
 import api_files
 import api_link
 import api_gpu
+import api_jobs
 import api_vms
 import api_shares
 import api_storage
@@ -54,7 +55,7 @@ import api_updates
 import api_ups
 
 for _module in (api_auth, api_system, api_updates, api_storage, api_shares, api_backup, api_apps, api_files, api_ai,
-                api_link, api_gpu, api_vms, api_ups):
+                api_link, api_gpu, api_vms, api_ups, api_jobs):
     app.register_blueprint(_module.bp)
 
 # ── Frontend serving ──────────────────────────────────────────────────────────

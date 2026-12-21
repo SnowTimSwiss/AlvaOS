@@ -198,7 +198,11 @@ window.openDialog = function (options = {}) {
         || dialog.querySelector('.modal-actions button:not([disabled])')
         || dialog.querySelector('.modal-close-x');
     // After other scripts had their turn: the password eye moves its input once.
-    if (options.focus !== false) setTimeout(() => { if (!dialog.contains(document.activeElement)) start?.focus(); }, 0);
+    if (options.focus !== false) setTimeout(() => {
+        if (!dialog.contains(document.activeElement)) start?.focus();
+        // Nothing in it could take the focus (hidden inputs): the dialog itself, so Escape and Tab stay inside.
+        if (!dialog.contains(document.activeElement)) { dialog.tabIndex = -1; dialog.focus(); }
+    }, 0);
     return dlg;
 };
 
@@ -890,4 +894,218 @@ if (document.readyState === 'loading') {
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(show, 600));
     else setTimeout(show, 600);
+})();
+
+// ── Running tasks (next to the bell, like the jobs list in TrueNAS) ────────────
+//
+// GET /api/v1/jobs (backend/jobs.py): driver installs, app installs and updates,
+// AlvaOS updates, data checks. The button only shows while something runs or a
+// finished task has not been seen yet; a task that ends while a page is open
+// (or ended a moment ago) says so in a toast.
+(function runningTasks() {
+    const path = window.location.pathname;
+    if (path.includes('login.html') || path.includes('setup.html')) return;
+
+    const FAST_MS = 2000;
+    const SLOW_MS = 30000;
+    const SEEN_KEY = 'alvaos_jobs_seen';
+    const TOLD_KEY = 'alvaos_jobs_told';
+    const FRESH_MS = 3 * 60 * 1000;     // a task that ended this recently is still news
+    // Pages that start a task: look again right away instead of in 30 s.
+    const STARTS_TASK = /\/api\/v1\/(system\/gpu\/install|apps\/|updates\/(alvaos|debian|offline|rollback)|storage\/pools\/[^/]+\/scrub)/;
+
+    let tasks = [];
+    let wrap = null;
+    let timer = null;
+    let firstLoad = true;
+
+    const icon = (name, cls = '') => (window.alvaIcon ? window.alvaIcon(name, cls, 'aria-hidden="true"') : '');
+    const readIds = (key) => {
+        try { return new Set(JSON.parse(localStorage.getItem(key) || '[]')); } catch (e) { return new Set(); }
+    };
+    const writeIds = (key, ids) => {
+        try { localStorage.setItem(key, JSON.stringify([...ids].slice(-100))); } catch (e) { /* no storage */ }
+    };
+    const safeLink = (link) => (/^[a-z0-9-]+\.html(#[\w=-]*)?$/i.test(link || '') ? link : '');
+
+    function taskHtml(t) {
+        const link = safeLink(t.link);
+        const tag = link ? 'a' : 'div';
+        const href = link ? ` href="${escapeHtml(link)}"` : '';
+        let status;
+        if (t.state === 'running') {
+            const known = typeof t.progress === 'number';
+            const pct = known ? Math.round(t.progress) : null;
+            status = `
+                <div class="task-line">
+                    <span class="task-step">${escapeHtml(t.step || 'Working on it')}</span>
+                    ${known ? `<span class="task-pct">${pct} %</span>` : ''}
+                </div>
+                <div class="task-bar${known ? '' : ' indeterminate'}" role="progressbar" aria-label="${escapeHtml(t.title)}"
+                    aria-valuemin="0" aria-valuemax="100"${known ? ` aria-valuenow="${pct}"` : ''}>
+                    <span style="${known ? `width:${pct}%` : ''}"></span>
+                </div>`;
+        } else if (t.state === 'failed') {
+            status = `<div class="task-result">${escapeHtml(t.error || 'It did not finish.')}</div>`;
+        } else {
+            status = `<div class="task-result">${escapeHtml(t.done_text || `Done ${timeAgo(t.finished_at)}.`)}</div>`;
+        }
+        const mark = t.state === 'running' ? icon('loader-circle', 'task-spin')
+            : icon(t.state === 'failed' ? 'circle-x' : 'circle-check');
+        return `
+            <${tag} class="task-item task-${escapeHtml(t.state)}"${href}>
+                <span class="task-mark">${mark}</span>
+                <div class="task-body">
+                    <div class="task-title">${escapeHtml(t.title)}</div>
+                    ${status}
+                </div>
+            </${tag}>`;
+    }
+
+    function render() {
+        if (!wrap) return;
+        const running = tasks.filter((t) => t.state === 'running');
+        const seen = readIds(SEEN_KEY);
+        const unseen = tasks.filter((t) => t.state !== 'running' && !seen.has(t.id));
+        const panel = wrap.querySelector('.tasks-panel');
+        const open = !panel.hidden;
+        wrap.hidden = !running.length && !unseen.length && !open;
+
+        const btn = wrap.querySelector('.tasks-btn');
+        const failed = unseen.some((t) => t.state === 'failed');
+        btn.classList.toggle('busy', running.length > 0);
+        btn.classList.toggle('failed', !running.length && failed);
+        btn.innerHTML = running.length
+            ? `${icon('loader-circle', 'tasks-icon task-spin')}<span class="tasks-count">${running.length}</span>`
+            : icon(failed ? 'circle-x' : 'circle-check', 'tasks-icon');
+        btn.setAttribute('aria-label', running.length
+            ? `${running.length} task${running.length === 1 ? '' : 's'} running`
+            : 'Finished tasks');
+        btn.title = running.length === 1 ? running[0].title : (running.length ? `${running.length} tasks running` : 'Tasks');
+
+        const list = wrap.querySelector('.tasks-list');
+        list.innerHTML = tasks.length
+            ? tasks.map(taskHtml).join('')
+            : '<div class="notif-empty">Nothing is running.</div>';
+        if (open) markSeen();
+    }
+
+    function markSeen() {
+        const seen = readIds(SEEN_KEY);
+        tasks.forEach((t) => { if (t.state !== 'running') seen.add(t.id); });
+        writeIds(SEEN_KEY, seen);
+    }
+
+    function announce() {
+        const told = readIds(TOLD_KEY);
+        tasks.forEach((t) => {
+            if (t.state === 'running' || told.has(t.id)) return;
+            told.add(t.id);     // older ones were marked as told on the first load
+            const link = safeLink(t.link) || null;
+            if (t.state === 'failed') {
+                window.showToast(`${t.title} did not finish. ${t.error || ''}`.trim(), 'error', { title: t.title, link });
+            } else {
+                window.showToast(t.done_text || `${t.title}: done.`, 'success', { link });
+            }
+        });
+        writeIds(TOLD_KEY, told);
+    }
+
+    function poll() {
+        clearTimeout(timer);
+        const token = getAuthToken();
+        if (!token) return;
+        fetch('/api/v1/jobs', { headers: { Authorization: token } })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (!data || !Array.isArray(data.jobs)) return;
+                tasks = data.jobs;
+                // A task that ended a moment ago is news on the page opened next, older ones are not.
+                if (firstLoad) {
+                    const told = readIds(TOLD_KEY);
+                    tasks.forEach((t) => {
+                        const age = Date.now() - new Date(t.finished_at).getTime();
+                        if (t.state !== 'running' && !(age < FRESH_MS)) told.add(t.id);
+                    });
+                    writeIds(TOLD_KEY, told);
+                }
+                firstLoad = false;
+                announce();
+                render();
+            })
+            .catch(() => { })
+            .finally(() => {
+                const busy = tasks.some((t) => t.state === 'running');
+                timer = setTimeout(poll, busy && !document.hidden ? FAST_MS : SLOW_MS);
+            });
+    }
+
+    function soon(ms) {
+        clearTimeout(timer);
+        timer = setTimeout(poll, ms);
+    }
+
+    function inject() {
+        if (!getAuthToken()) return;
+        const actions = document.querySelector('.topbar .topbar-actions');
+        if (!actions || document.getElementById('tasks-btn')) return;
+        wrap = document.createElement('div');
+        wrap.className = 'tasks-wrap';
+        wrap.hidden = true;
+        wrap.innerHTML = `
+            <button type="button" id="tasks-btn" class="tasks-btn" aria-haspopup="true" aria-expanded="false"></button>
+            <div class="tasks-panel notif-panel" role="region" aria-label="Running tasks" hidden>
+                <div class="notif-panel-header"><span>Tasks</span></div>
+                <div class="tasks-list notif-panel-list"></div>
+            </div>`;
+        const bell = actions.querySelector('.notif-bell-wrap');
+        if (bell) bell.before(wrap); else actions.prepend(wrap);
+        const btn = wrap.querySelector('.tasks-btn');
+        const panel = wrap.querySelector('.tasks-panel');
+        const setOpen = (open) => {
+            panel.hidden = !open;
+            btn.setAttribute('aria-expanded', String(open));
+            if (open) {
+                const other = document.getElementById('notif-panel');
+                if (other) other.style.display = 'none';
+                markSeen();
+            }
+            render();
+        };
+        btn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            setOpen(panel.hidden);
+        });
+        document.getElementById('notif-bell')?.addEventListener('click', () => { if (!panel.hidden) setOpen(false); });
+        document.addEventListener('click', (event) => {
+            if (!panel.hidden && !wrap.contains(event.target)) setOpen(false);
+        });
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && !panel.hidden) { setOpen(false); btn.focus(); }
+        });
+        render();
+    }
+
+    // Starting a task anywhere: look right away, and again when the request is answered.
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+        const promise = originalFetch(input, init);
+        if (method !== 'GET' && STARTS_TASK.test(url)) {
+            soon(1200);
+            promise.then(() => soon(300), () => { });
+        }
+        return promise;
+    };
+
+    window.alvaosTasks = { refresh: () => soon(0) };
+
+    const start = () => {
+        inject();
+        poll();
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) soon(0); });
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
 })();

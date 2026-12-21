@@ -249,7 +249,7 @@ backed up like every share. Caches are not.
 Everyone who uses a Hub app that keeps personal data. The Hub page lists the
 people who see such an app but have no personal folder, and makes them one on
 a pool the admin picks (with an optional limit). People made later get one
-when they are created (Storage › People).
+when they are created (Users page).
 
 ## Decisions
 

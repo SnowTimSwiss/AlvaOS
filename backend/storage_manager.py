@@ -329,7 +329,7 @@ def detect_btrfs_pools():
         if label_match:
             label = (label_match.group(2) or label_match.group(1)).strip("'")
             if label == 'none':
-                label = 'Unlabeled'
+                label = 'Unnamed pool'
 
         pool: dict[str, Any] = {
             'id': uuid_val,

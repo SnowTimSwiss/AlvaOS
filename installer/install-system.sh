@@ -7,9 +7,8 @@ set -o pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Progress tracking
+# Progress tracking (step counter for the log; the gauge position is set per step)
 PROGRESS=0
-TOTAL_STEPS=16
 
 # Log file for output redirection
 # A private directory, so nobody can plant a symlink or flag file under a fixed /tmp name.
@@ -144,15 +143,70 @@ checklist() {
     whiptail --title "AlvaOS Installer" --checklist "$title" 16 70 5 "$@" 3>&1 1>&2 2>&3
 }
 
+# Gauge helpers. The gauge reads "XXX / percent / text / XXX" blocks on stdout, so these
+# must only be called inside the block that is piped into whiptail --gauge.
+PROGRESS_PERCENT=0
+set_gauge() {
+    local percent=$1 text=$2
+    [ "$percent" -lt "$PROGRESS_PERCENT" ] && percent=$PROGRESS_PERCENT
+    PROGRESS_PERCENT=$percent
+    printf 'XXX\n%s\n%s\nXXX\n' "$percent" "$text"
+}
+
+# update_progress PERCENT "What is happening": start a new step at a fixed position.
+# The positions are weighted by how long each step really takes, so the bar moves evenly.
 update_progress() {
-    step_msg=$1
+    local percent=$1 step_msg=$2
     PROGRESS=$((PROGRESS + 1))
-    PERCENT=$((PROGRESS * 100 / TOTAL_STEPS))
-    echo "XXX"
-    echo "$PERCENT"
-    echo "$step_msg"
-    echo "XXX"
-    echo "[$(date +%T)] Step $PROGRESS/$TOTAL_STEPS: $step_msg" >> "$INSTALL_LOG"
+    set_gauge "$percent" "$step_msg"
+    echo "[$(date +%T)] Step $PROGRESS ($percent%): $step_msg" >> "$INSTALL_LOG"
+}
+
+# Run apt-get inside the target and move the gauge from FROM to TO while it works.
+# apt reports its own progress on APT::Status-Fd (downloads first, then unpack/configure);
+# downloads take the first 40% of the range, installing the rest.
+apt_with_progress() {
+    local from=$1 to=$2
+    shift 2
+    local span=$((to - from)) last=-1 kind _pkg pct _rest whole now text
+    chroot /mnt env DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=3 "$@" \
+        3>&1 1>>"$INSTALL_LOG" 2>&1 |
+    while IFS=: read -r kind _pkg pct _rest; do
+        whole=${pct%%.*}
+        [[ "$whole" =~ ^[0-9]+$ ]] || continue
+        case "$kind" in
+            dlstatus) now=$((from + span * whole * 40 / 10000)); text="Downloading packages... ${whole}%" ;;
+            pmstatus) now=$((from + span * 40 / 100 + span * whole * 60 / 10000)); text="Installing packages... ${whole}%" ;;
+            *) continue ;;
+        esac
+        [ "$now" -ge "$to" ] && now=$((to - 1))
+        if [ "$text" != "$last" ]; then
+            set_gauge "$now" "$text"
+            last=$text
+        fi
+    done
+}
+
+# debootstrap prints one "I: ..." line per package and phase (retrieve, validate, extract,
+# unpack, configure). Count them to move the gauge; around 650 lines for trixie.
+debootstrap_with_progress() {
+    local from=$1 to=$2
+    shift 2
+    local span=$((to - from)) lines=0 now line text="Downloading the base system..."
+    debootstrap "$@" 2>&1 | tee -a "$INSTALL_LOG" |
+    while IFS= read -r line; do
+        case "$line" in
+            "I: Retrieving"*|"I: Validating"*) text="Downloading the base system..." ;;
+            "I: Extracting"*|"I: Unpacking"*) text="Unpacking the base system..." ;;
+            "I: Configuring"*|"I: Installing"*) text="Setting up the base system..." ;;
+            "I: "*) ;;
+            *) continue ;;
+        esac
+        lines=$((lines + 1))
+        now=$((from + span * lines / 650))
+        [ "$now" -ge "$to" ] && now=$((to - 1))
+        if [ $((lines % 5)) -eq 0 ]; then set_gauge "$now" "$text"; fi
+    done
 }
 
 netmask_to_prefix() {
@@ -489,10 +543,17 @@ restore_pools_from_manifest() {
 # Cleanup function for error recovery
 cleanup() {
     local exit_code=$?
+    # Pipelines (the progress gauge) run in subshells that inherit the ERR trap. Leave the
+    # message and the unmounting to the main shell, where the dialog is visible.
+    [ "$BASHPID" = "$$" ] || return 0
     if [ $exit_code -ne 0 ]; then
-        msg "Installation failed! \n\nPlease check the logs at $INSTALL_LOG"
+        trap - ERR EXIT
+        msg "Installation failed! \n\nPlease check the logs at $INSTALL_LOG" || true
     fi
     
+    # The install-time dpkg/apt tweaks must never stay on the installed system, also not after a failure.
+    rm -f /mnt/etc/dpkg/dpkg.cfg.d/zz-alvaos-installer /mnt/etc/apt/apt.conf.d/99zz-alvaos-installer 2>/dev/null || true
+
     # Unmount everything
     umount -l /mnt/sys 2>/dev/null || true
     umount -l /mnt/proc 2>/dev/null || true
@@ -719,18 +780,22 @@ INTERFACE=$(ip -o link show | awk -F': ' '{print $2}' | grep -vx lo | head -n1 |
 
 # Main Installation Logic wrapped in progress bar
 {
-    update_progress "Preparing disks..."
+    update_progress 1 "Preparing the disks..."
     for disk in $TARGET_DISKS; do
         disk_path="/dev/$disk"
         parted -s "$disk_path" mklabel gpt >> "$INSTALL_LOG" 2>&1
         parted -s "$disk_path" mkpart primary fat32 1MiB 512MiB >> "$INSTALL_LOG" 2>&1
         parted -s "$disk_path" set 1 esp on >> "$INSTALL_LOG" 2>&1
         parted -s "$disk_path" mkpart primary btrfs 512MiB 100% >> "$INSTALL_LOG" 2>&1
+        # Legacy BIOS boot from a GPT disk: GRUB needs its own small partition in the gap before
+        # the first one. Created last, so EFI stays partition 1 and the system partition 2.
+        parted -s "$disk_path" mkpart biosboot 34s 2047s >> "$INSTALL_LOG" 2>&1
+        parted -s "$disk_path" set 3 bios_grub on >> "$INSTALL_LOG" 2>&1
         partprobe "$disk_path" >> "$INSTALL_LOG" 2>&1 || true
     done
     sleep 2
 
-    update_progress "Formatting partitions..."
+    update_progress 3 "Formatting the disks..."
     read -ra DISK_ARRAY <<< "$TARGET_DISKS"
     if [ "$INSTALL_MODE" == "SINGLE" ]; then
         disk=${DISK_ARRAY[0]}
@@ -790,16 +855,16 @@ INTERFACE=$(ip -o link show | awk -F': ' '{print $2}' | grep -vx lo | head -n1 |
     mkdir -p /mnt/boot/efi
     mount "$EFI_PART" /mnt/boot/efi >> "$INSTALL_LOG" 2>&1
 
-    update_progress "Checking installer network..."
+    update_progress 5 "Checking the internet connection..."
     if ! wait_for_network 90; then
         echo "[$(date +%T)] Network preflight failed: no default route or DNS resolution for deb.debian.org." >> "$INSTALL_LOG"
         exit 1
     fi
 
-    update_progress "Installing base system (debootstrap)..."
-    debootstrap --arch=amd64 trixie /mnt http://deb.debian.org/debian >> "$INSTALL_LOG" 2>&1
+    update_progress 6 "Downloading the base system..."
+    debootstrap_with_progress 6 30 --arch=amd64 trixie /mnt http://deb.debian.org/debian
 
-    update_progress "Configuring system..."
+    update_progress 30 "Configuring the system..."
     echo "alvaos" > /mnt/etc/hostname
     cat > /mnt/etc/hosts << HOSTS_EOF
 127.0.0.1   localhost
@@ -807,7 +872,7 @@ INTERFACE=$(ip -o link show | awk -F': ' '{print $2}' | grep -vx lo | head -n1 |
 ::1         localhost ip6-localhost ip6-loopback
 HOSTS_EOF
 
-    update_progress "Configuring networking..."
+    update_progress 31 "Configuring the network..."
     mkdir -p /mnt/etc/NetworkManager
     cat > /mnt/etc/NetworkManager/NetworkManager.conf << 'NMCONF_EOF'
 [main]
@@ -877,14 +942,26 @@ NM_EOF
         } >> /mnt/etc/issue
     fi
 
-    update_progress "Configuring apt sources..."
+    update_progress 32 "Configuring package sources..."
     cat > /mnt/etc/apt/sources.list << SOURCES_EOF
 deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
 deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
 deb http://security.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
 SOURCES_EOF
 
-    update_progress "Configuring fstab..."
+    # Install-time speed-ups, removed again in the cleanup step:
+    # - dpkg normally fsyncs every file it unpacks. On btrfs (and on slow USB or spinning
+    #   disks) that made the package step take many minutes. A crash during installation
+    #   means reinstalling anyway, so skip the fsyncs; everything is synced before reboot.
+    # - Skip the translated package descriptions (several MB nobody reads on a NAS).
+    mkdir -p /mnt/etc/dpkg/dpkg.cfg.d /mnt/etc/apt/apt.conf.d
+    echo "force-unsafe-io" > /mnt/etc/dpkg/dpkg.cfg.d/zz-alvaos-installer
+    cat > /mnt/etc/apt/apt.conf.d/99zz-alvaos-installer << 'APTCONF_EOF'
+Acquire::Languages "none";
+Acquire::Retries "3";
+APTCONF_EOF
+
+    update_progress 33 "Configuring the disks..."
     # findmnt on btrfs returns e.g. "/dev/sda2[/@]" — strip bracket notation and take first line
     ROOT_SOURCE=$(findmnt -n -o SOURCE /mnt | head -n1 | sed 's/\[.*\]//')
     ROOT_UUID=""
@@ -913,29 +990,39 @@ FSTAB_EOF
         echo "UUID=$BOOT_UUID  /boot/efi  vfat  defaults  0  2" >> /mnt/etc/fstab
     fi
 
-    update_progress "Mounting virtual filesystems..."
+    update_progress 34 "Preparing the package installation..."
     mount --rbind /dev /mnt/dev >> "$INSTALL_LOG" 2>&1
     mount --make-rslave /mnt/dev >> "$INSTALL_LOG" 2>&1
     mount --rbind /sys /mnt/sys >> "$INSTALL_LOG" 2>&1
     mount --make-rslave /mnt/sys >> "$INSTALL_LOG" 2>&1
     mount -t proc proc /mnt/proc >> "$INSTALL_LOG" 2>&1
 
-    update_progress "Installing kernel and essential packages..."
+    # The bootloader packages go into the same apt run as everything else: one download,
+    # one dependency calculation and one round of dpkg triggers (initramfs, grub) instead of two.
+    if [ -d /sys/firmware/efi ]; then
+        BOOT_PACKAGES="grub-efi-amd64 efibootmgr"
+    else
+        BOOT_PACKAGES="grub-pc"
+    fi
+
+    update_progress 35 "Looking for packages..."
     cp -L /etc/resolv.conf /mnt/etc/resolv.conf >> "$INSTALL_LOG" 2>&1 || true
     chroot /mnt apt-get -o Acquire::Retries=3 update >> "$INSTALL_LOG" 2>&1
-    chroot /mnt env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+
+    update_progress 37 "Downloading packages..."
+    # BOOT_PACKAGES is a word list on purpose.
+    # shellcheck disable=SC2086
+    apt_with_progress 37 84 install -y \
         -o Acquire::Retries=3 \
         -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
         linux-image-amd64 python3 python3-flask python3-waitress python3-psutil python3-requests python3-packaging python3-yaml python3-cryptography \
         python3-pyotp python3-qrcode python3-pil python3-h11 samba-vfs-modules miniupnpc ffmpeg libheif-examples poppler-utils \
         systemd systemd-timesyncd network-manager openssh-server docker.io docker-compose btrfs-progs wireguard-tools nbd-client cryptsetup \
-        curl wget vim sudo smartmontools hdparm nfs-kernel-server samba pciutils iproute2 iputils-ping >> "$INSTALL_LOG" 2>&1
+        curl wget vim sudo smartmontools hdparm nfs-kernel-server samba pciutils iproute2 iputils-ping avahi-daemon \
+        $BOOT_PACKAGES
 
-    update_progress "Installing bootloader..."
+    update_progress 84 "Installing the boot loader..."
     if [ -d /sys/firmware/efi ]; then
-        chroot /mnt env DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
-            grub-efi-amd64 efibootmgr >> "$INSTALL_LOG" 2>&1
         FIRST_EFI_DISK=1
         for disk in $TARGET_DISKS; do
             chroot /mnt grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=AlvaOS --recheck --removable >> "$INSTALL_LOG" 2>&1
@@ -955,21 +1042,26 @@ FSTAB_EOF
             touch "$BOOTNEXT_FLAG"
         fi
     else
-        chroot /mnt env DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
-            grub-pc >> "$INSTALL_LOG" 2>&1
         for disk in $TARGET_DISKS; do
             chroot /mnt grub-install --target=i386-pc "/dev/$disk" >> "$INSTALL_LOG" 2>&1
         done
     fi
+    # Build the initramfs once more now that every package is configured, so it can mount the
+    # btrfs root (also RAID1) whatever order apt used. update-grub must come after it.
+    set_gauge 87 "Preparing the first start..."
+    if ls /mnt/boot/initrd.img-* >/dev/null 2>&1; then
+        chroot /mnt update-initramfs -u -k all >> "$INSTALL_LOG" 2>&1
+    else
+        chroot /mnt update-initramfs -c -k all >> "$INSTALL_LOG" 2>&1
+    fi
+    set_gauge 89 "Writing the boot menu..."
     chroot /mnt update-grub >> "$INSTALL_LOG" 2>&1
-    chroot /mnt update-initramfs -u >> "$INSTALL_LOG" 2>&1
 
-    update_progress "Securing root account..."
+    update_progress 90 "Securing the system..."
     RANDOM_PASS=$(head -c 32 /dev/urandom | base64 | tr -d '/+=' | head -c 24)
     echo "root:${RANDOM_PASS}" | chroot /mnt chpasswd >> "$INSTALL_LOG" 2>&1
 
-    update_progress "Setting up AlvaOS components..."
+    update_progress 91 "Copying AlvaOS..."
     mkdir -p /mnt/opt/alvaos/{bin,webui} /mnt/etc/alvaos /mnt/var/lib/alvaos /mnt/var/lib/alvaos/system-snapshots /mnt/var/log/alvaos /mnt/opt/alvaos/scripts
 
     # Copy backend
@@ -1007,7 +1099,7 @@ FSTAB_EOF
         cp -r /opt/alvaos/apps/* /mnt/opt/alvaos/apps/ 2>/dev/null || true
     fi
 
-    update_progress "Configuring services..."
+    update_progress 94 "Setting up services..."
     cat > /mnt/etc/systemd/system/alvaos.service << SERVICE_EOF
 [Unit]
 Description=AlvaOS Web Interface
@@ -1070,7 +1162,7 @@ PasswordAuthentication yes
 PermitEmptyPasswords no
 SSH_EOF
 
-    update_progress "Finalizing configuration..."
+    update_progress 96 "Finishing..."
     chroot /mnt useradd -r -s /usr/sbin/nologin -d /var/lib/alvaos -M alvaos >> "$INSTALL_LOG" 2>&1 || true
     # Virtual machines run as their own account (backend/vm_ops.py)
     chroot /mnt useradd -r -g alvaos -s /usr/sbin/nologin -d /nonexistent -M alvaos-vm >> "$INSTALL_LOG" 2>&1 || true
@@ -1099,28 +1191,31 @@ VERSION_EOF
     [ -f "/mnt/etc/systemd/system/alvaos-link.service" ] && chroot /mnt systemctl enable alvaos-link.service >> "$INSTALL_LOG" 2>&1 || true
     chroot /mnt systemctl enable NetworkManager >> "$INSTALL_LOG" 2>&1 || true
 
-    update_progress "Cleanup..."
+    update_progress 98 "Cleaning up..."
     chroot /mnt apt-get clean >> "$INSTALL_LOG" 2>&1
+    rm -f /mnt/etc/dpkg/dpkg.cfg.d/zz-alvaos-installer /mnt/etc/apt/apt.conf.d/99zz-alvaos-installer
+    # dpkg skipped its fsyncs above: write everything to disk before unmounting.
+    sync
     umount -l /mnt/sys /mnt/proc /mnt/dev/pts /mnt/dev /mnt/boot/efi /mnt >> "$INSTALL_LOG" 2>&1 || true
 
     echo "100"
-} | whiptail --title "Installing AlvaOS" --gauge "This usually takes 10-15 minutes depending on your hardware and internet speed. Please wait..." 10 70 0
+} | whiptail --title "Installing AlvaOS" --gauge "Getting ready..." 8 70 0
 
-# Final Message
+# Final message: short, and only what to do next.
 if [ "$NET_MODE" == "STATIC" ]; then
-    ACCESS_LINE="Access AlvaOS at: http://$STATIC_IP:8080"
+    ACCESS_LINE="Then, on a computer or phone in the same network, open:\n\n    http://$STATIC_IP:8080  (or http://alvaos.local:8080)"
 else
-    ACCESS_LINE="Network mode: DHCP. The IP address is assigned automatically by your router and is NOT fixed yet, so it will be shown on the console login screen after boot (and via 'ip a'). Visit http://<that-ip>:8080 to complete setup."
+    ACCESS_LINE="Then, on a computer or phone in the same network, open:\n\n    http://alvaos.local:8080\n\nIf that does not work, use the address the NAS shows on its screen after starting."
 fi
 
 if [ -f "$BOOTNEXT_FLAG" ]; then
     # EFI firmware was told to boot straight into AlvaOS next, regardless of BootOrder, so it's
     # safe to reboot immediately. The USB stick can be removed any time, before or after.
-    msg "Installation Successful!\n\nPress Enter to reboot into AlvaOS. The USB installer stick can be removed at any time, but not before the system fully shut down.\n\n$ACCESS_LINE"
+    whiptail --title "AlvaOS is installed" --msgbox "All done! AlvaOS is installed.\n\nPress Enter and the NAS restarts. Remove the USB stick once it has restarted.\n\n$ACCESS_LINE" 16 70
     reboot
 else
     # Legacy BIOS (or EFI bootnext could not be set): we can't reliably control boot order from
     # software, so shut down instead of reboot to give an unambiguous point to pull the USB stick.
-    msg "Installation Successful!\n\nPress Enter to shut down. Wait until the machine is completely off, then remove the USB installer stick before powering it back on.\n\n$ACCESS_LINE"
+    whiptail --title "AlvaOS is installed" --msgbox "All done! AlvaOS is installed.\n\nPress Enter and the NAS switches off. Remove the USB stick, then switch the NAS back on.\n\n$ACCESS_LINE" 16 70
     shutdown -h now
 fi

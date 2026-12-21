@@ -304,6 +304,7 @@ def test_the_admin_password_can_be_changed(backend, monkeypatch):
     auth_file.write_text(__import__("json").dumps({**hash_password("old password"), "totp_secret": "KEEPME"}))
     monkeypatch.setattr(api_auth, "AUTH_FILE", str(auth_file))
     monkeypatch.setattr(api_auth.platform, "system", lambda: "Darwin")  # no chpasswd here
+    monkeypatch.setattr(api_auth, "_verify_totp", lambda secret, code: code == "123456")
     am._reset_rate_limit("127.0.0.1")
 
     client = module.app.test_client()
@@ -319,7 +320,7 @@ def test_the_admin_password_can_be_changed(backend, monkeypatch):
     assert short.status_code == 400
 
     ok = client.post("/api/v1/auth/password", headers=headers,
-                     json={"current_password": "old password", "new_password": "a new password"})
+                     json={"current_password": "old password", "new_password": "a new password", "code": "123456"})
     assert ok.status_code == 200, ok.get_json()
     stored = __import__("json").loads(auth_file.read_text())
     assert verify_password("a new password", stored)[0] and not verify_password("old password", stored)[0]
@@ -685,6 +686,51 @@ def test_terminal_tickets_and_service_restarts_are_for_admins(backend, monkeypat
     assert not auth_manager.admin_signed_in(token)
 
 
+def test_the_admin_terminal_as_root_asks_for_the_password_and_code_again(backend, monkeypatch):
+    import json
+    import pyotp
+    import admin_terminal
+    import api_auth
+    from password_utils import hash_password
+
+    module, state = backend
+    set_up(state)
+    monkeypatch.setattr(api_auth, "AUTH_FILE", str(state / "auth.json"))
+    monkeypatch.setattr(auth_manager, "SIGNIN_LOG_FILE", str(state / "signin_log.json"))
+    monkeypatch.setattr(api_auth, "TOTP_AVAILABLE", True)
+    (state / "auth.json").write_text(json.dumps(hash_password("a good password")))
+    auth_manager.LOGIN_RATE_LIMIT.clear()
+    client = module.app.test_client()
+    assert client.post("/api/v1/system/terminal/admin", json={"password": "a good password"}).status_code == 401
+    token = auth_manager._create_session("root", role="admin")
+    headers = {"Authorization": token, "X-CSRF-Token": auth_manager.SESSIONS[token]["csrf_token"]}
+    url = "/api/v1/system/terminal/admin"
+
+    assert client.post(url, json={"password": "not it at all"}, headers=headers).status_code == 403
+    assert client.post(url, json={}, headers=headers).status_code == 403
+    got = client.post(url, json={"password": "a good password"}, headers=headers)
+    assert got.status_code == 200 and got.get_json()["user"] == "root"
+    assert got.headers["Cache-Control"] == "no-store" and "password" not in got.get_data(as_text=True)
+    assert admin_terminal._take(got.get_json()["ticket"]) == (token, "a good password")
+
+    # With two-step sign-in a fresh code is needed too.
+    secret = pyotp.random_base32()
+    (state / "auth.json").write_text(json.dumps({**hash_password("a good password"), "totp_secret": secret}))
+    asked = client.post(url, json={"password": "a good password"}, headers=headers)
+    assert asked.status_code == 400 and asked.get_json()["require_2fa"] is True
+    assert client.post(url, json={"password": "a good password", "code": "000000"}, headers=headers).status_code == 403
+    ok = client.post(url, json={"password": "a good password", "code": pyotp.TOTP(secret).now()}, headers=headers)
+    assert ok.status_code == 200
+
+    # Wrong guesses run into the sign-in limit.
+    auth_manager.LOGIN_RATE_LIMIT.clear()
+    codes = [client.post(url, json={"password": "guess number one"}, headers=headers).status_code for _ in range(12)]
+    assert codes[-1] == 429
+    auth_manager.LOGIN_RATE_LIMIT.clear()
+    auth_manager.reset_totp_failures()
+    auth_manager._destroy_session(token)
+
+
 def test_the_admin_sees_and_switches_alvaos_link(backend, monkeypatch):
     import link_client
     module, state = backend
@@ -881,3 +927,200 @@ def test_assistant_answers_stream_as_lines_of_json(backend, monkeypatch, tmp_pat
     lines = [json.loads(x) for x in res.get_data(as_text=True).splitlines()]
     assert res.mimetype == "application/x-ndjson" and seen["stream"] is True
     assert lines[0] == {"t": "Fine"} and lines[-1]["done"]["reply"] == "Fine"
+
+
+def _password_setup(backend, monkeypatch, tmp_path=None):
+    import json
+    import api_auth
+    import auth_manager as am
+    from password_utils import hash_password
+
+    module, state = backend
+    set_up(state)
+    auth_file = state / "auth.json"
+    auth_file.write_text(json.dumps({**hash_password("old password"), "totp_secret": "KEEPME"}))
+    monkeypatch.setattr(api_auth, "AUTH_FILE", str(auth_file))
+    monkeypatch.setattr(am, "SIGNIN_LOG_FILE", str(state / "signin_log.json"))
+    monkeypatch.setattr(api_auth.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(api_auth, "sync_samba_password", lambda *a: (True, None))
+    am._reset_rate_limit("127.0.0.1")
+    am.LOGIN_RATE_LIMIT.clear()
+    am.reset_totp_failures()
+    mine = am._create_session("root", role="admin")
+    headers = {"Authorization": mine, "X-CSRF-Token": am.SESSIONS[mine]["csrf_token"]}
+    return module.app.test_client(), auth_file, mine, headers
+
+
+def test_password_change_with_two_step_code_and_the_system_password(backend, monkeypatch):
+    import json
+    import pyotp
+    import api_auth
+    import auth_manager as am
+    from password_utils import hash_password, verify_password
+
+    client, auth_file, mine, headers = _password_setup(backend, monkeypatch)
+    secret = pyotp.random_base32()
+    auth_file.write_text(json.dumps({**hash_password("old password"), "totp_secret": secret}))
+    other = am._create_session("root", role="admin")
+    system = []
+    monkeypatch.setattr(api_auth, "_set_root_password", lambda pw: system.append(pw))   # None: it worked
+    url = "/api/v1/auth/password"
+    body = {"current_password": "old password", "new_password": "a new password"}
+
+    asked = client.post(url, headers=headers, json=body)
+    assert asked.status_code == 400 and asked.get_json()["require_2fa"] is True and not system
+    wrong = client.post(url, headers=headers, json={**body, "code": "000000"})
+    assert wrong.status_code == 403 and not system
+    ok = client.post(url, headers=headers, json={**body, "code": pyotp.TOTP(secret).now()})
+    assert ok.status_code == 200 and ok.get_json()["signed_out"] >= 1
+    assert system == ["a new password"]
+    stored = json.loads(auth_file.read_text())
+    assert verify_password("a new password", stored)[0] and stored["totp_secret"] == secret
+    assert mine in am.SESSIONS and other not in am.SESSIONS
+    assert "a new password" not in json.dumps(ok.get_json())
+    am._destroy_session(mine)
+
+
+def test_password_change_refuses_wrong_weak_and_unchanged_passwords(backend, monkeypatch):
+    import json
+    import api_auth
+    import auth_manager as am
+    from password_utils import verify_password
+
+    client, auth_file, mine, headers = _password_setup(backend, monkeypatch)
+    auth_file.write_text(json.dumps({k: v for k, v in json.loads(auth_file.read_text()).items() if k != "totp_secret"}))
+    system = []
+    monkeypatch.setattr(api_auth, "_set_root_password", lambda pw: system.append(pw))
+    url = "/api/v1/auth/password"
+    for body, status in [
+        ({"current_password": "nope nope", "new_password": "a new password"}, 403),
+        ({"current_password": "old password", "new_password": "short"}, 400),
+        ({"current_password": "old password", "new_password": "line\nbreak password"}, 400),
+        ({"current_password": "old password", "new_password": "old password"}, 400),
+        ({"current_password": "old password"}, 400),
+    ]:
+        assert client.post(url, headers=headers, json=body).status_code == status
+    assert not system and verify_password("old password", json.loads(auth_file.read_text()))[0]
+    # The same limits as signing in.
+    am.LOGIN_RATE_LIMIT.clear()
+    codes = [client.post(url, headers=headers, json={"current_password": "guess guess", "new_password": "a new password"}).status_code
+             for _ in range(12)]
+    assert codes[-1] == 429
+    am.LOGIN_RATE_LIMIT.clear()
+    am._destroy_session(mine)
+
+
+def test_password_change_leaves_nothing_half_changed(backend, monkeypatch):
+    import json
+    import api_auth
+    import auth_manager as am
+    from password_utils import verify_password
+
+    client, auth_file, mine, headers = _password_setup(backend, monkeypatch)
+    auth_file.write_text(json.dumps({k: v for k, v in json.loads(auth_file.read_text()).items() if k != "totp_secret"}))
+    other = am._create_session("root", role="admin")
+    url = "/api/v1/auth/password"
+    body = {"current_password": "old password", "new_password": "a new password"}
+
+    # The system refuses: nothing was touched, the stored password is the old one.
+    monkeypatch.setattr(api_auth, "_set_root_password", lambda pw: "the system refused it")
+    refused = client.post(url, headers=headers, json=body)
+    assert refused.status_code == 500 and "not changed" in refused.get_json()["error"]
+    assert verify_password("old password", json.loads(auth_file.read_text()))[0] and other in am.SESSIONS
+
+    # Saving fails after the system took the new one: the system password is put back.
+    system = []
+    monkeypatch.setattr(api_auth, "_set_root_password", lambda pw: system.append(pw))
+
+    def broken(_data):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(api_auth, "write_auth_file", broken)
+    failed = client.post(url, headers=headers, json=body)
+    assert failed.status_code == 500 and "Nothing was changed" in failed.get_json()["error"]
+    assert system == ["a new password", "old password"]
+    assert verify_password("old password", json.loads(auth_file.read_text()))[0] and other in am.SESSIONS
+    am._destroy_session(mine)
+    am._destroy_session(other)
+
+
+def test_password_rules_match_what_a_terminal_and_chpasswd_can_carry():
+    import api_auth
+    ok = ["a long password", "co:lon: inside", "Grüße ☃ ünï pass", "x" * 128]
+    bad = ["short", "line\nbreak password", "carriage\rreturn", "nul\0 password", "ctrl\x03c password",
+           "tab\tpassword", "del\x7fpassword", "x" * 129, "lone \ud800 surrogate", 12345678, None]
+    assert [api_auth.password_problem(p) for p in ok] == [None] * len(ok)
+    assert all(api_auth.password_problem(p) for p in bad)
+
+
+def test_a_two_step_code_works_once(backend, monkeypatch):
+    import json
+    import pyotp
+    import api_auth
+    from password_utils import hash_password
+
+    client, auth_file, mine, headers = _password_setup(backend, monkeypatch)
+    secret = pyotp.random_base32()
+    auth_file.write_text(json.dumps({**hash_password("old password"), "totp_secret": secret}))
+    url = "/api/v1/system/terminal/admin"
+    code = pyotp.TOTP(secret).now()
+    assert client.post(url, headers=headers, json={"password": "old password", "code": code}).status_code == 200
+    again = client.post(url, headers=headers, json={"password": "old password", "code": code})
+    assert again.status_code == 403 and "used already" in again.get_json()["error"]
+    assert api_auth._verify_totp(secret, code)         # still a right code, only not a second time
+
+
+def test_a_password_change_ends_waiting_tickets_and_two_at_once_are_refused(backend, monkeypatch):
+    import json
+    import admin_terminal
+    import api_auth
+    import auth_manager as am
+
+    client, auth_file, mine, headers = _password_setup(backend, monkeypatch)
+    auth_file.write_text(json.dumps({k: v for k, v in json.loads(auth_file.read_text()).items() if k != "totp_secret"}))
+    monkeypatch.setattr(api_auth, "_set_root_password", lambda pw: None)
+    waiting = admin_terminal.issue(mine, root_password="old password")
+    url = "/api/v1/auth/password"
+    body = {"current_password": "old password", "new_password": "a new password"}
+    assert api_auth._PASSWORD_CHANGE.acquire(blocking=False)
+    try:
+        assert client.post(url, headers=headers, json=body).status_code == 409
+    finally:
+        api_auth._PASSWORD_CHANGE.release()
+    assert client.post(url, headers=headers, json=body).status_code == 200
+    assert admin_terminal._take(waiting) is None
+    am._destroy_session(mine)
+
+
+def test_signing_out_drops_the_tickets_of_that_sign_in(backend, monkeypatch):
+    import admin_terminal
+    import auth_manager as am
+
+    client, _, mine, headers = _password_setup(backend, monkeypatch)
+    ticket = admin_terminal.issue(mine, root_password="old password")
+    assert client.post("/api/v1/auth/logout", headers=headers).status_code == 200
+    assert admin_terminal._take(ticket) is None
+    am._destroy_session(mine)
+
+
+def test_the_root_ticket_is_refused_for_a_password_a_terminal_cannot_type(backend, monkeypatch):
+    import json
+    from password_utils import hash_password
+
+    client, auth_file, mine, headers = _password_setup(backend, monkeypatch)
+    auth_file.write_text(json.dumps(hash_password("ctrl\x03 password")))
+    got = client.post("/api/v1/system/terminal/admin", headers=headers, json={"password": "ctrl\x03 password"})
+    assert got.status_code == 400 and "ctrl" not in got.get_data(as_text=True)
+
+
+def test_the_system_password_error_never_contains_the_password(monkeypatch):
+    import api_auth
+
+    class Refusing:
+        returncode = 1
+        def __init__(self, *a, **k): pass
+        def communicate(self, input=None, timeout=None):
+            return "", "chpasswd: bad one: a new password was rejected"
+    monkeypatch.setattr(api_auth.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(api_auth.subprocess, "Popen", Refusing)
+    monkeypatch.setattr(api_auth, "build_privileged_cmd", lambda c: c)
+    assert "a new password" not in api_auth._set_root_password("a new password")

@@ -18,13 +18,13 @@
             className: 'snap-browser',
             bodyClass: 'snap-browser-body',
             body: `
-                <p class="snap-browser-sub">${backupEscapeHtml(folderName(sourcePath))} as it was ${backupEscapeHtml(backupFormatDate(createdAt))}</p>
+                <p class="snap-browser-sub">${backupEscapeHtml(folderName(sourcePath))} as it was ${backupEscapeHtml(backupWhen(createdAt))}</p>
                 <div class="snap-browser-bar">
                     <nav class="snap-crumbs" aria-label="Folder"></nav>
                     <label class="snap-gone-toggle"><input type="checkbox" id="snap-only-gone"> Only what is gone</label>
                 </div>
                 <div class="snap-browser-list" aria-live="polite"></div>
-                <p class="snap-browser-note">Restored files go back to where they were. If a file with the same name is there now, the old one is added beside it, with "restored" and the date in its name.</p>`,
+                <p class="snap-browser-note">Files go back where they were. If one is there now, the old one is put beside it.</p>`,
         });
         const overlay = dlg.dialog;
 

@@ -88,7 +88,7 @@ def signed_in(app_id: str = 'files') -> tuple[dict[str, Any] | None, Response | 
     if known and known[1] > now and known[2] == _stored_hash(known[0]):
         return _admit(known[0], 'user', app_id)   # a changed password ends this at once
     if name == 'admin':
-        return None, _challenge('The admin account cannot be used here. Sign in as a person from Storage › Users.')
+        return None, _challenge('The admin account cannot be used here. Sign in as a person from Users.')
     device = fs.device_session(password)     # the desktop app: its own token instead of the password
     if device and device.get('user') == name and device.get('role') != 'admin':
         return _admit(name, 'user', app_id)

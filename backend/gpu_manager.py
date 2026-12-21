@@ -14,11 +14,13 @@ the privilege helper, with package names from the fixed lists below only.
 
 import glob
 import os
+import re
 import subprocess
 import threading
 from datetime import datetime, UTC
 from typing import Any, Callable
 
+import jobs
 from common import CMD
 
 VENDORS = {'0x10de': 'nvidia', '0x1002': 'amd', '0x8086': 'intel'}
@@ -44,8 +46,14 @@ NVIDIA_SOURCE = ('# NVIDIA container toolkit, for apps on NVIDIA cards (AlvaOS S
                  'https://nvidia.github.io/libnvidia-container/stable/deb/amd64 /\n')
 # Kernel drivers that make a card usable, per vendor. nouveau runs NVIDIA
 # cards for a screen, but apps cannot use it to convert video or run models.
+# NVIDIA's current driver (550 in Debian 13) dropped Kepler and older: the model
+# name from the PCI database starts with the chip's codename.
+LEGACY_NVIDIA = re.compile(r'^(GK[12]\d\d|GF1\d\d|GT2\d\d|G[89]\d|NV\d+)')
+UNSUPPORTED_ADVICE = ('NVIDIA\'s current driver no longer supports this card (Kepler generation or older). '
+                      'It still shows a picture, but apps cannot use it.')
 GOOD_DRIVERS = {'intel': {'i915', 'xe'}, 'amd': {'amdgpu'}, 'nvidia': {'nvidia'}}
 RESTART_FLAG = '/var/lib/alvaos/gpu_restart_needed'
+TASK_LINK = 'apps.html#graphics'   # where the cards are, for the tasks list in the top bar
 NVIDIA_SMI = '/usr/bin/nvidia-smi'      # reads the cards' load, runs without the helper
 DPKG_QUERY = '/usr/bin/dpkg-query'   # reads the package list, runs without the helper
 APT_CACHE = '/usr/bin/apt-cache'     # asks the package lists, runs without the helper
@@ -113,6 +121,7 @@ def detect(sys_root: str = '/sys', pci_ids=PCI_IDS) -> list[dict[str, Any]]:
             'card_node': f'/dev/dri/{nodes[0]}' if nodes else '',
             # Intel's graphics inside the processor always sits at 00:02.0; it shares the memory.
             'integrated': vendor == 'intel' and os.path.basename(dev).endswith(':00:02.0'),
+            'legacy': vendor == 'nvidia' and bool(LEGACY_NVIDIA.match(model)),
             'screen': _read(os.path.join(dev, 'boot_vga')) == '1',   # the one the console shows on
         })
     return cards
@@ -134,8 +143,10 @@ def secure_boot(sys_root: str = '/sys') -> bool:
 class GpuManager:
     def __init__(self, run_command: Callable, installed: Callable[[list[str]], dict[str, bool]] | None = None,
                  sys_root: str = '/sys', restart_flag: str | None = None, pci_ids=PCI_IDS,
-                 available: Callable[[str], bool] | None = None):
+                 available: Callable[[str], bool] | None = None,
+                 states: Callable[[list[str]], dict[str, str]] | None = None):
         self.run = run_command
+        self.states = states or _states
         self.installed = installed or _installed
         self.available = available or _available
         self.sys_root = sys_root
@@ -145,18 +156,23 @@ class GpuManager:
     def status(self) -> dict[str, Any]:
         cards = detect(self.sys_root, self.pci_ids)
         current_headers = f'linux-headers-{os.uname().release}'
-        wanted = sorted({p for c in cards for p in PACKAGES.get(c['vendor'], [])}
-                        | ({current_headers} if any(c['vendor'] == 'nvidia' for c in cards) else set()))
+        wanted = sorted({p for c in cards if not c.get('legacy') for p in PACKAGES.get(c['vendor'], [])}
+                        | ({current_headers} if any(c['vendor'] == 'nvidia' and not c.get('legacy') for c in cards)
+                           else set()))
         have = self.installed(wanted) if wanted else {}
         restart = os.path.exists(self.restart_flag)
         for card in cards:
-            needed = PACKAGES.get(card['vendor'], [])
-            if card['vendor'] == 'nvidia':
+            needed = [] if card.get('legacy') else PACKAGES.get(card['vendor'], [])
+            if card['vendor'] == 'nvidia' and not card.get('legacy'):
                 needed = list(needed) + [current_headers]
             card['missing'] = [p for p in needed if not have.get(p)]
             card['ready'] = card['driver'] in GOOD_DRIVERS.get(card['vendor'], set()) and bool(card['render_node']) \
                 if card['vendor'] != 'nvidia' else card['driver'] == 'nvidia'
             card['state'], card['advice'] = _advice(card, restart)
+        others = [c for c in cards if c['vendor'] in ('intel', 'amd') and c['ready']]
+        for card in cards:
+            if card['state'] == 'unsupported' and others:
+                card['advice'] += f' Your {others[0]["vendor_name"]} graphics can convert video instead.'
         with _lock:
             job = dict(_job)
         return {'cards': cards, 'secure_boot': secure_boot(self.sys_root), 'restart_needed': restart, 'job': job}
@@ -176,15 +192,25 @@ class GpuManager:
         """Install the driver and firmware for one vendor's cards, in the background."""
         if vendor not in PACKAGES:
             return False, 'There is nothing to install for this card.'
-        if not any(c['vendor'] == vendor for c in detect(self.sys_root, self.pci_ids)):
+        found = [c for c in detect(self.sys_root, self.pci_ids) if c['vendor'] == vendor]
+        if not found:
             return False, f'There is no {VENDOR_NAMES[vendor]} graphics card in this NAS.'
+        if vendor == 'nvidia' and all(c.get('legacy') for c in found):
+            return False, UNSUPPORTED_ADVICE
         with _lock:
             if _job['running']:
                 return False, 'A driver is being installed already.'
             _job.update({'running': True, 'vendor': vendor, 'started_at': _now(), 'finished_at': '', 'error': '',
                          'log': ''})
-        threading.Thread(target=self._install, args=(vendor,), name='gpu-install', daemon=True).start()
+        task = jobs.start('gpu', f'Installing the {VENDOR_NAMES[vendor]} driver', key='gpu', step='Starting',
+                          progress=0, link=TASK_LINK, done_text=f'The {VENDOR_NAMES[vendor]} driver is installed.')
+        threading.Thread(target=jobs.guarded('gpu', self._install, self._release), args=(vendor, task), name='gpu-install', daemon=True).start()
         return True, f'Installing the {VENDOR_NAMES[vendor]} driver. This takes a few minutes.'
+
+    @staticmethod
+    def _release() -> None:
+        with _lock:
+            _job.update({'running': False, 'finished_at': _now(), 'error': jobs.CRASHED})
 
     def repair(self) -> tuple[bool, str]:
         """Finish package configuration left incomplete by an earlier install."""
@@ -193,29 +219,52 @@ class GpuManager:
                 return False, 'A package operation is already running.'
             _job.update({'running': True, 'vendor': 'repair', 'started_at': _now(), 'finished_at': '',
                          'error': '', 'log': ''})
-        threading.Thread(target=self._repair, name='gpu-package-repair', daemon=True).start()
+        task = jobs.start('gpu', 'Repairing the package setup', key='gpu', link=TASK_LINK,
+                          done_text='The package setup is repaired.')
+        threading.Thread(target=jobs.guarded('gpu', self._repair, self._release), args=(task,), name='gpu-package-repair', daemon=True).start()
         return True, 'Repairing the package setup. This can take a few minutes.'
 
-    def _repair(self) -> None:
+    def _repair(self, task: jobs.Job | None = None) -> None:
         error, output = '', ''
         try:
+            if self.states([LEGACY_CHECK]).get(LEGACY_CHECK, '') in BROKEN_STATES:
+                output = self._purge_leftovers() + '\n'
             res, err = self.run([CMD['DPKG'], '--configure', '-a'], timeout=1800,
                                 extra_env={'DEBIAN_FRONTEND': 'noninteractive'})
-            output = ((res.stdout if res else '') or '') + '\n' + ((res.stderr if res else '') or '')
+            output += ((res.stdout if res else '') or '') + '\n' + ((res.stderr if res else '') or '')
             if err or not res or res.returncode != 0:
                 error = _apt_problem(err or output)
         except Exception as e:  # noqa: BLE001
             error = f'The repair stopped: {e}'
         with _lock:
             _job.update({'running': False, 'finished_at': _now(), 'error': error, 'log': output[-4000:]})
+        if task:
+            task.finish(error=error or None)
 
-    def _install(self, vendor: str) -> None:
-        error, log = '', []
+    def _purge_leftovers(self) -> str:
+        """Remove what a refused NVIDIA driver install left half unpacked, so apt works again."""
+        from priv_policy import APT_PURGE_ALLOWED
+        state = self.states(sorted(APT_PURGE_ALLOWED))
+        found = sorted(p for p, st in state.items() if p in APT_PURGE_ALLOWED and st not in ('', 'not-installed'))
+        out = ''
+        env = {'DEBIAN_FRONTEND': 'noninteractive'}
+        if found:
+            res, err = self.run([CMD['APT_GET'], '-y', 'purge'] + found, timeout=900, extra_env=env)
+            out += ((res.stdout if res else '') or '') + (err or '')
+        res, err = self.run([CMD['DPKG'], '--configure', '-a'], timeout=900, extra_env=env)
+        out += ((res.stdout if res else '') or '') + (err or '')
+        return out
+
+    def _install(self, vendor: str, task: jobs.Job | None = None) -> None:
+        error, log, done_text = '', [], None
+        step = task.update if task else (lambda **_kw: None)
         try:
             if TOOLKIT in PACKAGES[vendor]:
+                step(progress=5, step=f'Adding {VENDOR_NAMES[vendor]}\'s package source')
                 res, err = self.run([CMD['TEE'], NVIDIA_SOURCE_FILE], timeout=30, input=NVIDIA_SOURCE)
                 if err or not res or res.returncode != 0:
                     raise RuntimeError('NVIDIA\'s package source could not be added.')
+            step(progress=10, step='Looking for the driver')
             res, err = self.run([CMD['APT_GET'], 'update'], timeout=600)
             log.append((res.stdout if res else '') or '')
             packages = list(PACKAGES[vendor])
@@ -230,14 +279,20 @@ class GpuManager:
                 if not self.installed([headers]).get(headers) and not self.available(headers):
                     raise _NoHeaders(release)
                 packages.insert(1, headers)
+            # apt says nothing until it is done: no number from here on.
+            step(progress=None, step='Downloading and installing. This takes a few minutes.')
             res, err = self.run([CMD['APT_GET'], '-y', 'install'] + packages, timeout=3600,
                                 extra_env={'DEBIAN_FRONTEND': 'noninteractive'})
             log.append(((res.stdout if res else '') or '') + ((res.stderr if res else '') or ''))
             if err or not res or res.returncode != 0:
-                error = _apt_problem((err or '') + '\n' + ((res.stdout or '') + '\n' + (res.stderr or '') if res else ''))
+                text = (err or '') + '\n' + ((res.stdout or '') + '\n' + (res.stderr or '') if res else '')
+                error = _apt_problem(text)
+                if 'unsupported devices are present' in text:
+                    log.append(self._purge_leftovers())
             elif vendor == 'nvidia' and any(c['vendor'] == 'nvidia' and c['driver'] != 'nvidia'
                                             for c in detect(self.sys_root, self.pci_ids)):
                 _touch(self.restart_flag)   # nouveau stays loaded until the next start
+                done_text = 'The NVIDIA driver is installed. Restart the NAS to start using it.'
         except _NoHeaders as e:
             error = (f'The NVIDIA driver must be built for the running system (Linux {e}), but its build files '
                      '(kernel headers) are no longer offered. Install the system updates on the Updates page, '
@@ -247,6 +302,8 @@ class GpuManager:
         with _lock:
             _job.update({'running': False, 'finished_at': _now(), 'error': error,
                          'log': '\n'.join(log)[-4000:]})
+        if task:
+            task.finish(error=error or None, done_text=done_text)
 
 
 # ── A graphics card for an app (Apps › an app › Graphics card) ─────────────
@@ -462,6 +519,10 @@ def apply_plan(compose: dict[str, Any], plan: dict[str, Any] | None) -> dict[str
     return compose
 
 
+LEGACY_CHECK = 'nvidia-legacy-check'
+BROKEN_STATES = ('unpacked', 'half-installed', 'half-configured', 'triggers-awaited', 'triggers-pending')
+
+
 class _NoHeaders(Exception):
     """No headers package for the running kernel in the package lists."""
 
@@ -472,6 +533,8 @@ def _advice(card: dict[str, Any], restart: bool) -> tuple[str, str]:
     if vendor == 'other':
         return 'unknown', 'AlvaOS does not know what this card can do for apps.'
     if vendor == 'nvidia':
+        if card.get('legacy') and card['driver'] != 'nvidia':
+            return 'unsupported', UNSUPPORTED_ADVICE
         if card['driver'] == 'nvidia':
             if TOOLKIT in missing:
                 return 'partial', ('NVIDIA\'s driver is running, but apps cannot use the card until NVIDIA\'s '
@@ -501,7 +564,9 @@ def _apt_problem(text: str) -> str:
                 'sources (Updates page), then try again.')
     if 'Could not get lock' in text or 'Unable to acquire the dpkg frontend lock' in text:
         return 'Another installation is running (an update?). Try again in a few minutes.'
-    if 'dkms' in text.lower() or 'bad return status' in text.lower():
+    if 'unsupported devices are present' in text or 'nvidia-legacy-check' in text and 'Aborting' in text:
+        return UNSUPPORTED_ADVICE
+    if 'dkms' in text.lower():
         return 'The NVIDIA DKMS driver could not build for this kernel. Check the installation log for the compiler or header error.'
     if 'mok' in text.lower() or 'secure boot' in text.lower() or 'key enrollment' in text.lower():
         return 'Secure Boot may be blocking the NVIDIA driver. Check the installation log and the MOK confirmation shown during restart.'
@@ -540,6 +605,21 @@ def _installed(packages: list[str]) -> dict[str, bool]:
         name, _, state = line.partition(' ')
         if name in out:
             out[name] = state.strip() == 'installed'
+    return out
+
+
+def _states(packages: list[str]) -> dict[str, str]:
+    """dpkg's state per package ('' when unknown), e.g. installed, half-installed, unpacked."""
+    out: dict[str, str] = dict.fromkeys(packages, '')
+    try:
+        res = subprocess.run([DPKG_QUERY, '-W', '-f', '${Package} ${db:Status-Status}\\n'] + packages,
+                             capture_output=True, text=True, timeout=20, env={'LC_ALL': 'C'})
+    except (OSError, subprocess.TimeoutExpired):
+        return out
+    for line in res.stdout.splitlines():
+        name, _, state = line.partition(' ')
+        if name in out:
+            out[name] = state.strip()
     return out
 
 

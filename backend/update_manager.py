@@ -7,6 +7,7 @@ import subprocess
 import secrets
 import shutil
 import tempfile
+import time
 from datetime import datetime, UTC
 from pathlib import Path
 from urllib.parse import urlparse
@@ -78,6 +79,43 @@ DEFAULT_SETTINGS = {
 }
 
 ALVAOS_PACKAGE_NAME = "alvaos-system"
+
+# The tasks list in the top bar (jobs.py): what an update is called there, and
+# its steps in plain words (the messages here and in scripts/apply_update.sh).
+JOB_STEPS = {
+    "Installing AlvaOS update": "Starting",
+    "Starting update service": "Starting",
+    "Backing up state": "Saving the settings",
+    "Stopping services": "Stopping services",
+    "Installing package": "Installing",
+    "Running migrations": "Updating the settings",
+    "Starting services": "Starting again",
+    "Applying Debian updates": "Installing",
+    "Installing offline package": "Installing",
+    "Preparing Debian OS upgrade": "Preparing",
+    "Refreshing package indexes": "Looking for packages",
+    "Applying minimal system upgrade": "Installing, part 1 of 2",
+    "Applying full distribution upgrade": "Installing, part 2 of 2",
+    "Persisting Debian package sources": "Saving the package sources",
+}
+
+
+def _job_title(message):
+    if message.startswith("Applying Debian updates"):
+        return "Installing system updates"
+    if message.startswith(("Upgrading Debian OS", "Preparing Debian OS")):
+        return "Upgrading the base system"
+    if message.startswith("Installing offline package"):
+        return "Installing a package"
+    return "Updating AlvaOS"
+
+
+def _job_done_text(message):
+    return {
+        "Installing system updates": "The system updates are installed.",
+        "Upgrading the base system": "The base system is upgraded.",
+        "Installing a package": "The package is installed.",
+    }.get(_job_title(message), "AlvaOS is up to date.")
 
 DEBIAN_RELEASES = [
     {"version": "11", "codename": "bullseye"},
@@ -260,8 +298,56 @@ class UpdateManager:
         self.save_json(self.settings_file, merged)
         return merged
 
+    # An update that stops without writing an error (killed, power cut) leaves
+    # "installing" behind. It counts as dead only when its systemd unit is gone
+    # AND the state has not changed for a good while: apply_update.sh writes it
+    # at every step, and the backend restarting during an update changes nothing.
+    STALE_AFTER = {"installing": 300, "downloading": 3600}
+    DEAD_MESSAGE = "The update stopped before it finished"
+
+    def updater_active(self):
+        """Is the update script's systemd unit running? True when unsure."""
+        if platform.system() != "Linux":
+            return True
+        now = time.monotonic()
+        cached = getattr(self, "_updater_seen", None)
+        if cached and now - cached[0] < 5:
+            return cached[1]       # the page asks every second or two: ask systemd at most every 5 s
+        active = self._ask_updater_active()
+        self._updater_seen = (now, active)
+        return active
+
+    def _ask_updater_active(self):
+        try:
+            res = subprocess.run(
+                ["/usr/bin/systemctl", "list-units", "alvaos-updater-*", "--all", "--no-legend", "--plain",
+                 "--state=active,activating,deactivating,reloading"],
+                capture_output=True, text=True, timeout=10, env={"LC_ALL": "C"})
+        except (OSError, subprocess.SubprocessError):
+            return True
+        if res.returncode != 0:
+            return True
+        return bool(res.stdout.strip())
+
     def get_update_state(self):
-        return self.load_json(self.state_file, {"status": "idle"})
+        state = self.load_json(self.state_file, {"status": "idle"})
+        limit = self.STALE_AFTER.get(str(state.get("status"))) if isinstance(state, dict) else None
+        if limit and self._seconds_since(state.get("updated_at")) > limit and not self.updater_active():
+            # The script may have finished (and written its result) while we asked systemd:
+            # only a state that is still the very same one is rewritten.
+            latest = self.load_json(self.state_file, {"status": "idle"})
+            if latest != state:
+                return latest
+            state = self.set_update_state("error", self.DEAD_MESSAGE, {
+                "error": "The update stopped before it finished. Your files and apps are safe. Try the update again."})
+        return state
+
+    @staticmethod
+    def _seconds_since(iso):
+        try:
+            return (datetime.now(UTC) - datetime.fromisoformat(iso)).total_seconds()
+        except (TypeError, ValueError):
+            return 0.0  # no time on it: not certain, so not stale
 
     def set_update_state(self, status, message=None, details=None):
         payload = {
@@ -271,6 +357,7 @@ class UpdateManager:
             "updated_at": datetime.now(UTC).isoformat()
         }
         self.save_json(self.state_file, payload)
+        self.report_job(status, message, None, details)
         return payload
 
     def update_progress(self, status, message, percent, details=None):
@@ -284,7 +371,41 @@ class UpdateManager:
             "updated_at": datetime.now(UTC).isoformat()
         }
         self.save_json(self.state_file, payload)
+        self.report_job(status, message, percent, details)
         return payload
+
+    def report_job(self, status, message, percent=None, details=None):
+        """Mirror the update state into the tasks list in the top bar (jobs.py).
+        Called on every state change here, and by the jobs list for the steps
+        apply_update.sh writes while it runs on its own."""
+        import jobs
+        message = str(message or "")
+        if status == "checking" or "check" in message.lower():
+            return  # looking for updates is not a task
+        job = jobs.find("update")
+        if status in ("downloading", "installing"):
+            if job is None:
+                job = jobs.start("update", _job_title(message), key="update", link="updates.html",
+                                 done_text=_job_done_text(message))
+            # A download comes first in the same task: it fills the first 40 %.
+            if status == "downloading":
+                changes = {"step": "Downloading", "downloaded": True}
+                if percent is not None:
+                    changes["progress"] = int(percent) * 0.4
+            else:
+                changes = {"step": JOB_STEPS.get(message, "" if "Debian" in message else message)}
+                if percent is not None:
+                    changes["progress"] = 40 + int(percent) * 0.6 if job.data.get("downloaded") else percent
+            job.update(**changes)
+        elif job is None:
+            return
+        elif status == "idle" and message == "Download complete":
+            job.update(step="Downloaded")
+        elif status == "idle" and "complete" in message.lower():
+            job.finish()
+        elif status == "error":
+            job.finish(error=f"{message}. The Updates page has the details." if message
+                       else "It did not finish. The Updates page has the details.")
 
     def append_history(self, entry):
         history = self.load_json(self.history_file, [])
@@ -837,6 +958,9 @@ class UpdateManager:
         match = next((c for c in self.list_rollback_candidates() if c["version"] == wanted), None)
         if not match:
             return {"success": False, "error": f"AlvaOS {wanted or '?'} is not stored on this NAS"}
+        import jobs
+        jobs.start("update", f"Going back to AlvaOS {wanted}", key="update", link="updates.html",
+                   done_text=f"AlvaOS {wanted} is running again.")
         result = self.apply_alvaos_update(os.path.join(self.cache_dir, match["file"]))
         if result.get("success"):
             result["message"] = f"Going back to AlvaOS {wanted}"

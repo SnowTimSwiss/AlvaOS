@@ -4,7 +4,7 @@
 (function () {
     const NAME_KEY = 'alvaos_nas_name';
     const STATUS_POLL_MS = 120000;
-    const LEVEL_TEXT = { bad: 'Needs attention', warn: 'Worth a look', info: 'Update available', ok: 'Online' };
+    const LEVEL_TEXT = { bad: 'Needs attention', warn: 'Worth a look', info: 'Online', ok: 'Online' };
     const LEVEL_DOT = { bad: 'critical', warn: 'warning', info: 'info', ok: 'online' };
     let ownStatus = true;  // false once a page (the dashboard) reports a richer status
 
@@ -164,7 +164,22 @@
         sync();
     }
 
+    // Users has its own page: add its entry after Hub where a page's static
+    // sidebar does not have it yet.
+    function ensureUsersLink() {
+        const nav = document.querySelector('#sidebar nav');
+        if (!nav || nav.querySelector('a[href="users.html"]')) return;
+        const hub = nav.querySelector('a[href="files.html"]');
+        const link = document.createElement('a');
+        link.href = 'users.html';
+        link.className = 'nav-link';
+        link.innerHTML = '<i data-lucide="users" aria-hidden="true"></i> Users';
+        nav.insertBefore(link, hub ? hub.nextSibling : null);
+        if (window.renderAlvaIcons) window.renderAlvaIcons(nav);
+    }
+
     function start() {
+        ensureUsersLink();
         setupTheme();
         setupDrawer();
         setupAccount();

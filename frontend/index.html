@@ -8,6 +8,47 @@
     <script src="theme.js"></script>
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="notifications.css">
+    <style>
+        /* Dashboard: calm. Big numbers, few words, nothing under 0.85rem, no monospace. */
+        .live-strip { align-items: center; padding: 18px 22px; gap: 20px; }
+        .live-cell { display: flex; flex-direction: column; gap: 2px; }
+        .live-name { font-size: 0.9rem; color: var(--text-secondary); }
+        .live-value { font-size: 1.7rem; font-weight: 650; text-align: left; line-height: 1.15; }
+        .live-details { padding: 18px 22px 16px; }
+        .live-history { gap: 22px; margin-bottom: 20px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .spark-top { font-size: 0.9rem; margin-bottom: 6px; }
+        .spark-top span:last-child { font-family: inherit; font-weight: 600; }
+        .spark svg { height: 56px; }
+        .about-title { font-size: 1rem; font-weight: 650; margin: 0 0 8px; }
+        .about-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 28px; margin: 0; }
+        .about-list > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+        .about-list dt { font-size: 0.9rem; color: var(--text-secondary); }
+        .about-list dd { margin: 0; font-size: 0.95rem; word-break: break-word; }
+        .about-more { margin-top: 10px; }
+        .about-more summary { font-size: 0.9rem; color: var(--text-secondary); cursor: pointer; padding: 4px 0; }
+        .about-more .about-list { margin-top: 8px; }
+        .status-line p, .status-more-item { font-size: 0.95rem; }
+        .overview-grid { gap: 14px; }
+        .overview-card { min-height: 0; gap: 8px; padding: 18px 20px; }
+        .overview-head { margin-bottom: 2px; }
+        .overview-title { font-size: 1rem; }
+        .overview-state { font-size: 0.85rem; }
+        .overview-value { font-size: 1.2rem; }
+        .overview-sub { font-size: 0.9rem; margin-top: 0; }
+        .overview-sub:empty { display: none; }
+        .overview-action { margin-top: 4px; }
+        .overview-action .btn-secondary { pointer-events: none; }
+        .ov-row { font-size: 0.9rem; }
+        .gs-text span { font-size: 0.9rem; }
+        .gs-step:not(.next) .gs-text span { display: none; }
+        .gs-head p { font-size: 0.9rem; }
+        .dash-footer { font-size: 0.85rem; }
+        @media (max-width: 760px) {
+            .live-value { font-size: 1.4rem; }
+            .live-strip { row-gap: 16px; }
+            .live-history, .about-list { grid-template-columns: 1fr; }
+        }
+    </style>
 </head>
 
 <body>
@@ -84,38 +125,29 @@
             <ul class="status-more" id="status-more" hidden></ul>
             <section class="getting-started" id="getting-started" aria-label="Getting started" hidden></section>
 
-            <!-- Live resources: small and quiet. Details (history, hardware) on request. -->
+            <!-- Live resources: four big numbers. History and "About this NAS" on request. -->
             <details class="live" id="live-resources">
                 <summary class="live-strip">
                     <span class="live-cell">
                         <span class="live-name">CPU</span>
                         <span class="live-value" id="live-cpu">-</span>
-                        <span class="live-bar"><span id="live-cpu-bar"></span></span>
                     </span>
                     <span class="live-cell">
                         <span class="live-name">Memory</span>
                         <span class="live-value" id="live-mem">-</span>
-                        <span class="live-bar"><span id="live-mem-bar"></span></span>
-                        <span class="live-meta" id="live-mem-meta">&nbsp;</span>
                     </span>
                     <span class="live-cell">
                         <span class="live-name">Network</span>
                         <span class="live-value" id="live-net">-</span>
-                        <span class="live-meta" id="live-net-meta">&nbsp;</span>
                     </span>
                     <span class="live-cell">
                         <span class="live-name">Disks</span>
                         <span class="live-value" id="live-disk">-</span>
-                        <span class="live-meta" id="live-disk-meta">&nbsp;</span>
                     </span>
                     <span class="live-toggle" aria-hidden="true"><i data-lucide="chevron-down"></i></span>
                     <span class="sr-only">Show details</span>
                 </summary>
                 <div class="live-details">
-                    <div class="live-history-head">
-                        <span>History</span>
-                        <span id="history-range-label">Collecting samples...</span>
-                    </div>
                     <div class="live-history">
                         <div class="spark">
                             <div class="spark-top"><span>CPU</span><span id="history-cpu-current">-</span></div>
@@ -129,27 +161,25 @@
                             <div class="spark-top"><span>Network</span><span id="history-net-current">-</span></div>
                             <svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path id="history-net-path" d=""/></svg>
                         </div>
-                        <div class="spark">
-                            <div class="spark-top"><span>CPU temperature</span><span id="history-temp-current">-</span></div>
-                            <svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path id="history-temp-path" d=""/></svg>
-                        </div>
                     </div>
-                    <section class="gpu-live" id="live-gpus-more" aria-label="Built-in graphics" hidden></section>
-                    <dl class="sysinfo-grid">
-                        <div><dt class="k">Name</dt><dd class="v" id="hostname">-</dd></div>
-                        <div><dt class="k">Address</dt><dd class="v" id="ip-address">-</dd></div>
-                        <div><dt class="k">Running for</dt><dd class="v" id="uptime">-</dd></div>
-                        <div><dt class="k">Processor</dt><dd class="v" id="cpu-model">-</dd></div>
-                        <div><dt class="k">Cores / threads</dt><dd class="v" id="cpu-cores">-</dd></div>
-                        <div><dt class="k">Memory</dt><dd class="v" id="mem-detail">-</dd></div>
-                        <div><dt class="k">Operating system</dt><dd class="v" id="os-version">-</dd></div>
-                        <div><dt class="k">AlvaOS</dt><dd class="v" id="alvaos-version">-</dd></div>
+                    <h2 class="about-title">About this NAS</h2>
+                    <dl class="about-list">
+                        <div><dt>Name</dt><dd id="hostname">-</dd></div>
+                        <div><dt>Address</dt><dd id="ip-address">-</dd></div>
+                        <div><dt>AlvaOS version</dt><dd id="alvaos-version">-</dd></div>
+                        <div><dt>Processor</dt><dd id="cpu-model">-</dd></div>
+                        <div><dt>Memory</dt><dd id="mem-detail">-</dd></div>
                     </dl>
+                    <details class="about-more">
+                        <summary>More</summary>
+                        <dl class="about-list">
+                            <div><dt>Running for</dt><dd id="uptime">-</dd></div>
+                            <div><dt>Cores / threads</dt><dd id="cpu-cores">-</dd></div>
+                            <div><dt>Operating system</dt><dd id="os-version">-</dd></div>
+                        </dl>
+                    </details>
                 </div>
             </details>
-
-            <!-- Graphics cards (several are fine): only there when the NAS has one. -->
-            <section class="gpu-live" id="live-gpus" aria-label="Graphics cards" hidden></section>
 
             <div class="overview-grid">
                 <a class="overview-card" id="card-storage" href="storage.html" data-state="loading">
@@ -158,9 +188,9 @@
                         <span class="overview-title">Storage</span>
                         <span class="overview-state" id="card-storage-state">Loading</span>
                     </div>
-                    <div class="overview-value" id="card-storage-value">&nbsp;</div>
-                    <div class="overview-list" id="card-storage-list"></div>
-                    <div class="overview-sub" id="card-storage-sub">&nbsp;</div>
+                    <div class="overview-value" id="card-storage-value"></div>
+                    <div class="overview-sub" id="card-storage-sub"></div>
+                    <div class="overview-action" id="card-storage-action" hidden></div>
                 </a>
 
                 <a class="overview-card" id="card-backup" href="backup.html" data-state="loading">
@@ -169,9 +199,9 @@
                         <span class="overview-title">Backup</span>
                         <span class="overview-state" id="card-backup-state">Loading</span>
                     </div>
-                    <div class="overview-value" id="card-backup-value">&nbsp;</div>
-                    <div class="overview-list" id="card-backup-list"></div>
-                    <div class="overview-sub" id="card-backup-sub">&nbsp;</div>
+                    <div class="overview-value" id="card-backup-value"></div>
+                    <div class="overview-sub" id="card-backup-sub"></div>
+                    <div class="overview-action" id="card-backup-action" hidden></div>
                 </a>
 
                 <a class="overview-card" id="card-apps" href="apps.html" data-state="loading">
@@ -180,9 +210,9 @@
                         <span class="overview-title">Apps</span>
                         <span class="overview-state" id="card-apps-state">Loading</span>
                     </div>
-                    <div class="overview-value" id="card-apps-value">&nbsp;</div>
-                    <div class="overview-list" id="card-apps-list"></div>
-                    <div class="overview-sub" id="card-apps-sub">&nbsp;</div>
+                    <div class="overview-value" id="card-apps-value"></div>
+                    <div class="overview-sub" id="card-apps-sub"></div>
+                    <div class="overview-action" id="card-apps-action" hidden></div>
                 </a>
 
                 <a class="overview-card" id="card-hub" href="files.html" data-state="loading">
@@ -191,8 +221,9 @@
                         <span class="overview-title">Hub</span>
                         <span class="overview-state" id="card-hub-state">Loading</span>
                     </div>
-                    <div class="overview-value" id="card-hub-value">&nbsp;</div>
-                    <div class="overview-sub" id="card-hub-sub">&nbsp;</div>
+                    <div class="overview-value" id="card-hub-value"></div>
+                    <div class="overview-sub" id="card-hub-sub"></div>
+                    <div class="overview-action" id="card-hub-action" hidden></div>
                 </a>
 
                 <a class="overview-card" id="card-link" href="system.html#link" data-state="loading">
@@ -201,8 +232,9 @@
                         <span class="overview-title">Remote access</span>
                         <span class="overview-state" id="card-link-state">Loading</span>
                     </div>
-                    <div class="overview-value" id="card-link-value">&nbsp;</div>
-                    <div class="overview-sub" id="card-link-sub">&nbsp;</div>
+                    <div class="overview-value" id="card-link-value"></div>
+                    <div class="overview-sub" id="card-link-sub"></div>
+                    <div class="overview-action" id="card-link-action" hidden></div>
                 </a>
 
                 <a class="overview-card" id="card-updates" href="updates.html" data-state="loading">
@@ -211,8 +243,9 @@
                         <span class="overview-title">Updates</span>
                         <span class="overview-state" id="card-updates-state">Loading</span>
                     </div>
-                    <div class="overview-value" id="card-updates-value">&nbsp;</div>
-                    <div class="overview-sub" id="card-updates-sub">&nbsp;</div>
+                    <div class="overview-value" id="card-updates-value"></div>
+                    <div class="overview-sub" id="card-updates-sub"></div>
+                    <div class="overview-action" id="card-updates-action" hidden></div>
                 </a>
             </div>
 

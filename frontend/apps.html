@@ -118,30 +118,84 @@
         .compose-yaml-input { width: 100%; min-height: 220px; resize: vertical; border: 1px solid var(--border-default); border-radius: var(--radius-default); background: var(--console-bg); color: var(--console-fg); padding: 10px 12px; font-family: var(--font-mono); font-size: 0.84rem; line-height: 1.45; }
         .compose-yaml-input:focus { outline: none; border-color: var(--accent-primary); box-shadow: 0 0 0 2px var(--accent-primary-soft); }
 
-        /* ── Install dialog ── */
-        #install-modal .modal-content { max-width: 560px; width: 92%; }
+        /* ── Install dialog: the app, the one or two things to decide, everything else under Advanced ── */
+        #install-modal .modal-content { max-width: 520px; width: 92%; }
         #install-modal .modal-body { margin-bottom: 1.25rem; padding-right: 2px; }
-        .install-app { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 18px; }
-        .install-app h3 { margin: 0 0 2px; font-size: 1.05rem; color: var(--text-primary); }
-        .install-app p { margin: 0; font-size: 0.88rem; line-height: 1.45; color: var(--text-secondary); }
-        .install-uses { margin: 0 0 16px; padding: 12px 14px; border-radius: var(--radius-default); background: var(--bg-raised); font-size: 0.85rem; color: var(--text-secondary); }
-        .install-uses strong { display: block; color: var(--text-primary); font-size: 0.85rem; margin-bottom: 4px; }
-        .install-uses ul { margin: 0; padding-left: 18px; line-height: 1.5; }
-        .install-folders { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-        .install-folder label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; color: var(--text-primary); }
-        .install-folder select { width: 100%; padding: 8px 10px; }
-        .install-hint { font-size: 0.8rem; color: var(--text-secondary); margin: 4px 0 0; line-height: 1.4; }
-        .install-advanced { margin-top: 14px; }
-        .install-advanced summary { cursor: pointer; font-size: 0.85rem; color: var(--text-secondary); }
+        .install-app { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; }
+        .install-app .app-icon { width: 48px; height: 48px; flex-shrink: 0; }
+        .install-app p { margin: 0; font-size: 0.95rem; line-height: 1.45; color: var(--text-primary); }
+        .install-ask { display: flex; flex-direction: column; gap: 14px; }
+        .install-ask:empty, .install-ask[hidden] { display: none; }
+        .install-field label { display: block; font-size: 0.9rem; font-weight: 600; margin-bottom: 6px; color: var(--text-primary); }
+        .install-field .install-hint { margin: 0 0 6px; }
+        .install-field-row { display: flex; gap: 8px; }
+        .install-field-row input, .install-field select { flex: 1; min-width: 0; width: 100%; padding: 10px; }
+        .install-field-row input.secret-shown { font-family: var(--font-mono); }
+        .install-field-row .btn-secondary { white-space: nowrap; }
+        .install-nopool { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+            padding: 12px 14px; border-radius: var(--radius-default); background: var(--bg-raised); font-size: 0.92rem; }
+        .install-nopool[hidden] { display: none; }
+        .install-advanced { margin-top: 16px; }
+        .install-ask:empty ~ .install-advanced { margin-top: 0; }
+        .install-advanced[hidden] { display: none; }
+        .install-advanced summary { cursor: pointer; font-size: 0.9rem; color: var(--text-secondary); width: fit-content; }
         .install-advanced summary:hover { color: var(--text-primary); }
-        .install-port-fields { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
-        .install-port { display: grid; grid-template-columns: 1fr 120px; align-items: center; gap: 10px; font-size: 0.85rem; }
-        .install-port input { width: 100%; padding: 8px 10px; }
-        .install-port small { display: block; color: var(--text-secondary); font-size: 0.78rem; }
+        .install-advanced-body { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; padding: 14px; border: 1px solid var(--border-subtle); border-radius: var(--radius-default); }
+        .install-advanced-body > :empty { display: none; }
+        .install-where { margin: 0; font-size: 0.88rem; color: var(--text-secondary); }
+        .install-folders { display: flex; flex-direction: column; gap: 12px; }
+        .install-folder label { display: block; font-size: 0.88rem; font-weight: 600; margin-bottom: 4px; color: var(--text-primary); }
+        .install-folder select { width: 100%; padding: 8px 10px; }
+        .install-hint { font-size: 0.86rem; color: var(--text-secondary); margin: 4px 0 0; line-height: 1.4; }
+        .install-port-fields, .install-env-fields { display: flex; flex-direction: column; gap: 10px; }
+        .install-port, .install-env { display: grid; grid-template-columns: 1fr minmax(120px, 46%); align-items: center; gap: 10px; font-size: 0.88rem; }
+        .install-port input, .install-env input { width: 100%; padding: 8px 10px; }
+        .install-port small, .install-env small { display: block; color: var(--text-secondary); font-size: 0.85rem; }
+        .install-env small { font-family: var(--font-mono); font-size: 0.85rem; overflow-wrap: anywhere; }
         .install-port small.warn { color: var(--accent-warning); }
-        .install-progress { margin-top: 20px; }
-        .install-progress-head { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 0.85rem; }
-        .install-log { margin-top: 14px; padding: 12px; background: var(--console-bg); border-radius: var(--radius-default); font-family: var(--font-mono); font-size: 0.75rem; color: var(--console-fg); max-height: 150px; overflow-y: auto; white-space: pre-wrap; }
+        .install-progress { margin-top: 4px; }
+        .install-progress-head { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: 0.92rem; color: var(--text-secondary); }
+        #install-progress-percent { font-weight: 600; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+        .install-progress-track { height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; }
+        .install-progress-bar { width: 0%; height: 100%; background: var(--accent-primary); transition: width 0.3s ease; }
+        .install-progress-bar.indeterminate { width: 35%; transition: none; animation: install-sweep 1.4s ease-in-out infinite; }
+        @keyframes install-sweep { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+        @media (prefers-reduced-motion: reduce) { .install-progress-bar.indeterminate { animation: none; width: 100%; opacity: .5; } }
+        .install-log { margin-top: 10px; padding: 12px; background: var(--console-bg); border-radius: var(--radius-default); font-family: var(--font-mono); font-size: 0.78rem; color: var(--console-fg); max-height: 180px; overflow-y: auto; white-space: pre-wrap; }
+        .install-done { display: flex; flex-direction: column; gap: 10px; font-size: 0.95rem; }
+        .install-done[hidden] { display: none; }
+        .install-done p { margin: 0; }
+        .install-done .install-hint { margin: 0; }
+
+        /* ── Graphics card (page head button and its dialog, frontend/gpu.js) ── */
+        .apps-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+        .gpu-open { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; margin-top: 6px; position: relative; }
+        .gpu-open[hidden] { display: none; }
+        .gpu-open svg { width: 16px; height: 16px; }
+        .gpu-open.needs::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-warning); }
+        .gpu-intro { margin: 0 0 10px; font-size: 0.92rem; color: var(--text-secondary); }
+        .gpu-item { border: 1px solid var(--border-default); border-radius: var(--radius-default); padding: 12px 14px; margin-top: 8px; }
+        .gpu-item-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+        .gpu-item-head strong { font-size: 0.95rem; min-width: 0; overflow-wrap: anywhere; }
+        .gpu-state { display: inline-flex; align-items: center; gap: 7px; font-size: 0.88rem; white-space: nowrap; color: var(--text-primary); }
+        .gpu-state[data-tone="off"] { color: var(--text-secondary); }
+        .gpu-state-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); }
+        .gpu-state[data-tone="on"] .gpu-state-dot { background: var(--accent-success); }
+        .gpu-state[data-tone="warn"] .gpu-state-dot { background: var(--accent-warning); }
+        .gpu-text { margin: 6px 0 0; font-size: 0.9rem; line-height: 1.45; color: var(--text-secondary); }
+        .gpu-item-actions { margin-top: 10px; }
+        .gpu-busy { margin-top: 12px; display: grid; gap: 8px; font-size: 0.9rem; }
+        .gpu-busy-track { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+        .gpu-busy-bar { width: 35%; height: 100%; border-radius: 3px; background: var(--accent-primary); animation: gpu-slide 1.6s ease-in-out infinite; }
+        @keyframes gpu-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+        @media (prefers-reduced-motion: reduce) { .gpu-busy-bar { animation: none; width: 100%; opacity: 0.5; } }
+        .gpu-more { margin-top: 8px; }
+        .gpu-more summary { cursor: pointer; font-size: 0.88rem; color: var(--text-secondary); width: fit-content; }
+        .gpu-more summary:hover { color: var(--text-primary); }
+        .gpu-log { margin: 8px 0 0; padding: 10px; max-height: 160px; overflow: auto; background: var(--console-bg); color: var(--console-fg); border-radius: 8px; font-size: 0.78rem; white-space: pre-wrap; }
+        .gpu-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: var(--radius-default); font-size: 0.92rem; margin-bottom: 10px; }
+        .gpu-banner[data-tone="warn"] { border: 1px solid var(--accent-warning); }
+        .gpu-banner[data-tone="bad"] { border: 1px solid var(--accent-danger); }
 
         /* ── Installed app detail ── */
         .modal-content.app-detail { max-width: 720px; width: 94%; }
@@ -214,7 +268,9 @@
             .compose-grid { grid-template-columns: 1fr; }
             .store-tools input[type="search"] { max-width: none; }
             .detail-actions .btn-primary, .detail-actions .btn-secondary, .detail-actions .btn-update { flex: 1 1 auto; justify-content: center; }
-            .install-app { flex-direction: column; }
+            .apps-head { flex-direction: column; gap: 8px; }
+            .gpu-open { margin-top: 0; }
+            .install-port, .install-env { grid-template-columns: 1fr; gap: 4px; }
             .logs-modal { padding: 12px; }
             .logs-modal-header { flex-direction: column; align-items: stretch; }
             .logs-modal-header>div:last-child { width: 100%; display: grid !important; grid-template-columns: 1fr; }
@@ -295,9 +351,12 @@
 
         <main class="content-scroll" id="main-content" tabindex="-1">
             <div id="update-banner-slot"></div>
-            <header class="page-head">
-                <h1>Apps</h1>
-                <p>Programs that run on your NAS: a media server, photo backup, a password manager and more. One click to install.</p>
+            <header class="page-head apps-head">
+                <div>
+                    <h1>Apps</h1>
+                    <p>Programs that run on your NAS: a media server, photo backup, a password manager and more. One click to install.</p>
+                </div>
+                <button type="button" class="btn-quiet gpu-open" id="gpu-open" hidden><i data-lucide="cpu" aria-hidden="true"></i> Graphics card</button>
             </header>
 
             <!-- Tab Navigation -->
@@ -389,51 +448,49 @@
             <div class="modal-body">
                 <div class="install-app">
                     <div id="install-app-icon" class="app-icon"></div>
-                    <div>
-                        <h3 id="install-app-name">App</h3>
-                        <p id="install-app-version" style="display:none;"></p>
-                        <p id="install-app-desc"></p>
+                    <p id="install-app-desc"></p>
+                </div>
+
+                <div id="install-form">
+                    <div id="install-ask" class="install-ask"></div>
+
+                    <div id="install-nopool" class="install-nopool" hidden>
+                        <span>Apps need a pool to keep their files.</span>
+                        <a class="btn-primary" href="storage.html">Set up storage</a>
                     </div>
+
+                    <details id="install-advanced" class="install-advanced" hidden>
+                        <summary>Advanced</summary>
+                        <div class="install-advanced-body">
+                            <p id="install-where" class="install-where"></p>
+                            <div id="install-folders" class="install-folders"></div>
+                            <div id="install-port-fields" class="install-port-fields"></div>
+                            <div id="install-env-fields" class="install-env-fields"></div>
+                        </div>
+                    </details>
                 </div>
-
-                <div id="install-uses" class="install-uses" hidden></div>
-
-                <div class="setting-group install-files">
-                    <label class="setting-label" for="install-pool-select">Where it keeps its files</label>
-                    <select id="install-pool-select" style="width: 100%; padding: 10px;"></select>
-                    <div id="install-folders" class="install-folders"></div>
-                </div>
-
-                <details id="install-ports" class="install-advanced" hidden>
-                    <summary>Advanced: ports</summary>
-                    <p class="install-hint">The port is the number after the address, like :8096. Change it if another program already uses it.</p>
-                    <div id="install-port-fields" class="install-port-fields"></div>
-                </details>
-
-                <p id="install-env-note" class="install-hint" style="margin-top: 16px; display: none;">Passwords the app needs inside were created for you and stay with the app.</p>
-                <details id="install-env-fields-group" class="install-advanced" style="display: none;">
-                    <summary>Advanced: app settings</summary>
-                    <p class="install-hint" style="margin-bottom: 8px;">Values the app reads when it starts. The defaults work for most homes.</p>
-                    <div id="install-env-fields" style="display: flex; flex-direction: column; gap: 10px;"></div>
-                </details>
 
                 <div id="install-progress-container" class="install-progress" style="display: none;">
                     <div class="install-progress-head">
-                        <span id="install-progress-status" style="color: var(--text-secondary);">Installing…</span>
-                        <span id="install-progress-percent" style="font-weight: 600; color: var(--text-primary);">0%</span>
+                        <span id="install-progress-status">Installing…</span>
+                        <span id="install-progress-percent"></span>
                     </div>
-                    <div class="progress-track" style="height: 8px; background: var(--track); border-radius: 4px; overflow: hidden;">
-                        <div id="install-progress-bar" class="progress-bar"
-                            style="width: 0%; height: 100%; background: var(--accent-primary); transition: width 0.3s ease;"></div>
+                    <div class="install-progress-track">
+                        <div id="install-progress-bar" class="install-progress-bar"></div>
                     </div>
-                    <div id="install-log-container" class="install-log">
-                        <div id="install-log-content"></div>
-                    </div>
+                    <details class="install-advanced install-log-details">
+                        <summary>Details</summary>
+                        <div id="install-log-container" class="install-log">
+                            <div id="install-log-content"></div>
+                        </div>
+                    </details>
                 </div>
+
+                <div id="install-done" class="install-done" hidden></div>
             </div>
 
             <div class="modal-actions">
-                <button class="btn-secondary close-modal-btn" type="button">Cancel</button>
+                <button class="btn-quiet close-modal-btn" type="button">Cancel</button>
                 <button id="confirm-install-btn" class="btn-primary" type="button">Install</button>
             </div>
         </div>
@@ -491,6 +548,7 @@
     <script src="password-toggle.js"></script>
     <script src="fields.js"></script>
     <script src="apps.js"></script>
+    <script src="gpu.js"></script>
 </body>
 
 </html>

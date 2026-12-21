@@ -41,7 +41,7 @@
         const steps = [
             { done: own.length > 0, title: 'Storage for your files', text: 'Combine one or more disks into a pool.', link: 'storage.html', action: 'Create a pool' },
             { done: sharesList.length > 0, title: 'A shared folder', text: 'Open it from your computers and phones.', link: 'storage.html#shares', action: 'Share a folder' },
-            { done: (hub?.people || []).length > 0, title: 'People who use it', text: 'Everyone gets their own name, password and folder.', link: 'storage.html#users', action: 'Add people' },
+            { done: (hub?.people || []).length > 0, title: 'People who use it', text: 'Everyone gets their own name, password and folder.', link: 'users.html', action: 'Add people' },
             { done: !!hub?.enabled, title: 'The AlvaOS Hub', text: 'Files, photos, calendar and more for everyone, also on the phone.', link: 'files.html', action: 'Turn on the Hub' },
             { done: !!(pb.enabled && (pb.sources || []).length), title: 'Automatic restore points', text: 'Get back files you deleted or changed by mistake.', link: 'backup.html', action: 'Turn on restore points' },
             { done: protectedPool, title: 'Protection against a failing disk', text: 'With a second disk, every file is kept twice.', link: own.length ? `storage.html#pool=${encodeURIComponent(own[0].id)}` : 'storage.html', action: 'Add a disk' },

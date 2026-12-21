@@ -216,8 +216,9 @@ function renderPools() {
         return;
     }
     showPoolsView();
-    displayPools(storagePoolsCache);
+    displayPools(storagePoolsCache.filter((p) => !p.is_system_pool));
     renderAvailableDisks();
+    renderSystemPools(storagePoolsCache.filter((p) => p.is_system_pool));
 }
 
 function openPool(poolId) {
@@ -260,13 +261,45 @@ function renderAvailableDisks() {
         ${empty.map((disk) => `
             <div class="disk-row">
                 <div class="disk-row-icon">${icon('hard-drive')}</div>
-                <div class="disk-row-name">${escapeHtml(diskTitle(disk))}</div>
-                <div class="disk-row-meta">${escapeHtml(diskMeta(disk))}</div>
+                <div class="disk-row-name">${diskHealthDot(disk)}${escapeHtml(diskTitle(disk))}</div>
                 <div class="disk-row-actions">
                     ${targets.length ? `<button type="button" class="btn-secondary" onclick="addDiskToPool('${jsArg(disk.name)}')">${targets.length === 1 ? `Add to “${escapeHtml(targets[0].name)}”` : 'Add to a pool'}</button>` : ''}
                     <button type="button" class="btn-quiet" onclick="createPoolWithDisk('${jsArg(disk.name)}')">Use for a new pool</button>
                 </div>
             </div>`).join('')}`;
+}
+
+// The disk AlvaOS runs from: last, small and quiet. Your files never go there.
+function renderSystemPools(pools) {
+    const box = document.getElementById('pools-system');
+    if (!box) return;
+    if (!pools.length) {
+        box.innerHTML = '';
+        return;
+    }
+    box.innerHTML = `
+        <h2 class="section-heading" style="margin: 28px 0 12px;">System</h2>
+        ${pools.map((pool) => {
+            const state = poolState(pool);
+            const usage = usageSummary(pool);
+            const members = poolMembers(pool).filter((m) => !m.missing);
+            const disks = members.map((m) => diskForMember(m)).filter(Boolean);
+            const what = disks.map((d) => diskModel(d)).join(', ');
+            const replace = state.needsReplace && poolProtection(pool).failures > 0;
+            return `
+            <div class="system-row${state.tone ? ` ${state.tone}` : ''}" role="link" tabindex="0" onclick="openPool('${jsArg(pool.id)}')"
+                onkeydown="if (event.key === 'Enter' && event.target === this) this.click()">
+                <span class="disk-row-icon">${icon('server')}</span>
+                <div class="system-row-text">
+                    <div class="system-row-name">${members.length > 1 ? 'System disks' : 'System disk'} <span class="pill">Runs AlvaOS</span></div>
+                    <div class="system-row-line">${state.line
+                        ? `<span class="${state.line.tone}">${escapeHtml(state.line.text)}</span>`
+                        : `AlvaOS starts and runs from ${members.length > 1 ? 'these disks' : 'this disk'}. Your files are kept on your pools.`}</div>
+                    <div class="system-row-line">${escapeHtml([what, usage.percent !== null ? `${usage.used} of ${usage.total} used` : ''].filter(Boolean).join(' · '))}</div>
+                </div>
+                ${replace ? `<button type="button" class="btn-primary" onclick="event.stopPropagation(); showExpandPoolDialog('${jsArg(pool.id)}', '${jsArg(pool.name)}')">Replace mirror disk</button>` : ''}
+            </div>`;
+        }).join('')}`;
 }
 
 function renderPoolCard(pool) {
@@ -346,7 +379,7 @@ function renderPoolDetail(pool) {
     return `
         <button type="button" class="pool-back" onclick="showStorageTab('pools')">← All pools</button>
         <div class="pool-detail-head">
-            <h2>${escapeHtml(pool.name)}</h2>
+            <h2>${escapeHtml(system ? 'System disk' : pool.name)}</h2>
             ${state.pill}
             <div class="pool-actions">${headActions.join('')}</div>
         </div>
@@ -361,16 +394,16 @@ function renderPoolDetail(pool) {
                 <div><div class="k">Free</div><div class="v">${escapeHtml(usage.free || '–')}</div></div>
                 <div><div class="k">Size</div><div class="v">${escapeHtml(usage.total)}</div></div>
             </div>
-            <div class="pool-line" style="margin-top: 14px;">${icon('shield-check')}<span>${escapeHtml(protection.text)}${protection.failures === 0 && !system ? ' Add a second disk to mirror it.' : ''}</span></div>
+            <div class="pool-line" style="margin-top: 14px;">${icon(system ? 'server' : 'shield-check')}<span>${escapeHtml(system ? 'AlvaOS starts and runs from this disk. Your files are kept on your pools.' : protection.text)}</span></div>
             ${system ? '' : renderPoolOffers(pool, running)}
         </section>
-
-        ${system || typeof renderPoolSpace !== 'function' ? '' : `<section class="pool-section" id="pool-space" data-pool="${escapeHtml(pool.id)}">${renderPoolSpace(pool.id)}</section>`}
 
         <section class="pool-section">
             <h3>Disks <span style="font-weight: 400; color: var(--text-secondary);">· ${poolMembers(pool).length}</span></h3>
             ${poolMembers(pool).map((m) => renderMemberRow(pool, m, running)).join('')}
         </section>
+
+        ${system || typeof renderPoolSpace !== 'function' ? '' : `<section class="pool-section" id="pool-space" data-pool="${escapeHtml(pool.id)}">${renderPoolSpace(pool.id)}</section>`}
 
         ${system ? '' : `
         <section class="pool-section" id="pool-folders" data-pool="${escapeHtml(pool.id)}">${renderPoolFolders(pool.id)}</section>`}
@@ -513,7 +546,7 @@ function renderActivitySection(pool, act) {
         rows.push(progressRow('Checking data', scrub.percent, scrub.time_left ? `About ${scrub.time_left} left.` : 'Every file is read and compared with its checksum.')
             + `<div class="pool-actions" style="margin-top: 8px;"><button type="button" class="btn-secondary btn-quiet" onclick="cancelScrub('${id}')">Stop check</button></div>`);
     } else if (scrub.state === 'never') {
-        rows.push(`<div class="pool-line">${icon('info')}<span>The data has not been checked yet. A check reads every file and repairs damaged copies from the good one if the pool is protected.</span></div>`);
+        rows.push(`<div class="pool-line">${icon('info')}<span>The data has not been checked yet.</span></div>`);
     } else if (scrub.state) {
         const found = scrub.errors ? `${scrub.errors} problem(s) found${scrub.uncorrectable ? `, ${scrub.uncorrectable} could not be repaired. Restore the affected files from a backup.` : ', all repaired.'}` : 'no problems found.';
         const tone = scrub.uncorrectable ? 'bad' : scrub.errors ? 'warn' : '';
@@ -523,10 +556,11 @@ function renderActivitySection(pool, act) {
     if (!Object.keys(act).length) {
         rows.push(`<div class="pool-line">${icon('info')}<span>Health checks are shown once the pool is mounted.</span></div>`);
     }
-    if (scrub.state !== 'running') {
-        rows.push(`<div><button type="button" class="btn-secondary" onclick="startScrub('${id}')" ${isJobRunning(act) ? 'disabled title="Wait until the current job is done"' : ''}>${icon('shield-check')} Check data now</button></div>`);
-    }
-    rows.push(renderHealthSchedule());
+    const auto = healthSettings.scrub === 'off' ? 'Automatic checks are off.' : `Checked automatically every ${healthSettings.scrub === 'weekly' ? 'week' : 'month'}.`;
+    rows.push(`<div class="pool-line">${icon('clock-3')}<span>${escapeHtml(auto)}</span></div>`);
+    rows.push(`<div class="pool-actions">
+        ${scrub.state !== 'running' ? `<button type="button" class="btn-secondary" onclick="startScrub('${id}')" ${isJobRunning(act) ? 'disabled title="Wait until the current job is done"' : ''}>Check data now</button>` : ''}
+        <button type="button" class="btn-quiet" onclick="showHealthScheduleDialog()">Automatic checks…</button></div>`);
     return `<section class="pool-section"><h3>Health checks</h3>${rows.join('<div style="height: 12px;"></div>')}</section>`;
 }
 
@@ -542,38 +576,34 @@ async function loadHealthSettings() {
     }
 }
 
-function renderHealthSchedule() {
-    const hour = Number(healthSettings.start_hour ?? 3);
-    const when = `${String(hour).padStart(2, '0')}:00`;
-    const options = [
-        ['monthly', 'Monthly (recommended)'],
-        ['weekly', 'Weekly'],
-        ['off', 'Off'],
-    ].map(([value, label]) => `<option value="${value}"${healthSettings.scrub === value ? ' selected' : ''}>${label}</option>`).join('');
-    const hint = healthSettings.scrub === 'off'
-        ? 'Damaged data is only found when a file is read. Turn this on unless you check by hand.'
-        : `Starts at night around ${when}, one pool at a time, never while a disk is being replaced.`;
-    const smartOptions = [
-        ['standard', 'Quick weekly, full monthly (recommended)'],
-        ['short', 'Quick weekly only'],
-        ['off', 'Off'],
-    ].map(([value, label]) => `<option value="${value}"${(healthSettings.smart || 'standard') === value ? ' selected' : ''}>${label}</option>`).join('');
-    const smartHint = (healthSettings.smart || 'standard') === 'off'
-        ? 'Disks only report problems when they are already failing. Turn this on unless you test by hand.'
-        : (healthSettings.smart === 'short'
-            ? 'A quick test (about two minutes) every week at night. A full test reads the whole disk and finds more.'
-            : 'The disks test themselves at night and stay usable. A full test reads the whole disk (hours), one disk per night.');
-    return `
-        <div class="health-schedule">
-            <label for="health-scrub">Check data automatically (all pools)</label>
-            <select id="health-scrub" class="select-input" onchange="saveHealthSchedule({ scrub: this.value })">${options}</select>
-        </div>
-        <div class="pool-line" style="font-size: 0.8rem; margin-top: 6px;">${escapeHtml(hint)}</div>
-        <div class="health-schedule" style="margin-top: 12px;">
-            <label for="health-smart">Test disks automatically (all disks)</label>
-            <select id="health-smart" class="select-input" onchange="saveHealthSchedule({ smart: this.value })">${smartOptions}</select>
-        </div>
-        <div class="pool-line" style="font-size: 0.8rem; margin-top: 6px;">${escapeHtml(smartHint)}</div>`;
+// How often data is checked and disks test themselves (all pools, all disks).
+function showHealthScheduleDialog() {
+    const option = (value, label, current) => `<option value="${value}"${current === value ? ' selected' : ''}>${label}</option>`;
+    const scrub = healthSettings.scrub || 'monthly';
+    const smart = healthSettings.smart || 'standard';
+    const hour = `${String(Number(healthSettings.start_hour ?? 3)).padStart(2, '0')}:00`;
+    const dlg = openDialog({
+        title: 'Automatic checks',
+        size: 'narrow',
+        form: true,
+        body: `
+            <p class="field-hint" style="margin: 0 0 14px; font-size: 0.9rem;">They run at night around ${escapeHtml(hour)}. Everything stays usable.</p>
+            <label class="form-field"><span class="field-label">Check the data on every pool</span>
+                <select id="health-scrub">${option('monthly', 'Every month (recommended)', scrub)}${option('weekly', 'Every week', scrub)}${option('off', 'Off', scrub)}</select></label>
+            <label class="form-field"><span class="field-label">Let every disk test itself</span>
+                <select id="health-smart">${option('standard', 'Quick every week, full every month (recommended)', smart)}${option('short', 'Quick every week', smart)}${option('off', 'Off', smart)}</select></label>`,
+        actions: `
+            <button type="button" class="btn-secondary" data-close>Cancel</button>
+            <button type="submit" class="btn-primary">Save</button>`,
+    });
+    dlg.form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const change = {};
+        if (dlg.$('#health-scrub').value !== scrub) change.scrub = dlg.$('#health-scrub').value;
+        if (dlg.$('#health-smart').value !== smart) change.smart = dlg.$('#health-smart').value;
+        dlg.close();
+        if (Object.keys(change).length) await saveHealthSchedule(change);
+    });
 }
 
 async function saveHealthSchedule(change) {
@@ -586,11 +616,7 @@ async function saveHealthSchedule(change) {
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || 'The setting was not saved.');
         healthSettings = result.settings || healthSettings;
-        if ('scrub' in change) {
-            showSuccess(change.scrub === 'off' ? 'Automatic data checks are off.' : `Data is now checked ${change.scrub === 'weekly' ? 'every week' : 'every month'}.`);
-        } else {
-            showSuccess(change.smart === 'off' ? 'Automatic disk tests are off.' : 'Disk tests saved.');
-        }
+        showSuccess('Automatic checks saved.');
     } catch (error) {
         showError(error.message);
     }
@@ -623,18 +649,15 @@ function renderMemberRow(pool, member, running) {
     const errors = memberErrors(pool, member);
     const failing = disk.smart_status === 'failed' || errors > 0;
     const pills = [
-        disk.smart_status === 'healthy' ? '<span class="pill ok">Healthy</span>' : disk.smart_status === 'failed' ? '<span class="pill bad">Failing</span>' : '',
+        disk.smart_status === 'failed' ? '<span class="pill bad">Failing</span>' : '',
         errors ? `<span class="pill warn">${plural(errors, 'I/O error')}</span>` : ''
     ].join('');
-    const meta = [disk.temp !== null && disk.temp !== undefined && disk.temp !== '' ? `${disk.temp} °C` : '', selfTestText(disk)].filter(Boolean).join(' · ');
+    // One line per disk: health dot, name, and "Health details" for the rest.
     return `
-        <div class="member-row">
-            <div>
-                <div class="disk-row-name">${escapeHtml(memberName(member))}</div>
-                ${meta ? `<div class="disk-row-meta">${escapeHtml(meta)}</div>` : ''}
-            </div>
-            <div class="member-status">${pills}</div>
-            <div class="disk-row-actions">
+        <div class="member-row compact">
+            <div class="disk-row-name">${diskHealthDot(disk)}${escapeHtml(memberName(member))}</div>
+            <div class="member-status">
+                ${pills}
                 ${system || !failing ? '' : `<button type="button" class="btn-primary" onclick="showReplaceDiskDialog('${id}', ${Number(member.devid)})" ${running ? 'disabled' : ''}>Replace</button>`}
                 ${disk.name ? `<button type="button" class="btn-quiet" onclick="viewDiskDetails('${jsArg(disk.name)}')">Health details</button>` : ''}
             </div>
@@ -729,7 +752,7 @@ async function showReplaceDiskDialog(poolId, devid) {
         targets.innerHTML = fits.map((d, i) => `
             <label class="choice">
                 <input type="radio" name="replace-target" value="${escapeHtml(d.path)}" ${i === 0 ? 'checked' : ''}>
-                <div><strong>${escapeHtml(diskTitle(d))}</strong><span>${escapeHtml(diskMeta(d, { full: true }))}</span></div>
+                <div class="disk-choice">${diskHealthDot(d)}<strong>${escapeHtml(diskTitle(d))}</strong></div>
             </label>`).join('') || '<div class="pool-line warn">No empty disk is large enough. Connect a disk at least as large as the one you replace.</div>';
         hint.textContent = tooSmall ? `${tooSmall} empty disk(s) are smaller than the disk being replaced and are not listed.` : '';
         okBtn.disabled = !fits.length;

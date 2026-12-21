@@ -1,11 +1,13 @@
-// Backup › Your files › Backup disk: a second copy of the restore points on a USB
-// disk (backend/backup_copy.py). The disk is a pool made in Storage; here it
-// is chosen, copied to and safely removed.
+// Backup › Your files › Settings › USB backup disk: a second copy of the restore
+// points on a USB disk (backend/backup_copy.py). The disk is a pool made in
+// Storage; here it is chosen, copied to and safely removed, in a dialog. The
+// page itself shows one line about it (backup.js reads window.backupDisk).
 (function () {
-    const $ = (id) => document.getElementById(id);
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     let state = null;
     let polling = 0;
+    let newDisks = [];
+    let dlg = null;
 
     async function api(path, options = {}) {
         const res = await backupApi(path, options);
@@ -15,18 +17,11 @@
     }
 
     function when(iso) {
-        const d = new Date(iso);
-        return Number.isNaN(d.getTime()) ? '' : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-    }
-
-    function pill(text, kind) {
-        $('copy-pill').innerHTML = text ? `<span class="pill ${kind || ''}">${esc(text)}</span>` : '';
+        return iso ? backupFormatDate(iso) : '';
     }
 
     // An empty disk (usually a USB disk just plugged in) can become the backup
     // disk in one step: a pool of its own, then chosen here.
-    let newDisks = [];
-
     async function findNewDisks() {
         try {
             const data = await api('/storage/disks');
@@ -36,32 +31,47 @@
         }
     }
 
+    function diskName(d) {
+        return d.model && d.model !== 'Unknown' ? d.model : (d.is_removable ? 'USB disk' : 'Disk');
+    }
+
     function diskLabel(d) {
-        const name = d.model && d.model !== 'Unknown' ? d.model : (d.is_removable ? 'USB disk' : 'Disk');
-        const serial = d.serial && d.serial !== 'Unknown' ? ` \u00b7 ${d.serial}` : '';
-        const size = d.size_bytes ? window.alvaosFormatBytes(d.size_bytes) : (d.size || '');
-        return `${name}${serial} \u00b7 ${size}${d.is_removable ? ' \u00b7 USB' : ''}`;
+        const size = d.size_bytes ? window.alvaosFormatBytes(d.size_bytes) : '';
+        return [diskName(d), size].filter(Boolean).join(' \u00b7 ');
+    }
+
+    // One short line for the page and the settings dialog.
+    function summary() {
+        if (!state) return { on: false, text: 'Checking\u2026' };
+        if (!state.enabled) return { on: false, text: 'Not set up' };
+        let text;
+        if (state.running) text = 'Copying\u2026';
+        else if (state.ejected) text = 'Safe to unplug';
+        else if (state.connected) text = state.last_error ? 'Last copy failed' : 'Up to date';
+        else if (state.stale) text = 'Not connected for a week';
+        else text = state.last_copy_at ? `Not connected \u00b7 last copy ${backupWhen(state.last_copy_at)}` : 'Not connected yet';
+        const tone = state.last_error && !state.running ? 'bad' : (state.stale && !state.connected ? 'warn' : '');
+        return { on: true, text, tone, name: state.pool_name };
     }
 
     async function useNewDisk(path) {
         const disk = newDisks.find((d) => d.path === path);
         if (!disk) return;
-        const ok = await window.showConfirm('Erase this disk?\nEverything on it is permanently erased. It then keeps a copy of your restore points.',
+        const ok = await window.showConfirm('Erase this disk?\nEverything on it is erased. It then keeps a copy of your restore points.',
             {
                 danger: true,
                 confirmLabel: 'Erase and use disk',
                 requireText: 'ERASE',
                 details: [
-                    { label: 'Disk', value: disk.model && disk.model !== 'Unknown' ? disk.model : (disk.is_removable ? 'USB disk' : 'Disk') },
-                    { label: 'Serial', value: disk.serial && disk.serial !== 'Unknown' ? disk.serial : '-' },
-                    { label: 'Size', value: disk.size_bytes ? window.alvaosFormatBytes(disk.size_bytes) : (disk.size || '-') },
+                    { label: 'Disk', value: diskName(disk) },
+                    { label: 'Size', value: disk.size_bytes ? window.alvaosFormatBytes(disk.size_bytes) : '-' },
                 ],
             });
         if (!ok) return;
         const taken = new Set((state.choices || []).map((c) => String(c.name)));
         let name = 'backup';
         for (let n = 2; taken.has(name); n += 1) name = `backup-${n}`;
-        const button = $('copy-new');
+        const button = dlg && dlg.$('#copy-new');
         if (button) { button.disabled = true; button.textContent = 'Setting up the disk\u2026'; }
         await act(async () => {
             const pool = await api('/storage/pools', { method: 'POST', json: { name, devices: [path], raid_level: 'single' } });
@@ -71,53 +81,87 @@
         }, 'The disk is your backup disk now. The first copy has started.');
     }
 
-    function render() {
-        const body = $('copy-body');
+    function bodyHtml() {
+        if (!state) return '<div class="flow-loading">Loading&hellip;</div>';
         if (!state.enabled) {
-            pill('Not in use', '');
             const usable = (state.choices || []).filter((c) => c.usable);
-            body.innerHTML = `
-                <p class="metric-sub card-help">Keep a second copy of your restore points on a USB disk, so a broken NAS, a fire or a thief does not take everything. Plug the disk in now and then; AlvaOS copies what is new on its own.</p>
-                ${usable.length ? `
-                    <div class="copy-choose">
-                        <select id="copy-pool" class="select-input" aria-label="Backup disk">
-                            ${usable.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}${c.connected ? '' : ' (not connected)'}</option>`).join('')}
-                        </select>
-                        <button type="button" class="btn-secondary" id="copy-on">Use as backup disk</button>
-                    </div>
-                    <p class="metric-sub">Everything already on that disk stays; the copies go into a hidden folder.</p>`
-                : ''}
-                ${newDisks.length ? `
-                    <div class="copy-choose">
-                        <select id="copy-disk" class="select-input" aria-label="New disk">
-                            ${newDisks.map((d) => `<option value="${esc(d.path)}">${esc(diskLabel(d))}</option>`).join('')}
-                        </select>
-                        <button type="button" class="btn-secondary" id="copy-new">Use this disk&hellip;</button>
-                    </div>
-                    <p class="metric-sub">${usable.length ? 'Or a new, empty disk: it' : 'A new, empty disk was found. It'} is erased first, then keeps a copy of your restore points.</p>`
-                : (usable.length ? '' : '<div class="kit-replace"><div><strong>Connect a USB disk</strong><span>Then press Look again. The disk is erased first, then keeps a copy of your restore points.</span></div><button type="button" class="btn-secondary" id="copy-look">Look again</button></div>')}`;
-            $('copy-new')?.addEventListener('click', () => useNewDisk($('copy-disk').value));
-            $('copy-look')?.addEventListener('click', () => load());
-            $('copy-on')?.addEventListener('click', () => act(() => api('/backup/copy', { method: 'POST', json: { pool_id: $('copy-pool').value } }), 'The backup disk is set. Copying starts when it is connected.'));
-            return;
+            const parts = ['<p class="flow-lead">Keep a second copy on a USB disk. Plug it in now and then; AlvaOS copies what is new.</p>'];
+            if (usable.length) {
+                parts.push(`
+                    <div class="bk-field">
+                        <label class="setting-label" for="copy-pool">Use a disk you already have</label>
+                        <div class="bk-line">
+                            <select id="copy-pool" class="select-input">
+                                ${usable.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}${c.connected ? '' : ' (not connected)'}</option>`).join('')}
+                            </select>
+                            <button type="button" class="btn-secondary" id="copy-on">Use this disk</button>
+                        </div>
+                        <p class="bk-hint">What is on it stays.</p>
+                    </div>`);
+            }
+            if (newDisks.length) {
+                parts.push(`
+                    <div class="bk-field">
+                        <label class="setting-label" for="copy-disk">${usable.length ? 'Or use an empty disk' : 'Use this disk'}</label>
+                        <div class="bk-line">
+                            <select id="copy-disk" class="select-input">
+                                ${newDisks.map((d) => `<option value="${esc(d.path)}">${esc(diskLabel(d))}</option>`).join('')}
+                            </select>
+                            <button type="button" class="btn-secondary" id="copy-new">Erase and use&hellip;</button>
+                        </div>
+                        <p class="bk-hint">It is erased first.</p>
+                    </div>`);
+            }
+            if (!usable.length && !newDisks.length) {
+                parts.push(`
+                    <div class="bk-row">
+                        <div class="bk-row-text"><strong>Connect a USB disk</strong><span>Then look again.</span></div>
+                        <button type="button" class="btn-secondary" id="copy-look">Look again</button>
+                    </div>`);
+            }
+            return parts.join('');
         }
-        const stale = state.stale;
-        pill(state.running ? 'Copying\u2026' : state.ejected ? 'Safe to unplug' : state.connected ? (state.last_error ? 'Last copy failed' : 'Connected') : stale ? 'Not connected for a week' : 'Not connected',
-            state.running ? '' : state.ejected ? 'ok' : state.last_error ? 'bad' : stale ? 'warn' : state.connected ? 'ok' : '');
-        body.innerHTML = `
-            <p class="metric-sub card-help">"${esc(state.pool_name)}" keeps a second copy of your restore points. ${state.ejected ? 'It was safely removed and can be unplugged now.' : state.connected ? 'It is connected; new restore points are copied on their own.' : 'Connect it now and then; copying starts on its own.'}</p>
-            <div class="copy-facts">
-                <div><span>Last copy</span><strong>${state.last_copy_at ? esc(when(state.last_copy_at)) : 'Not yet'}</strong></div>
-                ${state.last_error && !state.running ? `<div class="copy-error">${esc(state.last_error)}</div>` : ''}
-            </div>
-            <div class="copy-actions">
+        const s = summary();
+        return `
+            <dl class="bk-facts">
+                <dt>Disk</dt><dd>${esc(state.pool_name)}</dd>
+                <dt>State</dt><dd>${esc(s.text)}</dd>
+                <dt>Last copy</dt><dd>${state.last_copy_at ? esc(when(state.last_copy_at)) : 'Not yet'}</dd>
+            </dl>
+            ${state.last_error && !state.running ? `<p class="status-note bad" style="margin:0 0 12px">${esc(state.last_error)}</p>` : ''}
+            <div class="bk-line">
                 ${state.connected && !state.running ? '<button type="button" class="btn-secondary" id="copy-run">Copy now</button>' : ''}
                 ${state.mounted && !state.running ? '<button type="button" class="btn-secondary" id="copy-eject">Safely remove</button>' : ''}
-                <button type="button" class="btn-secondary btn-quiet" id="copy-off">Stop using it</button>
             </div>`;
-        $('copy-run')?.addEventListener('click', () => act(async () => { await api('/backup/copy/run', { method: 'POST', json: {} }); watch(); }, 'Copying to the backup disk. This can take a while the first time.'));
-        $('copy-eject')?.addEventListener('click', () => act(async () => { const r = await api('/backup/copy/eject', { method: 'POST', json: {} }); backupNotify(r.message, 'success'); }, ''));
-        $('copy-off')?.addEventListener('click', () => act(() => api('/backup/copy', { method: 'POST', json: { enabled: false } }), 'The backup disk is no longer used. Its copies stay on it.'));
+    }
+
+    function actionsHtml() {
+        const off = state && state.enabled ? '<button type="button" class="bk-danger-link" id="copy-off">Stop using it</button>' : '';
+        return `${off}<button type="button" class="btn-secondary" data-close>Close</button>`;
+    }
+
+    function renderDialog() {
+        if (!dlg || dlg.closed) return;
+        const hadFocus = dlg.dialog.contains(document.activeElement);
+        dlg.body.innerHTML = bodyHtml();
+        dlg.$('.modal-actions').innerHTML = actionsHtml();
+        if (hadFocus || !dlg.dialog.contains(document.activeElement)) (dlg.$('.modal-body select, .modal-body button, .modal-actions button') || dlg.$('.modal-close-x')).focus();
+        dlg.$('#copy-new')?.addEventListener('click', () => useNewDisk(dlg.$('#copy-disk').value));
+        dlg.$('#copy-look')?.addEventListener('click', () => load());
+        dlg.$('#copy-on')?.addEventListener('click', () => act(() => api('/backup/copy', { method: 'POST', json: { pool_id: dlg.$('#copy-pool').value } }), 'The backup disk is set. Copying starts when it is connected.'));
+        dlg.$('#copy-run')?.addEventListener('click', () => act(async () => { await api('/backup/copy/run', { method: 'POST', json: {} }); watch(); }, 'Copying to the backup disk.'));
+        dlg.$('#copy-eject')?.addEventListener('click', () => act(async () => { const r = await api('/backup/copy/eject', { method: 'POST', json: {} }); backupNotify(r.message || 'Safe to unplug', 'success'); }, ''));
+        dlg.$('#copy-off')?.addEventListener('click', async () => {
+            const ok = await window.showConfirm('Stop using this disk?\nIts copies stay on it.', { confirmLabel: 'Stop using it' });
+            if (ok) act(() => api('/backup/copy', { method: 'POST', json: { enabled: false } }), 'The backup disk is no longer used.');
+        });
+    }
+
+    function open() {
+        if (dlg && !dlg.closed) return;
+        dlg = openDialog({ title: 'USB backup disk', className: 'bk-settings', body: bodyHtml(), actions: actionsHtml(), onClose: () => { dlg = null; } });
+        renderDialog();
+        load();
     }
 
     async function act(work, message) {
@@ -143,17 +187,18 @@
     }
 
     async function load() {
-        if (!$('copy-body')) return;
         try {
             state = await api('/backup/copy');
             if (!state.enabled) await findNewDisks();
         } catch (e) {
-            $('copy-body').innerHTML = `<div class="metric-sub">${esc(e.message)}</div>`;
-            return;
+            state = null;
         }
-        render();
-        if (state.running && !polling) watch();   // a copy started by itself or in another tab
+        renderDialog();
+        if (window.onBackupDiskChange) window.onBackupDiskChange();
+        if (state && state.running && !polling) watch();   // a copy started by itself or in another tab
     }
+
+    window.backupDisk = { load, open, summary, get state() { return state; } };
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', load);
     else load();

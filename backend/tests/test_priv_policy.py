@@ -846,3 +846,10 @@ def test_compose_include_and_top_level_secrets_are_denied():
     for extra in ({'include': ['/root/evil.yml']}, {'secrets': {'shadow': {'file': '/etc/shadow'}}}):
         with pytest.raises(p.PolicyError):
             p.check_compose(yaml.safe_dump({**base, **extra}).encode())
+
+
+def test_apt_purge_only_the_leftovers_of_a_refused_nvidia_install():
+    allowed('/usr/bin/apt-get', '-y', 'purge', 'nvidia-legacy-check', 'glx-alternative-nvidia', 'nvidia-support')
+    denied('/usr/bin/apt-get', '-y', 'purge', 'openssh-server')
+    denied('/usr/bin/apt-get', '-y', 'purge', 'alvaos-system')
+    denied('/usr/bin/apt-get', '-y', 'purge')

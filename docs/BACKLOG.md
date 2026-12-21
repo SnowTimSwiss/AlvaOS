@@ -15,6 +15,23 @@ How to add an entry:
 
 ---
 
+## UX pass 2 after the first test on real hardware (2026-12-21)
+
+Feedback on 1.0.0-rc1: built for people who know what they are doing, not for normal people. Too much small text, too many hints and controls at once.
+
+- **Calmer**: the dashboard shows the state and one action per empty card; the longer lines are gone. Settings has less text; "Power & hardware" is now "Power".
+- **First setup** asks less and says less; the shared folder is a Yes / Not now question.
+- **Installer**: faster (one apt run for everything with the boot loader, no fsync while installing, no second initramfs build) and the progress bar moves with the real download and install. The last screen says what to open, and the NAS also answers as `alvaos.local` (avahi).
+- **Users** has its own page (`users.html`, out of Storage).
+- **Create pool** asks only which disks (name and layout under "Advanced"); **Add share** asks name and who (the rest under "More options"); **app install** asks only what the app needs, with plain names for the fields (`label` in `apps/catalog.json`).
+- **Graphics cards** moved from Settings to Apps. Old NVIDIA cards (Kepler and older) are reported as not supported instead of an install that fails; "Repair" clears the half-installed packages of such an attempt.
+- **Long tasks** (app install and update, driver, updates, data check) show their progress in the top bar (`jobs.py`, `api_jobs.py`). An update that stopped without an error is shown as failed after a while.
+- **Restore** asks what, from when, then how. **Buddy** setup is a short wizard after pairing; the same settings stay reachable on each buddy.
+- **Admin password** change asks for the 2FA code, sets root, Samba and the stored password together and puts things back if a step fails. A 2FA code works once.
+- **Terminal as administrator** (root) in Settings › Command line, after the password (and code) again; see `ADMIN-TERMINAL.md`.
+- **Hub sign-in** now says what went wrong (app off for you, sign-in not kept by the browser, NAS could not save it). The root cause of the reported sign-in loop was **not** found.
+- **Note for next time**: not tried on real hardware: the new installer, the root terminal, and the progress of a real update or driver install. If the sign-in loop shows again, note the message it now shows.
+
 ## 1.0 release candidate: design refresh and a safer first setup (2026-12-19)
 
 - **Version** `v1.0.0-rc1` (package `1.0.0~rc1`, updates read `1.0.0rc1`; both newer than `beta-v0.8.1`).

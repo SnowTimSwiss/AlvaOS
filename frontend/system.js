@@ -1146,10 +1146,12 @@ function renderClock() {
 const TAB_ALIASES = {
     network: 'general', time: 'general',
     alerts: 'notifications', link: 'remote',
-    graphics: 'power', logs: 'diagnostics', ssh: 'terminal',
+    hardware: 'power', logs: 'diagnostics', ssh: 'terminal',
 };
 // Where to scroll inside a section when the old address pointed at a part of it.
-const TAB_ANCHORS = { graphics: 'graphics-group' };
+const TAB_ANCHORS = {};
+// Sections that moved to another page: graphics cards are on the Apps page now.
+const MOVED = { graphics: 'apps.html#graphics', gpu: 'apps.html#graphics' };
 
 function setupTabs() {
     const tabBtns = Array.from(document.querySelectorAll('.tab-btn[data-tab]'));
@@ -1177,6 +1179,7 @@ function setupTabs() {
 
     const fromHash = () => {
         const raw = window.location.hash.slice(1);
+        if (MOVED[raw]) { window.location.replace(MOVED[raw]); return; }
         const name = TAB_ALIASES[raw] || raw;
         if (!show(name)) return;
         const anchor = TAB_ANCHORS[raw];

@@ -30,8 +30,8 @@
         if (email.enabled && email.configured) window.setStatus(status, email.last_error ? 'warn' : 'on', email.last_error ? 'Last email failed' : 'On');
         else window.setStatus(status, 'off', 'Off');
         $('email-summary').textContent = email.enabled && email.recipient
-            ? `Problems that need action are emailed to ${email.recipient}.`
-            : 'Problems that need action are emailed to you.';
+            ? `Sent to ${email.recipient}.`
+            : 'An email to you.';
         $('configure-email-btn').textContent = email.configured ? 'Change' : 'Set up';
         updateWeekly();
     }
@@ -49,7 +49,7 @@
         toggle.checked = !!settings?.report?.weekly;
         toggle.disabled = !ready;
         if (!desc) return;
-        desc.textContent = 'Every Sunday morning: all is well, or what to look at.';
+        desc.textContent = 'Every Sunday morning.';
         if (settings && !ready) {
             desc.append(' Set up ');
             for (const [label, id] of [['email', 'configure-email-btn'], ['Telegram', 'configure-telegram-btn']]) {
