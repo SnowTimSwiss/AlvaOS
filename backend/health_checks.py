@@ -91,6 +91,45 @@ def last_results() -> dict[str, dict[str, Any]]:
     return seen if isinstance(seen, dict) else {}
 
 
+ERRORS_REPEAT_AFTER = timedelta(hours=24)
+
+
+def note_disk_errors(key: str, total: int, now: datetime | None = None) -> int:
+    """Remembers a disk's error count and returns the count people were last told
+    about (0: no errors). It moves when the counters grow (at most once a day, so a
+    dying disk does not send a message every few minutes) or were reset."""
+    now = now or datetime.now()
+    with _lock:
+        data = _load()
+        stored = data.get('disk_errors')
+        records: dict[str, Any] = stored if isinstance(stored, dict) else {}
+        record = records.get(key)
+        if total <= 0:
+            if record is None:
+                return 0
+            del records[key]
+        else:
+            if record and record['count'] <= total and (
+                    record['count'] == total or now - datetime.fromisoformat(record['at']) < ERRORS_REPEAT_AFTER):
+                return int(record['count'])
+            records[key] = {'count': total, 'at': now.isoformat()}
+        data['disk_errors'] = records
+        _save(data)
+    return max(total, 0)
+
+
+def claim_error_notice(key: str, count: int) -> bool:
+    """True once per count, so the notification feed gets each news one time."""
+    with _lock:
+        data = _load()
+        record = (data.get('disk_errors') or {}).get(key)
+        if not record or record.get('told') == count:
+            return False
+        record['told'] = count
+        _save(data)
+    return True
+
+
 def _we_started(pool_id: str) -> datetime | None:
     value = (_load().get('started_by_scheduler') or {}).get(pool_id)
     try:

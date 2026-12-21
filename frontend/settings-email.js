@@ -6,9 +6,9 @@
     let settings = null;
 
     const PROVIDERS = [
-        ['gmail', 'Gmail', 'Gmail needs an app password: Google account › Security › App passwords.'],
-        ['outlook', 'Outlook / Hotmail', 'Use your Outlook password, or an app password if two-step sign-in is on.'],
-        ['icloud', 'iCloud Mail', 'iCloud needs an app-specific password: appleid.apple.com › Sign-In and Security.'],
+        ['gmail', 'Gmail', 'Gmail needs an app password, not your normal one.', 'https://myaccount.google.com/apppasswords'],
+        ['outlook', 'Outlook / Hotmail', 'Use your Outlook password, or an app password if two-step sign-in is on.', 'https://account.live.com/proofs/AppPassword'],
+        ['icloud', 'iCloud Mail', 'iCloud needs an app-specific password.', 'https://account.apple.com/account/manage'],
         ['gmx', 'GMX', 'Turn on "POP3/IMAP access" in the GMX settings first.'],
         ['other', 'Another provider', 'Enter the mail server of your provider under "Mail server".'],
     ];
@@ -125,7 +125,16 @@
 
         const syncProvider = () => {
             const entry = PROVIDERS.find(([id]) => id === provider.value) || PROVIDERS[4];
-            overlay.querySelector('#mail-hint').textContent = entry[2];
+            const hint = overlay.querySelector('#mail-hint');
+            hint.textContent = entry[2];
+            if (entry[3]) {
+                const link = document.createElement('a');
+                link.href = entry[3];
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.textContent = 'Get an app password';
+                hint.append(' ', link);
+            }
             const preset = (settings?.presets || {})[provider.value] || {};
             if (preset.host) {
                 overlay.querySelector('#mail-host').value = preset.host;

@@ -376,6 +376,8 @@
                 { at: iso(addDays(today, -3)), user: '', action: 'drop', share: 'Demo', path: 'Inbox', names: ['scan.pdf'], count: 1 },
             ] });
         }
+        // Looking at a picture: the drawn one. Other files stay closed in the demo.
+        if (path === 'link' && body && /\.(jpe?g|png|gif|webp|avif|bmp|heic|heif|tiff?)$/i.test(String(body.path))) return json({ url: picture(`${body.share}/${body.path}`) });
         if (path.startsWith('upload') || path === 'zip' || path === 'link' || path.startsWith('versions') || path.startsWith('trash/') || path === 'video/convert') return refused();
         return json({ success: true });
     }

@@ -53,7 +53,7 @@
     }
 
     // One calm sentence; whatever the backend said goes behind "Show details".
-    function showError(message, details) {
+    function showError(message, details, action) {
         const box = $('error');
         box.innerHTML = '';
         if (!message) return;
@@ -63,7 +63,8 @@
             text = 'That did not work. Try again in a moment.';
             raw = message;
         }
-        box.innerHTML = `<p>${esc(text)}</p>${raw ? `<details><summary>Show details</summary><pre>${esc(raw)}</pre></details>` : ''}`;
+        box.innerHTML = `<p>${esc(text)}</p>${action ? `<button type="button" class="btn-secondary">${esc(action.label)}</button>` : ''}${raw ? `<details><summary>Show details</summary><pre>${esc(raw)}</pre></details>` : ''}`;
+        if (action) box.querySelector('button').addEventListener('click', action.run);
         box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
 
@@ -422,7 +423,7 @@
         const room = {};
         preferred.forEach((d) => { room[diskKind(d)] = (room[diskKind(d)] || 0) + (Number(d.size_bytes) || 0); });
         const mainKind = Object.keys(room).sort((a, b) => room[b] - room[a])[0];
-        const tiles = candidates.map((d) => {
+        const tiles = candidates.map((d, index) => {
             const health = diskHealth(d);
             const pick = previous ? previous.has(d.path) : (preferred.includes(d) && diskKind(d) === mainKind);
             let stateText = '';
@@ -439,10 +440,15 @@
                     ${DISK_ICON}
                     <span class="tile-size">${formatBytes(d.size_bytes)}</span>
                     <span class="tile-model">${esc(diskModel(d))}</span>
+                    <span class="tile-serial">${esc([`Disk ${index + 1}`, serialTail(d)].filter(Boolean).join(' · '))}</span>
                     ${stateText ? `<span class="tile-state">${stateText}</span>` : ''}
                 </label>`;
         }).join('');
-        block.innerHTML = `<div class="disk-tiles">${tiles}</div><div id="protection-field"></div>`;
+        // Say what the two words mean, only when one of them is on a tile.
+        const hints = [];
+        if (candidates.some((d) => diskHealth(d).level === 'bad')) hints.push('Failing: the disk may stop working soon, better leave it out.');
+        if (candidates.some((d) => d.usage?.role !== 'other_pool' && hasFiles(d))) hints.push('Has old files: they are erased if you pick the disk.');
+        block.innerHTML = `<div class="disk-tiles">${tiles}</div>${hints.length ? `<small class="tiles-hint">${hints.join(' ')}</small>` : ''}<div id="protection-field"></div>`;
         block.querySelectorAll('.disk-pick').forEach((input) => input.addEventListener('change', updateStorageChoice));
     }
 
@@ -503,6 +509,7 @@
         const devices = picks.map((p) => {
             const disk = state.disks.find((d) => d.path === p.value) || { path: p.value };
             return {
+                number: state.candidates.findIndex((d) => d.path === p.value) + 1,
                 path: p.value, name: disk.name, model: diskModel(disk), serial: serialTail(disk), kind: diskKind(disk),
                 bytes: Number(disk.size_bytes) || 0, health: diskHealth(disk),
                 hasFiles: hasFiles(disk), filesText: hasFiles(disk) ? (disk.usage.role === 'other_pool' ? `Has ${disk.usage.pool_name || 'old files'}` : 'Has old files') : '',
@@ -607,7 +614,7 @@
             parts.push(group('Storage', change('storage', 'Change'), `
                 <p><strong>${formatBytes(plan.usable)}</strong> · ${esc(plan.devices.length === 1 ? 'One disk' : title)}</p>
                 ${plan.devices.length === 1 ? '<p class="review-risk">No copy: if the disk fails, its files are lost.</p>' : ''}
-                <ul class="review-disks">${plan.devices.map((d) => `<li><span>${esc(d.model)} · ${formatBytes(d.bytes)}</span>${
+                <ul class="review-disks">${plan.devices.map((d) => `<li><span>Disk ${d.number} · ${esc(d.model)} · ${formatBytes(d.bytes)}${d.serial ? ` · ${esc(d.serial)}` : ''}</span>${
                     d.hasFiles ? `<small class="review-risk">${esc(d.filesText)}. They will be erased.</small>` : ''}</li>`).join('')}</ul>`));
         } else if (plan && plan.mode === 'import') {
             parts.push(group('Storage', change('storage', 'Change'), `<p>Keep <strong>${esc(plan.importName)}</strong> with your files from before.</p>`));
@@ -720,7 +727,9 @@
             let sentence = 'Storage could not be set up.';
             if (!erasedFiles && !state.wiped.size && e.status && e.status < 500) sentence += ' Nothing was erased.';
             else if (!plan.devices.some((d) => d.hasFiles)) sentence += ' No files were lost.';
-            throw failure(sentence, e);
+            const error = failure(`${sentence} Check the cables, or go back and pick other disks.`, e);
+            error.action = { label: 'Pick other disks', run: () => go('storage') };
+            throw error;
         }
     }
 
@@ -871,7 +880,7 @@
             }
             if (step === 'done') window.location.href = '/';
         } catch (e) {
-            showError(e.message, e.details);
+            showError(e.message, e.details, e.action);
             if (step === 'account' && e.status === 409) {
                 // Setup was already finished (another browser): go and sign in.
                 window.location.href = '/login.html';
@@ -879,6 +888,8 @@
             if (step === 'review') {
                 // Whatever is still to do can be tried again from here.
                 $('review-lead').textContent = 'You can try again.';
+                // Erasing is agreed to again for each try.
+                $('erase-ok').checked = false;
                 $('erase-ack').hidden = !needsErase();
                 updateReviewButton();
             }

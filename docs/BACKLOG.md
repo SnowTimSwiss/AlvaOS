@@ -15,6 +15,18 @@ How to add an entry:
 
 ---
 
+## UX pass 3 (2026-12-21)
+
+A critique of the whole web UI: what it says when something is wrong, and settings that lay on pages.
+
+- **Honest states**: nothing reads "Healthy", "Online" or "Up to date" without an answer from the NAS. Failing disk, full or almost full pool and failed backup say what happened, whether the files are safe and the next step. An unreachable NAS shows one block with "Try again"; restart and shut down have their own screen.
+- **Disks**: "Replace" preselects the failing or missing disk. New alert for read and write errors btrfs counts per disk, also when the disk says it is fine; sent again when the count grows (at most daily).
+- **No settings on pages**: the Hub page and Updates have "Settings" buttons and dialogs. Telegram (two steps) and HTTPS dialogs are shorter.
+- The update banner and the floating feedback button are gone; "Send feedback" is in the account menu.
+- **Photos**: until the admin chooses, shared folders with Photo, Foto, Picture or Bilder in the name are photo libraries (rights unchanged, see `HUB.md`).
+- **Delete** in Photos and Files offers "Undo". Addresses for other devices are `name.local`.
+- **Note for next time**: not tried on real hardware: the disk error alert, replacing a really failing disk, the shutdown and restart screens, and `.local` on phones.
+
 ## UX pass 2 after the first test on real hardware (2026-12-21)
 
 Feedback on 1.0.0-rc1: built for people who know what they are doing, not for normal people. Too much small text, too many hints and controls at once.

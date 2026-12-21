@@ -25,7 +25,22 @@
         .status-text { flex: 1; min-width: 0; }
         .status-title { font-size: 1.1rem; font-weight: 600; }
         .status-sub { font-size: 0.92rem; color: var(--text-secondary); margin-top: 4px; }
-        .status-head .pill { margin-left: 0; align-self: flex-start; }
+        .status-head > .bk-state { align-self: flex-start; }
+        /* Status: a dot and a word */
+        .bk-state { display: inline-flex; align-items: center; gap: 7px; font-size: 0.9rem; font-weight: 500; white-space: nowrap; color: var(--text-primary); }
+        .bk-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text-tertiary); flex: none; }
+        .bk-state.ok::before { background: var(--accent-success); }
+        .bk-state.warn::before { background: var(--accent-warning); }
+        .bk-state.bad::before { background: var(--accent-danger); }
+        .bk-problem { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border-default); border-left: 3px solid var(--accent-warning); border-radius: var(--radius-default); background: var(--bg-raised); font-size: 0.95rem; line-height: 1.5; }
+        .bk-problem[hidden] { display: none; }
+        .bk-problem p { margin: 0 0 10px; color: var(--text-primary); }
+        .bk-raw summary { cursor: pointer; font-size: 0.88rem; color: var(--text-secondary); padding: 8px 0 0; width: fit-content; }
+        .bk-raw pre { margin: 6px 0 0; max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-secondary); }
+        .pm-list { max-height: min(46vh, 340px); overflow-y: auto; }
+        .pm-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--border-subtle); }
+        .pm-row:last-child { border-bottom: none; }
+        #bk-failure[hidden] { display: none; }
         .status-note { margin: 12px 0 0; font-size: 0.92rem; color: var(--accent-warning); }
         .status-note.bad { color: var(--accent-danger); }
         .status-note[hidden] { display: none; }
@@ -71,10 +86,8 @@
         .buddy-row:last-child { border-bottom: none; padding-bottom: 0; }
         .buddy-row-text { flex: 1; min-width: 0; }
         .buddy-row-name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 1rem; }
-        .buddy-row-name .pill { margin-left: 0; }
-        .pill.neutral { background: var(--bg-hover); color: var(--text-secondary); }
         .buddy-row-sub { margin-top: 3px; font-size: 0.9rem; color: var(--text-secondary); }
-        .buddy-row-err { margin-top: 4px; font-size: 0.9rem; color: var(--accent-danger); }
+        .buddy-row-err { margin-top: 4px; font-size: 0.9rem; color: var(--accent-warning); }
         .buddy-row-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
         .buddy-token-area { font-family: var(--font-mono); min-height: 98px; resize: vertical; }
 
@@ -113,7 +126,12 @@
         .bk-danger-link { background: none; border: none; padding: 0.5rem 0.25rem; cursor: pointer; font: inherit; font-size: 0.92rem; color: var(--accent-danger); }
         .bk-danger-link:hover { text-decoration: underline; }
         .bk-settings .modal-actions { align-items: center; }
-        .bk-settings .modal-actions .bk-danger-link { margin-right: auto; }
+        .bk-settings .modal-actions .bk-danger-link, .bk-settings .modal-actions .bk-manage { margin-right: auto; }
+
+        @media (max-height: 720px) and (min-width: 601px) {
+            .bk-settings .bk-field { margin-bottom: 10px; }
+            .bk-settings .bk-check, .bk-settings .bk-row { padding-top: 7px; padding-bottom: 7px; }
+        }
 
         /* When: one line per day, the times as buttons */
         .when-list { max-height: min(46vh, 340px); overflow-y: auto; border: 1px solid var(--border-default); border-radius: var(--radius-default); }
@@ -139,7 +157,7 @@
 
         /* Get single files back */
         .snap-browser { max-width: 640px; width: 100%; display: flex; flex-direction: column; max-height: min(88vh, 720px); }
-        .snap-browser-body { display: flex; flex-direction: column; margin-bottom: 0; overflow: hidden; }
+        .snap-browser-body { display: flex; flex-direction: column; margin-bottom: 14px; overflow: hidden; }
         .snap-browser-sub { margin: -4px 0 12px; color: var(--text-secondary); font-size: 0.92rem; }
         .snap-browser-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
         .snap-crumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; font-size: 0.92rem; color: var(--text-tertiary); }
@@ -169,6 +187,8 @@
             .buddy-row-actions { width: 100%; }
             .buddy-row-actions .btn-secondary { flex: 1; }
             .when-day { grid-template-columns: 1fr; gap: 6px; }
+            .when-time, .status-actions > button, .bk-problem button, .snap-file .btn-secondary, .pm-row button { min-height: 44px; }
+            .menu-btn { width: 44px; height: 44px; }
             .bk-row { flex-direction: column; align-items: stretch; }
         }
     </style>
@@ -233,12 +253,13 @@
         </header>
 
         <main class="content-scroll backup-page" id="main-content" tabindex="-1">
-            <div id="update-banner-slot"></div>
             <header class="page-head">
                 <h1>Backup</h1>
                 <p>Get back what was deleted or changed, from this NAS, a USB disk or a friend&rsquo;s AlvaOS.</p>
             </header>
 
+            <div id="bk-failure" hidden></div>
+            <div id="bk-content">
             <div class="tab-bar">
                 <button class="tab-btn active" data-tab="pool-backup"><i data-lucide="database" aria-hidden="true"></i> Your files</button>
                 <button class="tab-btn" data-tab="buddy-backup"><i data-lucide="users" aria-hidden="true"></i> At a friend&rsquo;s</button>
@@ -254,17 +275,17 @@
                             <div class="status-title">Your files</div>
                             <div class="status-sub" id="pool-status-sub">Checking&hellip;</div>
                         </div>
-                        <span class="pill ok" id="pool-status-pill">Checking</span>
+                        <span class="bk-state idle" id="pool-status-state">Checking</span>
                     </div>
-                    <p class="status-note bad" id="pool-last-error" hidden></p>
+                    <div class="bk-problem" id="pool-last-error" hidden></div>
                     <dl class="status-facts">
                         <div><dt>Folders</dt><dd id="pool-folders">&ndash;</dd></div>
                         <div><dt>Restore points</dt><dd id="pool-points">&ndash;</dd></div>
                         <div id="pool-copy-row" hidden><dt>Copy on USB disk</dt><dd><span id="pool-copy-state"></span><button type="button" class="btn-quiet" id="pool-copy-manage">Manage</button></dd></div>
                     </dl>
                     <div class="status-actions">
-                        <button type="button" id="pool-run-btn" class="btn-primary">Back up now</button>
-                        <button type="button" id="pool-restore-btn" class="btn-secondary">Restore&hellip;</button>
+                        <button type="button" id="pool-run-btn" disabled class="btn-primary">Back up now</button>
+                        <button type="button" id="pool-restore-btn" disabled class="btn-secondary">Restore&hellip;</button>
                         <button type="button" id="pool-settings-btn" class="btn-quiet push"><i data-lucide="settings-2" aria-hidden="true"></i>Settings</button>
                     </div>
                 </div>
@@ -279,16 +300,16 @@
                             <div class="status-title">AlvaOS itself</div>
                             <div class="status-sub" id="system-status-sub">Checking&hellip;</div>
                         </div>
-                        <span class="pill ok" id="system-status-pill">Checking</span>
+                        <span class="bk-state idle" id="system-status-state">Checking</span>
                     </div>
-                    <p class="status-note bad" id="system-last-error" hidden></p>
+                    <div class="bk-problem" id="system-last-error" hidden></div>
                     <p class="status-note" id="system-pending" hidden></p>
                     <dl class="status-facts">
                         <div><dt>Restore points</dt><dd id="system-points">&ndash;</dd></div>
                     </dl>
                     <div class="status-actions">
-                        <button type="button" id="system-run-btn" class="btn-primary">Back up now</button>
-                        <button type="button" id="system-restore-btn" class="btn-secondary">Go back&hellip;</button>
+                        <button type="button" id="system-run-btn" disabled class="btn-primary">Back up now</button>
+                        <button type="button" id="system-restore-btn" disabled class="btn-secondary">Go back&hellip;</button>
                         <button type="button" id="system-settings-btn" class="btn-quiet push"><i data-lucide="settings-2" aria-hidden="true"></i>Settings</button>
                     </div>
                 </div>
@@ -303,7 +324,7 @@
                             <div class="status-title">At a friend&rsquo;s</div>
                             <div class="status-sub" id="buddy-status-sub">Checking&hellip;</div>
                         </div>
-                        <span class="pill ok" id="buddy-status-pill">Checking</span>
+                        <span class="bk-state idle" id="buddy-status-state">Checking</span>
                     </div>
                     <div id="buddy-empty" class="buddy-empty" hidden>
                         <button type="button" class="btn-primary" id="buddy-first-pair-btn">Pair a buddy</button>
@@ -327,6 +348,8 @@
                     </div>
                     <div id="buddy-peers-list" class="buddy-list"></div>
                 </div>
+            </div>
+
             </div>
 
             <footer

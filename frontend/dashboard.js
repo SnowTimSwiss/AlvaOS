@@ -113,9 +113,16 @@
         return /^[a-z0-9_-]+\.html(#[a-z0-9=_-]*)?$/i.test(value) ? value : '';
     }
 
+    const TIMEOUT_MS = 15000;   // no answer after this is "could not check", never a spinner for ever
+
+    function fetchWithTimeout(url) {
+        const signal = window.AbortSignal && AbortSignal.timeout ? AbortSignal.timeout(TIMEOUT_MS) : undefined;
+        return fetch(url, { signal });
+    }
+
     async function getJson(path) {
         try {
-            const response = await fetch(`${API}${path}`);
+            const response = await fetchWithTimeout(`${API}${path}`);
             if (response.status === 401) {
                 window.location.href = '/login.html';
                 return null;
@@ -165,6 +172,7 @@
         // and holds copies, not the files: it is shown on the Backup page.
         const pools = (Array.isArray(system?.storage_pools) ? system.storage_pools : []).filter((p) => !p.is_backup_disk);
         if (pools.length === 0) {
+            $('card-storage').href = 'storage.html';
             setCard('storage', {
                 state: 'setup',
                 label: 'Not set up',
@@ -188,22 +196,40 @@
         const free = mounted.reduce((sum, p) => sum + (num(p.free_gb) || 0), 0);
         const fullest = mounted.reduce((max, p) => Math.max(max, num(p.percent) || 0), 0);
 
-        // A degraded pool only shows up in the alerts, so read it from there.
-        const alerts = Array.isArray(alertsPayload?.alerts) ? alertsPayload.alerts : [];
+        // A missing or failing disk only shows up in the alerts, so read it from there.
+        const answered = Array.isArray(alertsPayload?.alerts);
+        const alerts = answered ? alertsPayload.alerts : [];
         const degraded = alerts.some((a) => /^pool-.*-degraded$/.test(String(a.id || '')));
+        const failing = alerts.filter((a) => /^disk-.*-(smart|errors)$/.test(String(a.id || '')));
+        const full = mounted.find((p) => (num(p.percent) || 0) >= 85 && (num(p.percent) || 0) === fullest);
 
         let state = 'ok';
         let label = 'Healthy';
-        if (offline.length > 0 || degraded) {
+        let href = 'storage.html';
+        if (failing.some((a) => a.severity === 'critical')) {
+            state = 'bad';
+            label = 'Check disks';
+            href = 'storage.html#disks';
+        } else if (offline.length > 0 || degraded) {
             state = 'bad';
             label = degraded ? 'Disk missing' : 'Offline';
         } else if (fullest >= 95) {
             state = 'bad';
-            label = 'Almost full';
+            label = 'Full';
+        } else if (failing.length) {
+            state = 'warn';
+            label = 'Check disks';
+            href = 'storage.html#disks';
         } else if (fullest >= 85) {
             state = 'warn';
-            label = 'Filling up';
+            label = 'Almost full';
+        } else if (!answered) {
+            // Without the alerts a failing disk would go unnoticed: no "Healthy".
+            state = 'unknown';
+            label = 'Unknown';
         }
+        if (full && (label === 'Full' || label === 'Almost full')) href = `storage.html#space=${encodeURIComponent(full.id)}`;
+        $('card-storage').href = href;
 
         // One bar for everything: the numbers above it say the rest.
         const usedPct = total > 0 ? Math.max(0, Math.min(100, ((total - free) / total) * 100)) : 0;
@@ -221,7 +247,7 @@
         if (damaged && state !== 'bad') {
             state = 'bad';
             label = 'Damaged files';
-        } else if (repaired && state === 'ok') {
+        } else if (repaired && (state === 'ok' || state === 'unknown')) {
             state = 'warn';
             label = 'Check disks';
         }
@@ -394,8 +420,21 @@
         })));
     }
 
+    // notifications.js stores the time of the last check that got an answer.
+    function updateConfirmed() {
+        const at = Number(localStorage.getItem('alvaos_update_last_check') || 0);
+        return Date.now() - at < 24 * 3600 * 1000;
+    }
+
     function renderUpdates(available, version) {
         const current = lastSystem?.version ? `AlvaOS ${lastSystem.version}` : 'AlvaOS';
+        if (!available && !updateConfirmed()) {
+            setCard('updates', updateWaitOver
+                ? { state: 'unknown', label: 'Unknown', value: 'Not checked lately', sub: 'Open Updates to check.' }
+                : { state: 'loading', label: 'Checking', value: '' });
+            setIssues('updates', []);
+            return;
+        }
         if (available) {
             setCard('updates', {
                 state: 'info',
@@ -415,6 +454,8 @@
             setIssues('updates', []);
         }
     }
+
+    let updateWaitOver = false;
 
     // notifications.js decides whether an update is available and tells us.
     window.alvaosDashboardUpdates = renderUpdates;
@@ -443,16 +484,25 @@
     // ── Status line ──────────────────────────────────────────────────────────
 
     function allIssues() {
-        return ['alerts', 'storage', 'backup', 'apps', 'updates', 'gpu']
+        return ['alerts', 'storage', 'backup', 'apps', 'updates']
             .flatMap((key) => issues[key] || [])
             .sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]);
     }
 
+    // What could not be asked: said in the status line, with "Try again".
+    function unanswered() {
+        const retry = { level: 'warn', action: 'Try again', retry: true, href: '#' };
+        if (!lastSystem) return { ...retry, title: 'Could not reach your NAS', detail: 'It may still be starting up.' };
+        if (slowLoaded && !lastAlerts) return { ...retry, title: 'Could not check your NAS', detail: 'Problems may not be shown right now.' };
+        return null;
+    }
+
     function renderStatusLine() {
         const line = $('status-line');
-        if (!line || !lastSystem || !slowLoaded) return;
+        if (!line || (!lastSystem && !systemFailed) || (lastSystem && !slowLoaded)) return;
 
-        const list = allIssues();
+        const unknown = unanswered();
+        const list = unknown ? [unknown, ...allIssues()].sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]) : allIssues();
         const top = list[0];
         const iconEl = $('status-line-icon');
         const action = $('status-line-action');
@@ -478,6 +528,7 @@
             if (top.href) {
                 action.hidden = false;
                 action.href = top.href;
+                action.onclick = top.retry ? (event) => { event.preventDefault(); refresh(); } : null;
                 action.textContent = top.action || 'Open';
                 action.className = `status-line-action ${top.level === 'bad' ? 'btn-primary' : 'btn-secondary'}`;
             } else {
@@ -614,14 +665,27 @@
 
     let lastAlerts = null;
 
+    let systemFailed = false;
+
+    // No answer from the NAS: say so instead of leaving "Checking" and "Loading" up.
+    function systemUnreachable() {
+        if (lastSystem) return;
+        systemFailed = true;
+        for (const key of ['storage', 'backup', 'apps', 'hub', 'link', 'updates']) {
+            if ($(`card-${key}`)?.dataset.state === 'loading') setCard(key, { state: 'unknown', label: 'Unknown', value: 'Could not check' });
+        }
+        renderStatusLine();
+    }
+
     async function pollSystem() {
         if (systemBusy) return;
         systemBusy = true;
         try {
             let response;
             try {
-                response = await fetch(`${API}/system/info`);
+                response = await fetchWithTimeout(`${API}/system/info`);
             } catch (_error) {
+                systemUnreachable();
                 if (window.handleConnectionError) window.handleConnectionError();
                 return;
             }
@@ -629,10 +693,13 @@
                 window.location.href = '/login.html';
                 return;
             }
-            if (!response.ok) return;
-            const data = await response.json().catch(() => null);
-            if (!data) return;
+            const data = response.ok ? await response.json().catch(() => null) : null;
+            if (!data) {
+                systemUnreachable();
+                return;
+            }
             lastSystem = data;
+            systemFailed = false;
             renderLive(data);
             renderStorage(data, lastAlerts);
         } finally {
@@ -685,28 +752,6 @@
         }, delay ?? (hidden() ? SLOW_POLL_HIDDEN_MS : SLOW_POLL_MS));
     }
 
-    // A graphics card without a driver is one line in the status area, and only when apps could use the card.
-    // The cards themselves live on the Apps page.
-    let gpuTimer = 0;
-    function renderGpus(cards) {
-        const needs = cards.filter((c) => c.ready === false && c.vendor !== 'other' && c.state !== 'unsupported' && !c.legacy);
-        setIssues('gpu', needs.length ? [{
-            level: 'info',
-            title: 'A graphics card needs a driver',
-            detail: 'Apps can use it once the driver is set up.',
-            href: 'apps.html#graphics',
-            action: 'Set up',
-        }] : []);
-    }
-
-    async function pollGpu() {
-        clearTimeout(gpuTimer);
-        const got = await getJson('/system/gpu/stats');
-        const cards = Array.isArray(got?.cards) ? got.cards : [];
-        renderGpus(cards);
-        gpuTimer = setTimeout(pollGpu, hidden() ? 120000 : 60000);
-    }
-
     async function refresh() {
         await pollSystem();
         await pollSlow();
@@ -734,11 +779,14 @@
         renderUpdates(localStorage.getItem('alvaos_update_available') === 'true',
             localStorage.getItem('alvaos_update_version') || '');
 
+        setTimeout(() => {
+            updateWaitOver = true;
+            if ($('card-updates').dataset.state === 'loading') renderUpdates(false, '');
+        }, 20000);
         await pollSystem();
         renderUpdates(localStorage.getItem('alvaos_update_available') === 'true',
             localStorage.getItem('alvaos_update_version') || '');
         await pollSlow();
-        pollGpu();
         openFromHash();
         scheduleSystem();
         scheduleSlow();

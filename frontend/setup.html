@@ -242,7 +242,8 @@
         .disk-tile:has(input:checked) .tile-check { background: var(--accent-solid, var(--accent-primary)); border-color: transparent; }
         .disk-tile:has(input:checked) .tile-check svg { opacity: 1; }
         .disk-tile .tile-size { font-size: 1.15rem; font-weight: 650; }
-        .disk-tile .tile-model { font-size: 0.88rem; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .disk-tile .tile-model { font-size: 0.88rem; color: var(--text-secondary); line-height: 1.35; overflow-wrap: anywhere; }
+        .disk-tile .tile-serial { font-size: 0.85rem; color: var(--text-primary); }
         .disk-tile .tile-state { font-size: 0.85rem; color: var(--text-secondary); margin-top: 2px; }
         .tiles-hint { display: block; margin-top: 10px; color: var(--text-secondary); font-size: 0.88rem; }
         #protection-field { margin-top: 22px; }
@@ -358,6 +359,7 @@
 
         .error-box:empty { display: none; }
         .error-box p { margin: 0; }
+        .error-box button { margin-top: 10px; min-height: 44px; }
         .error-box details { margin-top: 6px; }
         .error-box summary { cursor: pointer; color: var(--text-secondary); font-size: 0.85rem; }
         .error-box pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-secondary); max-height: 10em; overflow: auto; }
@@ -372,6 +374,14 @@
         }
 
         .wizard-nav { margin-top: 24px; }
+
+        /* With many disks the buttons stay in view. */
+        .wizard-card:has([data-step="storage"].active) .wizard-nav { position: sticky; bottom: 0; z-index: 2; margin-top: 16px; padding: 8px 0; background: var(--bg-card); }
+        @media (max-height: 720px) and (min-width: 521px) {
+            body { padding-top: 16px; }
+            .disk-tile { padding: 10px 12px; gap: 2px; }
+            .disk-tile .tile-icon { display: none; }
+        }
 
         .nav-main {
             display: flex;
@@ -625,6 +635,7 @@
             body { padding-top: 16px; }
             .wizard-card { padding: 20px 16px; }
             .nav-main .btn-primary { flex: 1; }
+            .nav-main button, .nav-quiet button { min-height: 44px; }
             .nav-main .spacer { display: none; }
             .nav-quiet { justify-content: center; }
             .big-choices { grid-template-columns: 1fr; }

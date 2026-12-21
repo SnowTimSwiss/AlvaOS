@@ -67,9 +67,8 @@ async function usersApi(path, options = {}) {
     let response;
     try {
         response = await fetch(`${API_BASE}${path}`, requestOptions);
-    } catch (error) {
-        const detail = String(error?.message || '').trim();
-        usersNotify(detail ? `No connection: ${detail}` : 'No connection to the NAS.', 'error');
+    } catch {
+        if (options.method && options.method !== 'GET') usersNotify('AlvaOS did not answer. Check that it is on, then try again.', 'error');
         return null;
     }
 
@@ -144,18 +143,18 @@ async function loadUsers() {
     const [response, shares, hub, pools] = await Promise.all([
         usersApi('/users'), usersGet('/storage/shares'), usersGet('/hub'), usersGet('/storage/pools'),
     ]);
-    const data = await usersReadJson(response);
+    const data = response ? await usersReadJson(response) : null;
 
-    if (!response) {
-        setUsersContainerMessage('Could not load the people.');
-        return;
-    }
-    if (response.status === 403) {
+    if (response && response.status === 403) {
         setUsersContainerMessage('Only the admin can see the people.');
         return;
     }
-    if (!response.ok || !data) {
-        setUsersContainerMessage(usersApiError(response, data, 'Could not load the people.'));
+    if (!response || !response.ok || !data) {
+        window.renderLoadFailure(container, {
+            title: 'Could not load the people',
+            detail: 'AlvaOS did not answer. Nobody was changed or removed.',
+            onRetry: loadUsers,
+        });
         return;
     }
 
@@ -589,7 +588,13 @@ async function showCreateUserModal() {
         const created = await createUser(username, password, personal, { folderIds, hubOn });
         confirmBtn.disabled = false;
         confirmBtn.textContent = 'Add person';
-        if (created) dlg.close();
+        if (created) {
+            if (hubOn !== false && hubAllowsSomething(username)) showHubStep(dlg, username);
+            else {
+                dlg.close();
+                usersNotify(`${username} was added.`, 'success');
+            }
+        }
         return undefined;
     });
 }
@@ -607,7 +612,6 @@ async function createUser(username, password, personal = null, access = null) {
         return false;
     }
 
-    usersNotify(`${username} was added.`, 'success');
     if (result?.warning) usersNotify(result.warning, 'warning');
     if (access) {
         try {
@@ -644,6 +648,48 @@ async function applyNewPersonAccess(username, { folderIds = [], hubOn = null }) 
         changes[app.id] = { people: everyone.every((p) => next.includes(p)) ? null : next.sort() };
     });
     if (Object.keys(changes).length) await usersSend('POST', '/hub', { apps: changes }, 'the Hub choice was not saved.');
+}
+
+// ── Last step: how they get in ───────────────────────────────────────────────
+
+function hubAllowsSomething(username) {
+    return hubAppsList().some((app) => hubAllows(app, username));
+}
+
+// The same address the Hub page shows (hub-admin.js).
+function hubAddress() {
+    const hub = usersState.hub;
+    const port = window.location.protocol === 'https:' ? (hub.https_port || 9443) : hub.port;
+    const host = window.alvaosWebHost ? window.alvaosWebHost() : window.location.hostname;
+    return `${window.location.protocol}//${host}:${port}/`;
+}
+
+// The clipboard API is not offered over plain http.
+async function usersCopy(text, field) {
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch {
+        field.select();
+        try { return document.execCommand('copy'); } catch { return false; }
+    }
+}
+
+function showHubStep(dlg, username) {
+    const url = hubAddress();
+    dlg.dialog.querySelector('.modal-title span').textContent = `${username} was added`;
+    dlg.body.innerHTML = `
+        <p class="user-modal-text">On their phone or computer, ${usersEscapeHtml(username)} opens this address and signs in as <strong>${usersEscapeHtml(username)}</strong> with the password you chose.</p>
+        <div class="hub-address">
+            <input type="text" id="hub-address" class="user-modal-input" readonly value="${usersEscapeHtml(url)}" aria-label="Hub address">
+            <button type="button" class="btn-secondary" id="hub-copy">Copy</button>
+        </div>`;
+    dlg.dialog.querySelector('.modal-actions').innerHTML = '<button type="button" class="btn-primary" data-close>Done</button>';
+    const button = dlg.$('#hub-copy');
+    button.addEventListener('click', async () => {
+        button.textContent = await usersCopy(url, dlg.$('#hub-address')) ? 'Copied' : 'Select and copy';
+    });
+    dlg.$('.modal-actions .btn-primary').focus();
 }
 
 // ── Remove ───────────────────────────────────────────────────────────────────

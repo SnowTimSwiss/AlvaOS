@@ -8,9 +8,11 @@
         return parts[parts.length - 1] || path || 'Folder';
     }
 
-    async function openSnapshotBrowser(snapshotPath, sourcePath, createdAt) {
+    // `onBack` returns to "from when"; `onWhole` puts the whole folder back (it asks first).
+    async function openSnapshotBrowser(snapshotPath, sourcePath, createdAt, { onBack, onWhole } = {}) {
         let currentPath = '';
         let onlyGone = false;
+        let decideGone = true;   // tick "Only what is gone" once, if something is
         let lastEntries = [];
 
         const dlg = openDialog({
@@ -25,6 +27,8 @@
                 </div>
                 <div class="snap-browser-list" aria-live="polite"></div>
                 <p class="snap-browser-note">Files go back where they were. If one is there now, the old one is put beside it.</p>`,
+            actions: `${onBack ? '<button type="button" class="btn-secondary" id="snap-back">Back</button>' : ''}<span class="flow-spacer"></span>
+                ${onWhole ? '<button type="button" class="btn-secondary" id="snap-whole">Restore the whole folder&hellip;</button>' : ''}`,
         });
         const overlay = dlg.dialog;
 
@@ -69,11 +73,16 @@
             const response = await backupApi(`/backup/snapshots/browse?snapshot_path=${encodeURIComponent(snapshotPath)}&path=${encodeURIComponent(path)}`);
             const data = await backupReadJson(response);
             if (!response || !response.ok || !data) {
-                list.innerHTML = `<div class="snap-browser-empty">${backupEscapeHtml(data?.error || 'This restore point could not be read.')}</div>`;
+                list.innerHTML = `<div class="snap-browser-empty">${backupEscapeHtml(backupPlain(data?.error, 'This restore point could not be read.'))}</div>`;
                 return;
             }
             currentPath = data.path || '';
             lastEntries = Array.isArray(data.entries) ? data.entries : [];
+            if (decideGone) {
+                decideGone = false;
+                onlyGone = lastEntries.some((e) => e.exists_now === false);
+                overlay.querySelector('#snap-only-gone').checked = onlyGone;
+            }
             renderCrumbs();
             renderEntries();
         }
@@ -94,7 +103,7 @@
             });
             const data = await backupReadJson(response);
             if (!response || !response.ok || !data?.success) {
-                backupNotify(data?.error || 'It was not restored.', 'error');
+                backupNotify(backupPlain(data?.error, 'It was not restored. Nothing was changed.'), 'error');
                 get.disabled = false;
                 get.textContent = 'Get back';
                 return;
@@ -111,6 +120,9 @@
             onlyGone = event.target.checked;
             renderEntries();
         });
+
+        overlay.querySelector('#snap-back')?.addEventListener('click', () => { dlg.close(); onBack(); });
+        overlay.querySelector('#snap-whole')?.addEventListener('click', () => { dlg.close(); onWhole(); });
 
         load('');
     }

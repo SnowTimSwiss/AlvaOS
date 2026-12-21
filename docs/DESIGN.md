@@ -304,6 +304,22 @@ No full configuration on mobile required.
 
 ---
 
+## Shared decisions
+
+- A page shows the state and one or two actions. Settings open from a quiet
+  "Settings" button or "⋯" in a dialog, never as accordions on the page.
+- Page head: `h1` left, the page's one primary button right.
+- Status is a dot plus a word, no filled pills.
+- Dialog footer: Cancel left of the primary, which says the verb and the thing.
+  Risky confirms (shut down, erase, delete) focus Cancel.
+- Words: "person/people" (the menu says "Users"), "Restart", "Time zone",
+  "Name" for the NAS name, "shared folder". Explain "Pool" where it first appears.
+- "Could not load" is `renderLoadFailure()` with "Try again": one message per
+  page, raw server text only under "Details", and no good state ("Healthy",
+  "Online", "Up to date") that no answer confirmed.
+- A warning says what happened, whether files are safe, and offers the next step.
+- Dialogs use `openDialog()` and fit 1366×650; tap targets are 44 px on phones.
+
 ## Data Presentation
 
 ### Tables

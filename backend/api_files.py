@@ -67,7 +67,7 @@ def _hub_state(people):
                              for p in people if hub_apps.allowed(a['id'], p, 'user', settings) and not personal[p]})
     cache = hub_apps.cache_dir(pools, settings)
     return {
-        'apps': hub_apps.overview(settings), 'people': people, 'storage': settings['storage'],
+        'apps': hub_apps.overview(settings, shares), 'people': people, 'storage': settings['storage'],
         'cache_on_system_disk': cache is None,
         'pools': [{'id': pid, 'name': p.get('name') or pid} for pid, p in sorted(pools.items(), key=lambda i: str(i[1].get('name')))],
         'libraries_to_choose': sorted(s['name'] for s in shares

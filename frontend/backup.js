@@ -107,9 +107,8 @@ async function backupApi(path, options = {}) {
     let response;
     try {
         response = await fetch(`${API_BASE}${path}`, { ...options, headers });
-    } catch (error) {
-        const detail = String(error?.message || '').trim();
-        backupNotify(detail ? `Network error: ${detail}` : 'Could not reach AlvaOS. Check your connection.', 'error');
+    } catch {
+        if (options.method && options.method !== 'GET') backupNotify('AlvaOS did not answer. Check that it is on, then try again.', 'error');
         return null;
     }
     if (response.status === 401) {
@@ -126,6 +125,73 @@ async function backupReadJson(response) {
     } catch {
         return null;
     }
+}
+
+// ----------------------------------------------------------------------------
+// PLAIN WORDS FOR FAILURES
+// ----------------------------------------------------------------------------
+
+// The backend's words are for Details. The causes we can name for certain get one sentence and a next
+// step; anything else gets the generic sentence, so that no wrong advice is given.
+const BACKUP_PROBLEMS = [
+    ['vaultfull', /vault on the buddy is full/i,
+        'There is no room left at your buddy\u2019s. Ask for more space there or keep fewer copies.'],
+    ['full', /No space left on device|Disk quota exceeded/i,
+        'There is no free space left.'],
+    ['disk', /Input\/output error/i,
+        'A disk reported a read or write error. Check your disks under Storage.'],
+    ['unplugged', /The backup disk is not connected/i,
+        'The backup disk is not connected. Plug it in.'],
+    ['unplugged', /The backup disk could not be mounted/i,
+        'The backup disk could not be opened. Unplug it and plug it in again.'],
+    ['friend', /Buddy is not reachable|HTTPS?ConnectionPool|Max retries exceeded|Failed to establish a new connection/i,
+        'Your buddy\u2019s AlvaOS could not be reached.'],
+    ['password', /Wrong (encryption )?password|Invalid encryption password/i,
+        'The password is not right.'],
+];
+
+// Paths and quoted names are the person's own words (a folder called "offline"): never match on them.
+function backupProblem(raw) {
+    const text = String(raw || '')
+        .replace(/(^|[\s(=])'[^'\n]*'/g, '$1')
+        .replace(/(^|[\s(=:])"[^"\n]*"/g, '$1')
+        .replace(/(^|[\s(=])\/[^\s:;'"]+/g, '$1');   // "Input/output" is not a path
+    const hit = BACKUP_PROBLEMS.find(([, re]) => re.test(text));
+    return hit ? { kind: hit[0], text: hit[2] } : null;
+}
+
+function backupLooksTechnical(text) {
+    return /sudo|command (failed|timed out)|btrfs|errno|traceback|exception|stderr|exit (code|status)|HTTP \d{3}|scheduler error|^error:|\/(mnt|dev|usr|var|bin|opt)\/|\[Errno/i.test(text) || text.length > 160;
+}
+
+// For toasts: the known cause, else the server's own sentence, else ours.
+function backupPlain(raw, fallback) {
+    const text = String(raw || '').trim();
+    const known = backupProblem(text);
+    if (known) return known.text;
+    return text && !backupLooksTechnical(text) ? text : fallback;
+}
+
+function problemDetails(raw) {
+    return raw ? `<details class="bk-raw"><summary>Details</summary><pre>${esc(raw)}</pre></details>` : '';
+}
+
+// What happened, whether files are safe, one button for the next step, the raw words folded away.
+function showProblem(id, raw, { lead, safe, actions }) {
+    const box = document.getElementById(id);
+    if (!box) return;
+    box.hidden = !raw;
+    if (!raw) { box.innerHTML = ''; box.dataset.raw = ''; return; }
+    if (box.dataset.raw === raw) return;   // keep Details open across refreshes
+    box.dataset.raw = raw;
+    const known = backupProblem(raw);
+    const kind = known ? known.kind : 'unknown';
+    const action = actions[kind] || actions.unknown;
+    // After a disk error nothing about the files is certain enough to promise.
+    box.innerHTML = `<p><strong>${esc(lead)}</strong> ${esc(known ? known.text : '')} ${esc(kind === 'disk' ? '' : safe)}</p>
+        ${action ? `<button type="button" class="btn-secondary">${esc(action.label)}</button>` : ''}
+        ${problemDetails(raw)}`;
+    box.querySelector('button')?.addEventListener('click', action?.run);
 }
 
 // ----------------------------------------------------------------------------
@@ -213,9 +279,15 @@ function passwordFieldHtml(id, label = 'Restore password') {
 // STATUS ON THE PAGE
 // ----------------------------------------------------------------------------
 
-// Map a backup run status into a calm pill and tint the status icon to match.
-function setStatusPill(pillId, icId, status, error, { notSetUp = false, stale = false, scheduled = false } = {}) {
-    const pill = document.getElementById(pillId);
+function setState(id, cls, word) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.className = `bk-state ${cls}`;
+    el.textContent = word;
+}
+
+// A backup run status as a dot and a word, and the status icon tinted to match.
+function setStatusState(stateId, icId, status, error, { notSetUp = false, stale = false, scheduled = false } = {}) {
     const ic = document.getElementById(icId);
     const value = String(status || '').toLowerCase();
     let cls = 'ok';
@@ -235,13 +307,11 @@ function setStatusPill(pillId, icId, status, error, { notSetUp = false, stale = 
         cls = 'warn';
         label = 'Not set up';
     } else {
+        cls = 'idle';
         label = scheduled ? 'First copy soon' : 'No copy yet';
     }
-    if (pill) {
-        pill.className = `pill ${cls}`;
-        pill.textContent = label;
-    }
-    if (ic) ic.classList.toggle('warn', cls !== 'ok');
+    setState(stateId, cls, label);
+    if (ic) ic.classList.toggle('warn', cls === 'warn' || cls === 'bad');
 }
 
 // A copy is overdue once it is much older than the schedule says (or a week old when nothing is scheduled).
@@ -285,12 +355,21 @@ function updateStatusUi() {
     // Your files
     document.getElementById('pool-status-sub').textContent = backupSummaryText(
         !!pb.enabled, backupStatus.pool_last_run_at, backupStatus.pool_next_run_at, backupStatus.pool_last_status);
-    setStatusPill('pool-status-pill', 'pool-status-ic', backupStatus.pool_last_status, backupStatus.pool_last_error, {
+    setStatusState('pool-status-state', 'pool-status-ic', backupStatus.pool_last_status, backupStatus.pool_last_error, {
         notSetUp: !backupStatus.pool_last_run_at && !pb.enabled,
         scheduled: !!pb.enabled,
         stale: backupIsStale(backupStatus.pool_last_run_at, !!pb.enabled, pb.interval_minutes),
     });
-    setNote('pool-last-error', backupStatus.pool_last_error ? `The last backup did not work: ${backupStatus.pool_last_error}` : '');
+    const retryPool = { label: 'Back up now', run: () => document.getElementById('pool-run-btn').click() };
+    showProblem('pool-last-error', backupStatus.pool_last_error, {
+        lead: String(backupStatus.pool_last_status).toLowerCase() === 'partial' ? 'The last backup did not copy everything.' : 'The last backup did not work.',
+        safe: 'Your files are safe.',
+        actions: {
+            full: { label: 'Open Storage', run: () => { window.location.href = 'storage.html'; } },
+            disk: { label: 'Open Storage', run: () => { window.location.href = 'storage.html'; } },
+            unplugged: retryPool, friend: retryPool, password: retryPool, unknown: retryPool,
+        },
+    });
     const folders = (pb.sources || []).map((p) => sourceLabel(p));
     const foldersEl = document.getElementById('pool-folders');
     foldersEl.textContent = folders.length ? backupJoinNames(folders) : 'None chosen yet';
@@ -303,12 +382,21 @@ function updateStatusUi() {
     document.getElementById('system-status-sub').textContent = unsupported
         ? `Not available here: ${backupSystemState.reason || 'this system cannot make restore points'}.`
         : backupSummaryText(!!sb.enabled, backupStatus.system_last_run_at, backupStatus.system_next_run_at, backupStatus.system_last_status);
-    setStatusPill('system-status-pill', 'system-status-ic', backupStatus.system_last_status, backupStatus.system_last_error, {
+    setStatusState('system-status-state', 'system-status-ic', backupStatus.system_last_status, backupStatus.system_last_error, {
         notSetUp: !backupStatus.system_last_run_at && !sb.enabled,
         scheduled: !!sb.enabled,
         stale: backupIsStale(backupStatus.system_last_run_at, !!sb.enabled, sb.interval_minutes),
     });
-    setNote('system-last-error', backupStatus.system_last_error ? `The last backup did not work: ${backupStatus.system_last_error}` : '');
+    const retrySystem = { label: 'Back up now', run: () => document.getElementById('system-run-btn').click() };
+    showProblem('system-last-error', backupStatus.system_last_error, {
+        lead: 'The last backup did not work.',
+        safe: 'AlvaOS keeps running and your files are safe.',
+        actions: {
+            full: { label: 'Keep fewer restore points', run: openSystemSettings },
+            disk: { label: 'Open Storage', run: () => { window.location.href = 'storage.html'; } },
+            unplugged: retrySystem, friend: retrySystem, password: retrySystem, unknown: retrySystem,
+        },
+    });
     let pending = '';
     if (backupStatus.system_pending_reboot) {
         const point = systemPoints.find((p) => p.snapshot_path === backupStatus.system_pending_snapshot_path);
@@ -319,6 +407,7 @@ function updateStatusUi() {
     setNote('system-pending', pending);
     document.getElementById('system-points').textContent = pointsText(systemPoints);
     document.getElementById('system-run-btn').disabled = unsupported;
+    document.getElementById('pool-run-btn').disabled = false;
     document.getElementById('system-restore-btn').disabled = unsupported || !systemPoints.length;
     document.getElementById('pool-restore-btn').disabled = !poolPoints.length;
 }
@@ -348,7 +437,7 @@ async function saveBackupSettings(payload) {
     const response = await backupApi('/backup/settings', { method: 'POST', json: payload });
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify(data?.error || 'Settings were not saved', 'error');
+        backupNotify(backupPlain(data?.error, 'Settings were not saved'), 'error');
         return false;
     }
     backupSettings = data.settings || backupSettings;
@@ -397,6 +486,7 @@ function openPoolSettings() {
                 <div class="bk-more-body">${targetSelectHtml('ps-target', pb.target_path || '', targets)}</div>
             </details>` : ''}`,
         actions: `
+            <button type="button" class="btn-secondary btn-quiet bk-manage" id="ps-points">Restore points&hellip;</button>
             <button type="button" class="btn-secondary" data-close>Cancel</button>
             <button type="button" class="btn-primary" id="ps-save">Save</button>`,
     });
@@ -407,6 +497,7 @@ function openPoolSettings() {
     dlg.$('#ps-retention').addEventListener('change', () => {
         dlg.$('#ps-keep-wrap').hidden = dlg.$('#ps-retention').value !== 'count';
     });
+    dlg.$('#ps-points').addEventListener('click', () => openPointsManager('pool'));
     dlg.$('#ps-disk').addEventListener('click', () => window.backupDisk?.open());
     dlg.$('#ps-save').addEventListener('click', async (event) => {
         const sources = checkedValues(dlg.dialog, 'ps-source');
@@ -455,11 +546,13 @@ function openSystemSettings() {
                 <div class="bk-more-body">${targetSelectHtml('ss-target', sb.target_path || '', targets)}</div>
             </details>` : ''}`,
         actions: `
+            <button type="button" class="btn-secondary btn-quiet bk-manage" id="ss-points">Restore points&hellip;</button>
             <button type="button" class="btn-secondary" data-close>Cancel</button>
             <button type="button" class="btn-primary" id="ss-save">Save</button>`,
     });
     const syncInterval = () => { dlg.$('#ss-interval').disabled = !dlg.$('#ss-enabled').checked; };
     syncInterval();
+    dlg.$('#ss-points').addEventListener('click', () => openPointsManager('system'));
     dlg.$('#ss-enabled').addEventListener('change', syncInterval);
     dlg.$('#ss-save').addEventListener('click', async (event) => {
         event.target.disabled = true;
@@ -483,12 +576,12 @@ function openSystemSettings() {
 function reportRun(response, data) {
     if (!response || !response.ok || !data) {
         const detailFail = Array.isArray(data?.result?.failed) && data.result.failed.length ? (data.result.failed[0]?.error || '') : '';
-        backupNotify(detailFail || data?.error || 'The backup did not work', 'error');
+        backupNotify(backupPlain(detailFail || data?.error, 'The backup did not work. Your files are safe.'), 'error');
         return;
     }
     const created = Array.isArray(data.created) ? data.created.length : 0;
     const failed = Array.isArray(data.failed) ? data.failed : [];
-    if (failed.length) backupNotify(failed[0]?.error || `Backup finished, but ${failed.length} failed`, 'warning');
+    if (failed.length) backupNotify(backupPlain(failed[0]?.error, `Backup finished, but ${failed.length} could not be copied.`), 'warning');
     else backupNotify(`Backup done: ${created} new restore point${created === 1 ? '' : 's'}`, 'success');
 }
 
@@ -556,7 +649,7 @@ async function rebootSystemNow() {
     const response = await backupApi('/system/power', { method: 'POST', json: { action: 'reboot' } });
     const data = await backupReadJson(response);
     if (!response || !response.ok) {
-        backupNotify(data?.error || 'AlvaOS could not restart', 'error');
+        backupNotify(backupPlain(data?.error, 'AlvaOS could not restart'), 'error');
         return false;
     }
     if (window.handleConnectionError) window.handleConnectionError();
@@ -572,12 +665,16 @@ async function finishRestore(data, fallback) {
 }
 
 async function deleteRestorePoint(snapshotPath) {
-    const ok = await window.showConfirm('Delete this restore point?\nThis cannot be undone. Other restore points stay.', { confirmLabel: 'Delete', danger: true });
+    // Name exactly what goes: which folder and from when.
+    const point = [...poolPoints, ...systemPoints].find((p) => p.snapshot_path === snapshotPath);
+    const what = !point ? 'this restore point'
+        : `${systemPoints.includes(point) ? 'AlvaOS itself' : sourceLabel(point.source_path)}, saved ${backupWhen(point.created_at)}`;
+    const ok = await window.showConfirm(`Delete this restore point?\n${what}. This cannot be undone. Your files and the other restore points stay.`, { confirmLabel: 'Delete restore point', danger: true });
     if (!ok) return false;
     const response = await backupApi('/backup/snapshots', { method: 'DELETE', json: { snapshot_path: snapshotPath } });
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify(data?.error || 'The restore point was not deleted', 'error');
+        backupNotify(backupPlain(data?.error, 'The restore point was not deleted'), 'error');
         return false;
     }
     backupNotify('Restore point deleted', 'success');
@@ -585,7 +682,7 @@ async function deleteRestorePoint(snapshotPath) {
     return true;
 }
 
-function openPoolRestore() {
+function openPoolRestore(startSource) {
     const folders = () => {
         const map = new Map();
         poolPoints.forEach((p) => {
@@ -595,10 +692,11 @@ function openPoolRestore() {
         return [...map.entries()].sort((a, b) => sourceLabel(a[0]).localeCompare(sourceLabel(b[0])));
     };
     const pointsOf = (source) => poolPoints.filter((p) => p.source_path === source);
-    const start = folders().length === 1 ? 'when' : 'what';
+    const only = folders().length === 1 ? folders()[0][0] : '';
+    const first = typeof startSource === 'string' ? startSource : only;
     const flow = openFlow({
         title: 'Restore',
-        start,
+        start: first ? 'when' : 'what',
         screens: {
             what: () => {
                 const list = folders();
@@ -615,74 +713,119 @@ function openPoolRestore() {
                 };
             },
             when: ({ data }) => {
-                const source = data?.source || folders()[0]?.[0];
+                const source = data?.source || first;
                 const pts = pointsOf(source);
+                const yesterday = pts.some((p) => backupDayDiff(new Date(p.created_at)) === 1);
                 return {
                     title: `${sourceLabel(source)}: from when?`,
                     body: pts.length
-                        ? whenListHtml(pts, (p) => `${esc(timeOf(p))}${p.snapshot_class === 'copy' ? ' <small>USB</small>' : ''}`,
-                            (p) => (p.snapshot_class === 'copy' && p.available === false ? ' disabled title="Connect the backup disk first"' : ''))
+                        ? `<p class="flow-lead">Deleted something today? ${yesterday ? 'Pick yesterday\u2019s copy.' : 'Pick the newest copy from before.'}</p>
+                           ${whenListHtml(pts, (p) => `${esc(timeOf(p))}${p.snapshot_class === 'copy' ? ' <small>USB</small>' : ''}`,
+                            (p) => (p.snapshot_class === 'copy' && p.available === false ? ' disabled title="Connect the backup disk first"' : ''))}`
                         : '<p class="flow-lead">No restore points left for this folder.</p>',
-                    mount: (dlg) => dlg.$$('.when-time').forEach((el) => el.addEventListener('click', () => flow.go('how', { source, point: pts[Number(el.dataset.index)] }))),
-                };
-            },
-            how: ({ data }) => {
-                const p = data.point;
-                const isCopy = p.snapshot_class === 'copy';
-                return {
-                    title: 'How?',
-                    body: `
-                        <p class="flow-lead"><strong>${esc(sourceLabel(p.source_path))}</strong> as it was ${esc(backupWhen(p.created_at))}${isCopy ? ', on the USB disk' : ''}.</p>
-                        <div class="flow-choices">
-                            <button type="button" class="flow-choice" id="flow-files"><span class="fc-ic"><i data-lucide="search" aria-hidden="true"></i></span>
-                                <span><strong>Get single files back</strong><small>Pick what you need. Nothing is overwritten.</small></span></button>
-                            <button type="button" class="flow-choice" id="flow-whole"${isCopy ? ' disabled' : ''}><span class="fc-ic"><i data-lucide="refresh-cw" aria-hidden="true"></i></span>
-                                <span><strong>Put the whole folder back</strong><small>${isCopy ? 'Only from restore points on this NAS.' : 'What is there now is kept aside.'}</small></span></button>
-                        </div>
-                        ${isCopy ? '' : '<div class="flow-foot"><span></span><button type="button" class="bk-danger-link" id="flow-delete">Delete this restore point</button></div>'}`,
-                    mount: (dlg) => {
-                        dlg.$('#flow-files').addEventListener('click', () => {
-                            flow.close();
-                            window.openSnapshotBrowser(p.snapshot_path, p.source_path, p.created_at);
-                        });
-                        dlg.$('#flow-whole')?.addEventListener('click', () => flow.go('confirm', { point: p }));
-                        dlg.$('#flow-delete')?.addEventListener('click', async () => {
-                            if (await deleteRestorePoint(p.snapshot_path)) flow.back();
-                        });
-                    },
-                };
-            },
-            confirm: ({ data }) => {
-                const p = data.point;
-                const needPass = restorePasswordNeeded();
-                return {
-                    title: 'Put the folder back?',
-                    body: `<p class="flow-lead"><strong>${esc(sourceLabel(p.source_path))}</strong> goes back to how it was ${esc(backupWhen(p.created_at))}. What is there now is kept aside, not deleted.</p>
-                        ${needPass ? passwordFieldHtml('flow-pass') : ''}`,
-                    actions: '<button type="button" class="btn-primary" id="flow-go">Put folder back</button>',
-                    mount: (dlg) => dlg.$('#flow-go').addEventListener('click', async (event) => {
-                        const passphrase = needPass ? dlg.$('#flow-pass').value : '';
-                        if (needPass && !passphrase) { backupNotify('Type the restore password.', 'warning'); return; }
-                        event.target.disabled = true;
-                        event.target.textContent = 'Restoring\u2026';
-                        const response = await backupApi('/backup/restore', {
-                            method: 'POST',
-                            json: { snapshot_path: p.snapshot_path, source_path: p.source_path || undefined, encryption_passphrase: passphrase || undefined },
-                        });
-                        const result = await backupReadJson(response);
-                        if (!response || !response.ok || !result) {
-                            backupNotify(result?.error || 'The restore did not work', 'error');
-                            event.target.disabled = false;
-                            event.target.textContent = 'Put folder back';
-                            return;
-                        }
+                    mount: (dlg) => dlg.$$('.when-time').forEach((el) => el.addEventListener('click', () => {
+                        const p = pts[Number(el.dataset.index)];
                         flow.close();
-                        await finishRestore(result, 'The folder is back as it was');
-                        await loadDataSnapshots();
-                    }),
+                        window.openSnapshotBrowser(p.snapshot_path, p.source_path, p.created_at, {
+                            onBack: () => openPoolRestore(p.source_path),
+                            onWhole: p.snapshot_class === 'copy' ? null : () => confirmPutBack(p),
+                        });
+                    })),
                 };
             },
         },
+    });
+}
+
+// The whole folder goes back: what is there now is kept aside, and it asks first.
+function confirmPutBack(p) {
+    const needPass = restorePasswordNeeded();
+    const dlg = openDialog({
+        title: 'Put the folder back?',
+        size: 'narrow',
+        body: `<p class="flow-lead"><strong>${esc(sourceLabel(p.source_path))}</strong> goes back to how it was ${esc(backupWhen(p.created_at))}. What is there now is kept aside, not deleted.</p>
+            ${needPass ? passwordFieldHtml('flow-pass') : ''}`,
+        actions: `<button type="button" class="btn-secondary" data-close>Cancel</button>
+            <button type="button" class="btn-primary" id="flow-go">Put folder back</button>`,
+    });
+    dlg.$('#flow-go').addEventListener('click', async (event) => {
+        const passphrase = needPass ? dlg.$('#flow-pass').value : '';
+        if (needPass && !passphrase) { backupNotify('Type the restore password.', 'warning'); return; }
+        event.target.disabled = true;
+        event.target.textContent = 'Restoring\u2026';
+        const response = await backupApi('/backup/restore', {
+            method: 'POST',
+            json: { snapshot_path: p.snapshot_path, source_path: p.source_path || undefined, encryption_passphrase: passphrase || undefined },
+        });
+        const result = await backupReadJson(response);
+        if (!response || !response.ok || !result) {
+            backupNotify(backupPlain(result?.error, 'The restore did not work. Nothing was changed.'), 'error');
+            event.target.disabled = false;
+            event.target.textContent = 'Put folder back';
+            return;
+        }
+        dlg.close();
+        await finishRestore(result, 'The folder is back as it was');
+        await loadDataSnapshots();
+    });
+}
+
+// ----------------------------------------------------------------------------
+// MANAGE RESTORE POINTS (from Settings, away from restoring)
+// ----------------------------------------------------------------------------
+
+function openPointsManager(kind) {
+    const system = kind === 'system';
+    const all = () => (system ? systemPoints : poolPoints.filter((p) => p.snapshot_class !== 'copy'));
+    const sources = [...new Set(all().map((p) => p.source_path))].sort((a, b) => sourceLabel(a).localeCompare(sourceLabel(b)));
+    let source = sources[0];
+    const dlg = openDialog({
+        title: system ? 'System restore points' : 'Restore points',
+        className: 'bk-settings',
+        body: `${!system && sources.length > 1 ? `<div class="bk-field"><select id="pm-source" class="select-input" aria-label="Folder">${sources.map((x) => `<option value="${esc(x)}">${esc(sourceLabel(x))}</option>`).join('')}</select></div>` : ''}
+            <div id="pm-list" class="pm-list"></div>`,
+        actions: '<button type="button" class="btn-secondary" data-close>Close</button>',
+    });
+    const draw = () => {
+        const list = all().filter((p) => system || p.source_path === source);
+        dlg.$('#pm-list').innerHTML = list.length
+            ? list.map((p, i) => `<div class="pm-row"><span>${esc(backupFormatDate(p.created_at))}</span>
+                <button type="button" class="bk-danger-link" data-index="${i}">Delete</button></div>`).join('')
+            : '<p class="flow-lead">No restore points.</p>';
+        dlg.$$('#pm-list [data-index]').forEach((btn) => btn.addEventListener('click', async () => {
+            if (await deleteRestorePoint(list[Number(btn.dataset.index)].snapshot_path)) draw();
+        }));
+    };
+    dlg.$('#pm-source')?.addEventListener('change', (event) => { source = event.target.value; draw(); });
+    draw();
+}
+
+function openBuddyCopiesManager(nodeId) {
+    selectedBuddyRestorePeerId = nodeId;
+    const name = buddyName(buddyFindPeer(nodeId));
+    const dlg = openDialog({
+        title: `Copies at ${esc(name)}\u2019s`,
+        className: 'bk-settings',
+        body: '<div id="pm-list" class="pm-list"><div class="flow-loading">Looking&hellip;</div></div>',
+        actions: '<button type="button" class="btn-secondary" data-close>Close</button>',
+    });
+    const draw = () => {
+        const list = buddyRemoteSnapshots;
+        dlg.$('#pm-list').innerHTML = list.length
+            ? list.map((item, i) => `<div class="pm-row"><span>${esc(item.source_path === '/' ? 'AlvaOS itself' : sourceLabel(item.source_path))}, ${esc(backupFormatDate(item.created_at))}</span>
+                <button type="button" class="bk-danger-link" data-index="${i}">Delete</button></div>`).join('')
+            : `<p class="flow-lead">${esc(name)} has no copies from you.</p>`;
+        dlg.$$('#pm-list [data-index]').forEach((btn) => btn.addEventListener('click', async () => {
+            const item = list[Number(btn.dataset.index)];
+            selectedBuddyRestorePeerId = nodeId;
+            const needs = item.kind === 'vault' && Boolean(item.needs_passphrase);
+            if (await deleteBuddyRemoteSnapshot(item.id, needs) && !dlg.closed) draw();
+        }));
+    };
+    loadBuddyRemoteSnapshots().then((ok) => {
+        if (dlg.closed) return;
+        if (ok) draw();
+        else dlg.$('#pm-list').innerHTML = '<p class="flow-lead">Could not load the list. Your copies are not affected.</p>';
     });
 }
 
@@ -709,13 +852,9 @@ function openSystemRestore() {
                 return {
                     title: 'Go back to this point?',
                     body: `<p class="flow-lead">AlvaOS goes back to how it was ${esc(backupWhen(p.created_at))} the next time it restarts. Your files are not touched.</p>
-                        ${needPass ? passwordFieldHtml('flow-pass') : ''}
-                        <div class="flow-foot"><span></span><button type="button" class="bk-danger-link" id="flow-delete">Delete this restore point</button></div>`,
+                        ${needPass ? passwordFieldHtml('flow-pass') : ''}`,
                     actions: '<button type="button" class="btn-primary" id="flow-go">Go back at next restart</button>',
                     mount: (dlg) => {
-                        dlg.$('#flow-delete').addEventListener('click', async () => {
-                            if (await deleteRestorePoint(p.snapshot_path)) flow.back();
-                        });
                         dlg.$('#flow-go').addEventListener('click', async (event) => {
                             const passphrase = needPass ? dlg.$('#flow-pass').value : '';
                             if (needPass && !passphrase) { backupNotify('Type the restore password.', 'warning'); return; }
@@ -726,7 +865,7 @@ function openSystemRestore() {
                             });
                             const result = await backupReadJson(response);
                             if (!response || !response.ok || !result) {
-                                backupNotify(result?.error || 'Going back could not be prepared', 'error');
+                                backupNotify(backupPlain(result?.error, 'Going back could not be prepared'), 'error');
                                 event.target.disabled = false;
                                 return;
                             }
@@ -796,8 +935,7 @@ function renderBuddyStatus() {
             ? `Sending to ${backupJoinNames(sending.map(buddyName))} automatically.`
             : 'Paired, but nothing is sent automatically yet.';
     }
-    const pill = document.getElementById('buddy-status-pill');
-    if (pill) { pill.className = `pill ${cls}`; pill.textContent = label; }
+    setState('buddy-status-state', cls, label);
     document.getElementById('buddy-status-ic')?.classList.toggle('warn', cls !== 'ok');
     const subEl = document.getElementById('buddy-status-sub');
     if (subEl) subEl.textContent = sub;
@@ -814,9 +952,9 @@ function renderBuddyStatus() {
         return `
         <div class="buddy-row">
             <div class="buddy-row-text">
-                <div class="buddy-row-name">${esc(buddyName(peer))}<span class="pill ${online ? 'ok' : 'neutral'}">${online ? 'Online' : 'Offline'}</span></div>
+                <div class="buddy-row-name">${esc(buddyName(peer))}<span class="bk-state ${online ? 'ok' : 'idle'}">${online ? 'Online' : 'Offline'}</span></div>
                 <div class="buddy-row-sub">${esc(buddySendingText(peer))}</div>
-                ${peer.last_error ? `<div class="buddy-row-err">${esc(peer.last_error)}</div>` : ''}
+                ${peer.last_error ? `<div class="buddy-row-err">${esc(backupPlain(peer.last_error, 'The last sending did not work.'))}${problemDetails(peer.last_error)}</div>` : ''}
             </div>
             <div class="buddy-row-actions">
                 <button type="button" class="btn-secondary buddy-send-btn" data-node-id="${node}">Send now</button>
@@ -853,7 +991,7 @@ async function saveBuddyPeerPolicy(nodeId, payload) {
     const response = await backupApi(`/backup/buddy/peers/${encodeURIComponent(nodeId)}/policy`, { method: 'POST', json: payload });
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify(data?.error || 'Settings were not saved', 'error');
+        backupNotify(backupPlain(data?.error, 'Settings were not saved'), 'error');
         return false;
     }
     return true;
@@ -872,7 +1010,7 @@ async function saveBuddyGlobal(changes) {
     const response = await backupApi('/backup/buddy/settings', { method: 'POST', json: payload });
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify(data?.error || 'Settings were not saved', 'error');
+        backupNotify(backupPlain(data?.error, 'Settings were not saved'), 'error');
         return false;
     }
     buddySettings = data.settings || buddySettings;
@@ -926,6 +1064,7 @@ function openBuddyPeerSettings(nodeId) {
                         <input type="number" min="0" max="366" class="select-input" id="bp-${key}" value="${keep(key, fallback)}" aria-label="${label}"><span class="bk-unit">${label}</span>`).join('')}
                 </div><p class="bk-hint">The newest is always kept.</p></div>
             </details>
+            <div class="bk-field"><button type="button" class="btn-secondary" id="bp-copies">Manage copies at ${esc(name)}&rsquo;s&hellip;</button></div>
             <details class="bk-more"><summary>Connection</summary>
                 <div class="bk-more-body">
                     <dl class="bk-facts">
@@ -942,6 +1081,7 @@ function openBuddyPeerSettings(nodeId) {
     });
     syncBuddyWhen(dlg, 'bp');
     dlg.$('#bp-interval').addEventListener('change', () => syncBuddyWhen(dlg, 'bp'));
+    dlg.$('#bp-copies').addEventListener('click', () => openBuddyCopiesManager(peer.node_id));
     dlg.$('#bp-test').addEventListener('click', () => testBuddyPeerConnection(peer.node_id));
     dlg.$('#bp-remove').addEventListener('click', async () => {
         if (await removeBuddyPeer(peer.node_id)) dlg.close();
@@ -1053,14 +1193,14 @@ function openBuddySettings() {
 async function requestBuddyToken(expiresMinutes) {
     const response = await backupApi('/backup/pairing/generate', { method: 'POST', json: { expires_minutes: expiresMinutes } });
     const data = await backupReadJson(response);
-    if (!response || !response.ok || !data) throw new Error(data?.error || 'The code could not be made.');
+    if (!response || !response.ok || !data) throw new Error(backupPlain(data?.error, 'The code could not be made.'));
     return data.token || '';
 }
 
 async function pairWithBuddyToken(token) {
     const response = await backupApi('/backup/pairing/validate', { method: 'POST', json: { token } });
     const data = await backupReadJson(response);
-    if (!response || !response.ok || !data) throw new Error(data?.error || 'Pairing did not work.');
+    if (!response || !response.ok || !data) throw new Error(backupPlain(data?.error, 'Pairing did not work.'));
     return data;
 }
 
@@ -1107,7 +1247,7 @@ function openBuddyPairing() {
                     dlg.$('#flow-make').addEventListener('click', async (event) => {
                         event.target.disabled = true;
                         try { go('show', { token: await requestBuddyToken(Number(dlg.$('#flow-valid').value)) }); } catch (err) {
-                            backupNotify(err.message, 'error');
+                            backupNotify(backupPlain(err.message, 'Pairing did not work.'), 'error');
                             event.target.disabled = false;
                         }
                     });
@@ -1143,11 +1283,11 @@ function openBuddyPairing() {
                             const result = await pairWithBuddyToken(token);
                             await loadBuddyStatus();
                             if (result?.reciprocal?.success === false) {
-                                backupNotify(`Paired here. Your buddy's NAS said: ${result.reciprocal.error || 'unknown error'}`, 'warning');
+                                backupNotify(`Paired here. ${backupPlain(result.reciprocal.error, 'Your buddy\u2019s AlvaOS could not finish its side.')}`, 'warning');
                             }
                             continueWith(arrived() || result?.peer || null);
                         } catch (err) {
-                            backupNotify(err.message, 'error');
+                            backupNotify(backupPlain(err.message, 'Pairing did not work.'), 'error');
                             event.target.disabled = false;
                         }
                     });
@@ -1286,7 +1426,7 @@ async function loadBuddyRemoteSnapshots(refresh = false, passphrase = '') {
         : await backupApi(`/backup/buddy/remote/snapshots?node_id=${encodeURIComponent(nodeId)}`);
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify(data?.error || 'Could not load what your buddy keeps', 'error');
+        backupNotify(backupPlain(data?.error, 'Could not load what your buddy keeps'), 'error');
         return false;
     }
     if (refresh && data.vault_error) {
@@ -1297,7 +1437,7 @@ async function loadBuddyRemoteSnapshots(refresh = false, passphrase = '') {
             });
             if (entered) return loadBuddyRemoteSnapshots(true, entered);
         } else {
-            backupNotify(data.vault_error, 'error');
+            backupNotify(backupPlain(data.vault_error, 'Your copies could not be opened.'), 'error');
         }
     }
     buddyRemoteSnapshots = Array.isArray(data.streams) ? data.streams : [];
@@ -1386,13 +1526,9 @@ function openBuddyRestore() {
                     body: `<p class="flow-lead">${system
                         ? `AlvaOS goes back to ${esc(peerName())}&rsquo;s copy from ${esc(backupWhen(item.created_at).replace(/^on /, ''))} the next time it restarts.`
                         : `<strong>${esc(label(item.source_path))}</strong> goes back to how it was ${esc(backupWhen(item.created_at))}. What is there now is kept aside, not deleted.`}</p>
-                        ${needPass ? passwordFieldHtml('flow-pass') : ''}
-                        <div class="flow-foot"><span></span><button type="button" class="bk-danger-link" id="flow-delete">Delete this copy at ${esc(peerName())}&rsquo;s</button></div>`,
+                        ${needPass ? passwordFieldHtml('flow-pass') : ''}`,
                     actions: `<button type="button" class="btn-primary" id="flow-go">${go}</button>`,
                     mount: (dlg) => {
-                        dlg.$('#flow-delete').addEventListener('click', async () => {
-                            if (await deleteBuddyRemoteSnapshot(item.id, item.kind === 'vault' && needPass)) flow.back();
-                        });
                         dlg.$('#flow-go').addEventListener('click', async (event) => {
                             const passphrase = needPass ? dlg.$('#flow-pass').value : '';
                             if (needPass && !passphrase) { backupNotify('Type the restore password.', 'warning'); return; }
@@ -1404,7 +1540,7 @@ function openBuddyRestore() {
                             });
                             const result = await backupReadJson(response);
                             if (!response || !response.ok || !result) {
-                                backupNotify(result?.error || 'The restore did not work', 'error');
+                                backupNotify(backupPlain(result?.error, 'The restore did not work'), 'error');
                                 event.target.disabled = false;
                                 event.target.textContent = go;
                                 return;
@@ -1423,7 +1559,11 @@ function openBuddyRestore() {
 async function deleteBuddyRemoteSnapshot(streamId, needsPassword = false) {
     const nodeId = String(selectedBuddyRestorePeerId || '').trim();
     if (!nodeId || !streamId) return false;
-    const ok = await window.showConfirm('Delete this copy at your buddy?\nThis cannot be undone. Other copies stay.', { confirmLabel: 'Delete', danger: true });
+    const item = buddyRemoteSnapshots.find((x) => String(x.id) === String(streamId));
+    const whose = buddyName(buddyFindPeer(nodeId));
+    const what = !item ? 'This copy'
+        : `${item.source_path === '/' ? 'AlvaOS itself' : sourceLabel(item.source_path)}, saved ${backupWhen(item.created_at)}`;
+    const ok = await window.showConfirm(`Delete this copy at ${whose}\u2019s?\n${what}. This cannot be undone. Your files here and the other copies stay.`, { confirmLabel: 'Delete copy', danger: true });
     if (!ok) return false;
     let passphrase = '';
     if (needsPassword) {
@@ -1437,7 +1577,7 @@ async function deleteBuddyRemoteSnapshot(streamId, needsPassword = false) {
     });
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify(data?.error || 'The copy was not deleted', 'error');
+        backupNotify(backupPlain(data?.error, 'The copy was not deleted'), 'error');
         return false;
     }
     backupNotify('Copy deleted', 'success');
@@ -1453,7 +1593,7 @@ async function restartBuddyTunnel() {
     const response = await backupApi('/backup/pairing/restart', { method: 'POST', json: {} });
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify(data?.error || 'Could not reconnect the buddies', 'error');
+        backupNotify(backupPlain(data?.error, 'Could not reconnect the buddies'), 'error');
         return;
     }
     backupNotify('Buddies reconnected', 'success');
@@ -1468,11 +1608,11 @@ async function removeBuddyPeer(nodeId) {
     const response = await backupApi('/backup/pairing/remove', { method: 'POST', json: { node_id: target } });
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify(data?.error || 'The buddy was not removed', 'error');
+        backupNotify(backupPlain(data?.error, 'The buddy was not removed'), 'error');
         return false;
     }
     if (data?.reciprocal?.attempted === true && data?.reciprocal?.success === false) {
-        backupNotify(`Removed here, but their NAS did not answer: ${data.reciprocal.error || 'unknown error'}`, 'warning');
+        backupNotify('Removed here, but their AlvaOS did not answer.', 'warning');
     } else {
         backupNotify('Buddy removed', 'success');
     }
@@ -1484,10 +1624,10 @@ async function testBuddyPeerConnection(nodeId) {
     const response = await backupApi('/backup/pairing/test', { method: 'POST', json: { node_id: nodeId } });
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify(data?.error || 'The connection test failed', 'error');
+        backupNotify(backupPlain(data?.error, 'The connection test failed'), 'error');
         return;
     }
-    backupNotify(data.message || (data.connection_ok ? 'The connection works' : 'The connection test failed'), data.connection_ok ? 'success' : 'warning');
+    backupNotify(data.connection_ok ? 'The connection works' : backupPlain(data.message, 'Your buddy\u2019s AlvaOS did not answer.'), data.connection_ok ? 'success' : 'warning');
     await loadBuddyStatus();
 }
 
@@ -1512,14 +1652,14 @@ async function syncBuddyNow(nodeId, options = {}) {
     const response = await backupApi('/backup/buddy/sync', { method: 'POST', json: payload });
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify(data?.error || 'Sending did not work', 'error');
+        backupNotify(backupPlain(data?.error, 'Sending did not work'), 'error');
         return;
     }
     const firstFailure = Array.isArray(data.failed) && data.failed.length ? String(data.failed[0]?.error || '').trim() : '';
     if (String(data.status || '') === 'success') backupNotify(`Sent to ${buddyName(peer)}`, 'success');
-    else if (String(data.status || '') === 'partial') backupNotify(firstFailure ? `Sent, with warnings: ${firstFailure}` : 'Sent, with warnings', 'warning');
+    else if (String(data.status || '') === 'partial') backupNotify(backupPlain(firstFailure, 'Sent, with warnings.'), 'warning');
     else if (firstFailure.toLowerCase().includes('peer is missing api secret')) backupNotify('Sending did not work. Remove this buddy and pair again once.', 'error');
-    else backupNotify(firstFailure || 'Sending did not work', 'error');
+    else backupNotify(backupPlain(firstFailure, 'Sending did not work. Your files are safe.'), 'error');
     await loadBuddyStatus();
 }
 
@@ -1586,7 +1726,7 @@ function exportRecoveryKit() {
         const response = await backupApi('/backup/buddy/recovery-kit', { method: 'POST', json: { passphrase: first } });
         const data = await backupReadJson(response);
         if (!response || !response.ok || !data?.kit) {
-            backupNotify(data?.error || 'Could not create the recovery kit', 'error');
+            backupNotify(backupPlain(data?.error, 'Could not create the recovery kit'), 'error');
             dlg.$('#kit-go').disabled = false;
             return;
         }
@@ -1610,7 +1750,7 @@ async function restoreFromKit(kit, passphrase) {
         response = await backupApi('/backup/buddy/recovery-kit/import', { method: 'POST', json: { kit, passphrase, replace: true } });
         data = await backupReadJson(response);
     }
-    if (!response || !response.ok || !data) throw new Error(data?.error || 'Could not restore from the recovery kit.');
+    if (!response || !response.ok || !data) throw new Error(backupPlain(data?.error, 'Could not restore from the recovery kit.'));
     await loadBuddyStatus();
     await loadRecoveryKitStatus();
     return data;
@@ -1675,29 +1815,29 @@ function importRecoveryKit() {
 async function loadBackupSettings() {
     const response = await backupApi('/backup/settings');
     const data = await backupReadJson(response);
-    if (!response || !response.ok || !data) {
-        backupNotify('Could not load the backup settings', 'error');
-        return;
-    }
+    if (!response || !response.ok || !data) return false;
     backupSettings = data.settings || {};
     backupStatus = data.status || {};
     updateStatusUi();
+    return true;
 }
 
 async function loadBackupStatus() {
     const response = await backupApi('/backup/status');
     const data = await backupReadJson(response);
-    if (!response || !response.ok || !data) return;
+    if (!response || !response.ok || !data) return false;
     backupStatus = data.status || backupStatus || {};
     backupSystemState = data.system || backupSystemState || {};
     updateStatusUi();
+    return true;
 }
 
 async function loadBuddyStatus() {
     const response = await backupApi('/backup/pairing/status');
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify(data?.error || 'Could not load the buddy status', 'error');
+        setState('buddy-status-state', 'idle', 'Unknown');
+        document.getElementById('buddy-status-sub').textContent = 'Could not check your buddies. Your files are safe.';
         return;
     }
     buddyState = data;
@@ -1708,10 +1848,7 @@ async function loadBuddyStatus() {
 async function loadBackupSources() {
     const response = await backupApi('/backup/sources');
     const data = await backupReadJson(response);
-    if (!response || !response.ok || !data) {
-        backupNotify('Could not load the folder list', 'error');
-        return;
-    }
+    if (!response || !response.ok || !data) return;
     backupSources = data.sources || [];
     updateStatusUi();
     renderBuddyStatus();
@@ -1727,7 +1864,7 @@ async function loadDataSnapshots() {
     const response = await backupApi('/backup/snapshots?snapshot_class=data');
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify('Could not load the restore points', 'error');
+        document.getElementById('pool-points').textContent = 'Could not load';
         return;
     }
     // Copies on the USB backup disk (backup-disk.js) can be restored from too.
@@ -1742,7 +1879,7 @@ async function loadSystemSnapshots() {
     const response = await backupApi('/backup/system/snapshots');
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
-        backupNotify('Could not load the restore points', 'error');
+        document.getElementById('system-points').textContent = 'Could not load';
         return;
     }
     systemPoints = (data.snapshots || []).slice()
@@ -1833,19 +1970,35 @@ function initBackupHandlers() {
     });
 }
 
-async function initBackupPage() {
-    initTabs();
-    initBackupHandlers();
-    await loadBackupSettings(); // first: the rest reads the settings
+// Without the settings and status nothing on the page is known: one block, no buttons.
+async function loadBackupPage() {
+    const failure = document.getElementById('bk-failure');
+    const content = document.getElementById('bk-content');
+    const ok = await loadBackupSettings() && await loadBackupStatus(); // first: the rest reads the settings
+    failure.hidden = ok;
+    content.hidden = !ok;
+    if (!ok) {
+        window.renderLoadFailure(failure, {
+            title: 'Could not load your backups',
+            detail: 'AlvaOS did not answer. Your files and restore points are not affected.',
+            onRetry: loadBackupPage,
+        });
+        return;
+    }
     await Promise.all([
         loadBackupSources(),
         loadBackupTargets(),
         loadDataSnapshots(),
         loadSystemSnapshots(),
-        loadBackupStatus(),
         loadBuddyStatus(),
         loadRecoveryKitStatus(),
     ]);
+}
+
+async function initBackupPage() {
+    initTabs();
+    initBackupHandlers();
+    await loadBackupPage();
 }
 
 if (document.readyState === 'loading') {

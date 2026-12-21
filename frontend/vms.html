@@ -9,11 +9,10 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="notifications.css">
     <style>
-        .vm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0 16px; flex-wrap: wrap; }
-        .vm-head-actions { margin-bottom: var(--space-lg); }
+        .vm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
         .dash-footer a { color: var(--text-secondary); text-decoration: none; }
-        .vm-head .page-head { flex: 1 1 360px; }
-        .vm-head-actions { display: flex; gap: 10px; align-items: center; }
+        .vm-head .page-head { flex: 1 1 220px; }
+        .vm-head-actions { display: flex; gap: 10px; align-items: center; margin-bottom: var(--space-lg); }
         .vm-head-actions:empty { display: none; }
         .vm-card { margin-top: 14px; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); padding: 18px 20px; }
         .vm-card h2 { margin: 0 0 4px; font-size: 1.05rem; }
@@ -160,7 +159,7 @@
             <div class="vm-head">
                 <header class="page-head">
                     <h1>Virtual machines</h1>
-                    <p>Run Windows, Linux or anything else inside this NAS, each in its own window in the browser. The disks live in a shared folder, so restore points and backups cover them too.</p>
+                    <p>Run Windows, Linux and more on this NAS.</p>
                 </header>
                 <div class="vm-head-actions" id="vm-actions"></div>
             </div>

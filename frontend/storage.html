@@ -31,13 +31,6 @@
         }
 
 
-        .tab-head {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 12px;
-            margin-bottom: 12px;
-        }
         .tab-intro {
             color: var(--text-secondary);
             font-size: 0.9rem;
@@ -294,23 +287,22 @@
             color: var(--accent-danger);
             margin-top: 4px;
         }
-        .connect-section {
-            margin-bottom: 14px;
-            text-align: left;
-        }
-        .connect-section h4 {
-            font-size: 0.9rem;
-            margin: 0 0 6px;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            color: var(--text-primary);
-        }
-        .connect-section p {
-            font-size: 0.85rem;
-            color: var(--text-secondary);
-            margin: 0 0 6px;
-        }
+        .connect-seg { display: flex; margin-bottom: 14px; }
+        .connect-seg button { flex: 1; font-size: 0.9rem; padding: 8px 6px; }
+        #connect-steps p { margin: 0 0 8px; }
+        #connect-steps .connect-fallback { margin: 8px 0 0; font-size: 0.9rem; color: var(--text-secondary); }
+        .connect-fallback code { user-select: all; overflow-wrap: anywhere; }
+        .connect-more { margin-top: 14px; }
+        .connect-more summary { cursor: pointer; color: var(--text-secondary); margin-bottom: 8px; }
+        @media (max-width: 760px) { .connect-seg button, .connect-more summary { min-height: 44px; } }
+        .share-who { margin: 0; }
+        .modal-body .form-field.modal-details { margin-bottom: 0; }
+        .share-who .choice { padding: 8px 10px; }
+        .share-who .choice span { line-height: 1.35; display: block; }
+        #share-access .people-list { max-height: 130px; gap: 0; }
+        #share-access .person-access { padding: 2px 0; }
+        #share-access .person-access select { min-height: 0; padding-top: 6px; padding-bottom: 6px; }
+        @media (max-width: 760px) { #share-access .person-access select { min-height: 44px; } }
         .pool-grid {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
@@ -768,6 +760,17 @@
         }
         .health-dot.ok { background: var(--accent-success); }
         .health-dot.bad { background: var(--accent-danger); }
+        .health-dot.warn, .member-chip .dot.warn { background: var(--accent-warning); }
+        /* State: a dot and a word */
+        .pill, .pill.ok, .pill.warn, .pill.bad { background: none; padding: 0; font-size: 0.85rem; }
+        .pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+        /* Replacing a failing disk, on its row */
+        .disk-fix { grid-column: 2 / -1; margin-top: 8px; font-size: 0.92rem; }
+        .disk-fix p { margin: 0 0 6px; }
+        .disk-fix ol { margin: 0 0 10px; padding-left: 1.2rem; color: var(--text-secondary); }
+        .disk-fix li { margin-bottom: 2px; }
+        @media (max-width: 760px) { .disk-fix { grid-column: 1 / -1; } .disk-fix button { min-height: 44px; width: 100%; } }
+        .page-head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
         .disk-choice { display: flex; align-items: center; }
         .disk-pick .choice, #replace-targets .choice { align-items: center; }
         .disk-pick .choice input, #replace-targets .choice input { margin-top: 0; }
@@ -802,18 +805,14 @@
             .member-row.compact { grid-template-columns: 1fr; }
             .member-row.compact .member-status { justify-content: flex-start; grid-column: 1; }
         }
-        .subvol-new { display: flex; gap: 8px; margin-bottom: 14px; }
-        .subvol-new input { flex: 1; min-width: 0; }
-        .subvol-list { display: grid; gap: 8px; }
-        .subvol-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border-default); border-radius: var(--radius-default); }
-        .subvol-row strong { display: block; color: var(--text-primary); }
-        .subvol-row span { font-size: 0.8rem; color: var(--text-secondary); overflow-wrap: anywhere; }
         /* Disk health dialog */
         .smart-loading { margin: 0; }
-        .smart-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
-        .smart-tiles > div { background: var(--bg-primary); padding: 12px; border-radius: 6px; text-align: center; display: grid; gap: 2px; }
-        .smart-tiles span { font-size: 0.8rem; color: var(--text-secondary); }
-        .smart-tiles strong { font-size: 1.2rem; color: var(--text-primary); }
+        .smart-summary { margin: 0 0 8px; font-size: 1.15rem; font-weight: 600; color: var(--text-primary); }
+        .smart-summary::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 10px; background: var(--accent-success); }
+        .smart-summary.warn::before { background: var(--accent-warning); }
+        .smart-summary.bad::before { background: var(--accent-danger); }
+        .smart-problem { margin: 0 0 8px; }
+        .smart-attrs { margin-top: 8px; }
         .smart-note { margin: 0; padding: 14px 16px; background: var(--bg-primary); border-radius: 6px; color: var(--text-secondary); }
         .smart-note.warn { border-left: 4px solid var(--accent-warning); }
         .smart-note strong { color: var(--text-primary); }
@@ -888,9 +887,15 @@
 
         <main class="content-scroll" id="main-content" tabindex="-1">
             <div id="update-banner-slot"></div>
-            <header class="page-head">
-                <h1>Storage</h1>
-                <p>Your disks, the pools they form and the shared folders on them.</p>
+            <header class="page-head page-head-row">
+                <div>
+                    <h1>Storage</h1>
+                    <p>Pool: your disks together. Shared folders live on it.</p>
+                </div>
+                <div>
+                    <button id="create-pool-btn" class="btn-primary"><i data-lucide="plus" aria-hidden="true"></i> Create pool</button>
+                    <button id="create-share-btn" class="btn-primary" hidden><i data-lucide="plus" aria-hidden="true"></i> Add share</button>
+                </div>
             </header>
 
             <!-- Tab Navigation -->
@@ -903,10 +908,6 @@
             <!-- Pools Tab -->
             <div class="tab-content active" id="tab-pools">
                 <div id="pools-overview">
-                    <div class="tab-head">
-                        <h2 class="section-heading">Pools</h2>
-                        <button id="create-pool-btn" class="btn-primary"><i data-lucide="plus" aria-hidden="true"></i> Create pool</button>
-                    </div>
                     <div id="pools-container" class="pool-grid">
                         <div class="tab-loading">Loading pools…</div>
                     </div>
@@ -924,10 +925,6 @@
 
             <!-- Shares Tab -->
             <div class="tab-content" id="tab-shares">
-                <div class="tab-head">
-                    <h2 class="section-heading">Shared folders</h2>
-                    <button id="create-share-btn" class="btn-primary"><i data-lucide="plus" aria-hidden="true"></i> Add share</button>
-                </div>
                 <div id="shares-container" class="pool-grid">
                     <div class="tab-loading">Loading shares…</div>
                 </div>

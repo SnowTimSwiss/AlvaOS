@@ -12,7 +12,7 @@
     async function api(path, options = {}) {
         const res = await backupApi(path, options);
         const data = res ? await backupReadJson(res) : null;
-        if (!res || !res.ok) throw new Error((data && data.error) || 'That did not work.');
+        if (!res || !res.ok) throw new Error(backupPlain(data && data.error, 'That did not work.'));
         return data;
     }
 
@@ -128,7 +128,7 @@
                 <dt>State</dt><dd>${esc(s.text)}</dd>
                 <dt>Last copy</dt><dd>${state.last_copy_at ? esc(when(state.last_copy_at)) : 'Not yet'}</dd>
             </dl>
-            ${state.last_error && !state.running ? `<p class="status-note bad" style="margin:0 0 12px">${esc(state.last_error)}</p>` : ''}
+            ${state.last_error && !state.running ? `<div class="bk-problem" style="margin:0 0 12px"><p><strong>The last copy did not work.</strong> ${esc(backupPlain(state.last_error, ''))}${backupProblem(state.last_error)?.kind === 'disk' ? '' : ' Your files on this NAS are not changed.'}</p>${problemDetails(state.last_error)}</div>` : ''}
             <div class="bk-line">
                 ${state.connected && !state.running ? '<button type="button" class="btn-secondary" id="copy-run">Copy now</button>' : ''}
                 ${state.mounted && !state.running ? '<button type="button" class="btn-secondary" id="copy-eject">Safely remove</button>' : ''}

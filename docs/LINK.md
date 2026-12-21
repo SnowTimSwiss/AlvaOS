@@ -26,7 +26,7 @@ One QUIC stream per request; the first line names a **service**:
 
 Everyone else is refused; a stranger cannot even reach the Hub's sign-in page. A paired phone still signs in as its person (the session token from pairing).
 
-**What the NAS sees:** for every allowed peer the daemon has an address on the loopback network (`127.95.x.y`) and connects to the service *from that address*. The Hub then counts failed sign-ins per phone, and the backup code identifies a buddy by it (peer `tunnel_ip`). Removing a phone in the Hub (Devices) or a buddy (Backup › Buddy) takes its key off the list at once. Settings › AlvaOS Link switches Link off for everyone.
+**What the NAS sees:** for every allowed peer the daemon has an address on the loopback network (`127.95.x.y`) and connects to the service *from that address*. The Hub then counts failed sign-ins per phone, and the backup code identifies a buddy by it (peer `tunnel_ip`). Removing a phone in the Hub (Devices) or a buddy (Backup › At a friend's) takes its key off the list at once. Settings › AlvaOS Link switches Link off for everyone.
 
 ## Phones (the Android app)
 

@@ -185,11 +185,17 @@ function showStorageTab(tabName) {
         location.replace('users.html');
         return;
     }
-    const poolId = String(tabName || '').startsWith('pool=') ? decodeURIComponent(tabName.slice(5)) : '';
+    let poolId = String(tabName || '').startsWith('pool=') ? decodeURIComponent(tabName.slice(5)) : '';
+    if (String(tabName || '').startsWith('space=')) {
+        poolId = decodeURIComponent(tabName.slice(6));
+        wantedSpace = poolId;
+    }
     const name = poolId ? 'pools' : (STORAGE_TABS.includes(tabName) ? tabName : 'pools');
     const hash = poolId ? `pool=${encodeURIComponent(poolId)}` : name;
     document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
     document.querySelectorAll('.tab-content').forEach((c) => c.classList.toggle('active', c.id === `tab-${name}`));
+    document.getElementById('create-pool-btn').hidden = name !== 'pools' || !!poolId;
+    document.getElementById('create-share-btn').hidden = name !== 'shares';
     if (location.hash.slice(1) !== hash) {
         history.replaceState(null, '', hash === 'pools' ? location.pathname : `#${hash}`);
     }
@@ -255,6 +261,14 @@ async function loadDisks({ quiet = false } = {}) {
         }
         const poolsData = await poolsResponse.json();
         storagePoolsCache = Array.isArray(poolsData.pools) ? poolsData.pools : [];
+        await Promise.all(poolsForNewDisks().filter((p) => p.total_bytes).map(async (pool) => {
+            try {
+                const activity = await apiFetch(`${API_BASE}/storage/pools/${encodeURIComponent(pool.id)}/activity`, { headers });
+                if (activity.ok) poolActivity[pool.id] = await activity.json();
+            } catch {
+                // Without the counters the disks' own health is still shown.
+            }
+        }));
         displayDisks(data.disks, data.error);
     } catch (error) {
         console.error('Error loading disks:', error);
@@ -292,28 +306,53 @@ function selfTestText(disk) {
     return '';
 }
 
-// A small dot for a disk's health: green healthy, red failing, grey unknown.
+// What is wrong with a disk, or null: its own verdict, or what the nightly
+// checks recorded ({severity: 'critical' | 'warning', text}).
+function diskProblem(disk) {
+    if (!disk) return null;
+    if (disk.smart_status === 'failed') return { severity: 'critical', text: 'The disk reports that it is failing. Replace it soon.' };
+    if (disk.self_test && disk.self_test.problem) return disk.self_test.problem;
+    return ioErrors(disk) ? { severity: 'warning', text: 'It had read or write errors. Replace it soon.' } : null;
+}
+
+// Errors its pool counted for this disk, although the disk may say it is fine.
+function ioErrors(disk) {
+    const usage = disk.usage || {};
+    if (usage.role !== 'pool') return 0;
+    const pool = storagePoolsCache.find((p) => String(p.id) === String(usage.pool_id));
+    const member = pool && poolMembers(pool).find((m) => !m.missing && (diskForMember(m) || {}).name === disk.name);
+    return member ? memberErrors(pool, member) : 0;
+}
+
+// A small dot for a disk's health: green healthy, red failing, amber errors, grey unknown.
 // Temperature, connection and self-tests are in "Health details".
 function diskHealthDot(disk) {
-    const state = disk.smart_status === 'healthy' ? ['ok', 'Healthy'] : disk.smart_status === 'failed' ? ['bad', 'Failing'] : ['', 'Health unknown'];
+    const problem = diskProblem(disk);
+    const state = problem ? (problem.severity === 'critical' ? ['bad', 'Failing'] : ['warn', 'Reports errors'])
+        : disk.smart_status === 'healthy' ? ['ok', 'Healthy'] : ['', 'Health unknown'];
     return `<span class="health-dot ${state[0]}" role="img" aria-label="${state[1]}" title="${state[1]}"></span>`;
 }
 
 function diskHealthPill(disk) {
-    if (disk.smart_status === 'healthy') return '<span class="pill ok">Healthy</span>';
-    if (disk.smart_status === 'failed') return '<span class="pill bad">Failing</span>';
-    return '';
+    const problem = diskProblem(disk);
+    if (problem) return problem.severity === 'critical' ? '<span class="pill bad">Failing</span>' : '<span class="pill warn">Check disk</span>';
+    return disk.smart_status === 'healthy' ? '<span class="pill ok">Healthy</span>' : '';
 }
 
 function diskActions(disk) {
     const usage = disk.usage || {};
     const name = jsArg(disk.name);
     const buttons = [];
-    if (usage.can_add_to_pool) {
+    // A failing disk is not offered for a pool, and while another one needs
+    // replacing, "Add to pool" is not the blue button.
+    const failingHere = (diskProblem(disk) || {}).severity === 'critical';
+    const somethingFailing = missingMembers().length > 0
+        || storageDisksCache.some((d) => d.usage && d.usage.role === 'pool' && diskProblem(d));
+    if (usage.can_add_to_pool && !failingHere) {
         const targets = poolsForNewDisks();
-        buttons.push(`<button type="button" class="${targets.length ? 'btn-secondary' : 'btn-primary'}" onclick="createPoolWithDisk('${name}')">Create pool</button>`);
+        buttons.push(`<button type="button" class="${targets.length || somethingFailing ? 'btn-secondary' : 'btn-primary'}" onclick="createPoolWithDisk('${name}')">Create pool</button>`);
         if (targets.length) {
-            buttons.push(`<button type="button" class="btn-primary" onclick="addDiskToPool('${name}')">${targets.length === 1 ? `Add to “${escapeHtml(targets[0].name)}”` : 'Add to a pool'}</button>`);
+            buttons.push(`<button type="button" class="${somethingFailing ? 'btn-secondary' : 'btn-primary'}" onclick="addDiskToPool('${name}')">${targets.length === 1 ? `Add to “${escapeHtml(targets[0].name)}”` : 'Add to a pool'}</button>`);
         }
     }
     if (usage.role === 'other_pool' && usage.pool_id) {
@@ -329,6 +368,70 @@ function diskActions(disk) {
     return buttons.join('');
 }
 
+// Whether every file of a pool is still on a second, working disk. Only then
+// may the page say that the files are safe.
+function poolSafeSentence(pool) {
+    const protection = poolProtection(pool);
+    if (!protection.failures) return 'This pool keeps only one copy of your files: copy the important ones somewhere else now.';
+    const members = poolMembers(pool);
+    const broken = members.filter((m) => m.missing || diskProblem(diskForMember(m)) || memberErrors(pool, m) > 0).length;
+    const weak = Object.keys(pool.unprotected || {}).length;
+    return broken <= protection.failures && !weak && pool.status !== 'degraded' && !Number(pool.missing_count || 0)
+        ? 'Your files are still safe: there is a second copy on the other disks.' : '';
+}
+
+// Replacing a failing disk, right on its row, in plain steps.
+function diskFixHtml(disk) {
+    const problem = diskProblem(disk);
+    const usage = disk.usage || {};
+    if (!problem) return '';
+    if (usage.can_add_to_pool) return `<div class="disk-fix"><p><strong>Do not use this disk.</strong> ${escapeHtml(problem.text)}</p></div>`;
+    if (usage.role !== 'pool') return '';
+    const pool = storagePoolsCache.find((p) => String(p.id) === String(usage.pool_id));
+    const member = pool && poolMembers(pool).find((m) => !m.missing && (diskForMember(m) || {}).name === disk.name);
+    if (!member || pool.is_system_pool) return '';
+    const serial = diskSerialTail(disk);
+    const which = [`Disk ${diskNumber(disk)}`, diskModel(disk), serial ? `serial ending ${serial}` : ''].filter(Boolean).join(', ');
+    const size = sizeText(member.size_bytes || disk.size_bytes);
+    return `
+        <div class="disk-fix">
+            <p><strong>${problem.severity === 'critical' ? 'This disk is failing.' : 'This disk reports errors.'}</strong> ${escapeHtml(poolSafeSentence(pool))}</p>
+            <ol>
+                <li>Get an empty disk of at least ${escapeHtml(size)} and put it in. Leave the old one in for now.</li>
+                <li>Press Replace and choose the new disk.</li>
+                <li>When it is done, take out the old one: ${escapeHtml(which)}.</li>
+            </ol>
+            <button type="button" class="btn-primary" onclick="showReplaceDiskDialog('${jsArg(pool.id)}', ${Number(member.devid)})">Replace</button>
+        </div>`;
+}
+
+// Disks a pool expects but cannot find.
+function missingMembers() {
+    return poolsForNewDisks().filter((pool) => pool.mounted !== false)
+        .flatMap((pool) => poolMembers(pool).filter((m) => m.missing).map((member) => ({ pool, member })));
+}
+
+function renderMissingRow({ pool, member }) {
+    const size = sizeText(member.size_bytes || Math.max(0, ...poolMembers(pool).map((m) => Number(m.size_bytes) || 0)));
+    const safe = poolProtection(pool).failures && poolMembers(pool).filter((m) => m.missing).length <= poolProtection(pool).failures
+        ? 'Your files are still there, but there is no second copy until you replace it.'
+        : 'Files on it may be lost: restore them from a backup.';
+    return `
+        <div class="disk-row">
+            <div class="disk-row-icon">${window.alvaIcon ? window.alvaIcon('hard-drive', '', 'aria-hidden="true"') : ''}</div>
+            <div class="disk-row-name"><span class="health-dot bad"></span>Missing disk${member.size_bytes ? ` · ${escapeHtml(sizeText(member.size_bytes))}` : ''}</div>
+            <div class="disk-row-usage">Part of the pool "${escapeHtml(pool.name)}".</div>
+            <div class="disk-fix">
+                <p><strong>A disk is missing.</strong> ${escapeHtml(safe)}</p>
+                <ol>
+                    <li>Check its cables. If it has failed, put in an empty disk of at least ${escapeHtml(size)}.</li>
+                    <li>Press Replace and choose the new disk.</li>
+                </ol>
+                <button type="button" class="btn-primary" onclick="showReplaceDiskDialog('${jsArg(pool.id)}', ${Number(member.devid)})">Replace</button>
+            </div>
+        </div>`;
+}
+
 function renderDiskRow(disk) {
     const usage = disk.usage || {};
     const icon = disk.is_removable ? 'plug-zap' : (usage.role === 'system' ? 'server' : 'hard-drive');
@@ -337,8 +440,9 @@ function renderDiskRow(disk) {
         <div class="disk-row" data-disk="${escapeHtml(disk.name)}" data-role="${escapeHtml(usage.role || '')}" title="${escapeHtml(`${disk.path || `/dev/${disk.name}`}${disk.serial && disk.serial !== 'N/A' ? ` · S/N ${disk.serial}` : ''}`)}">
             <div class="disk-row-icon">${window.alvaIcon ? window.alvaIcon(icon, '', 'aria-hidden="true"') : ''}</div>
             <div class="disk-row-name">${diskHealthDot(disk)}${escapeHtml(diskTitle(disk))}</div>
-            ${disk.smart_status === 'failed' ? diskHealthPill(disk) : ''}
+            ${diskProblem(disk) ? diskHealthPill(disk) : ''}
             <div class="disk-row-usage${quiet ? ' muted' : ''}">${escapeHtml(usage.summary || '')}</div>
+            ${diskFixHtml(disk)}
             <div class="disk-row-actions">${diskActions(disk)}</div>
         </div>
     `;
@@ -355,26 +459,36 @@ function displayDisks(disks, notice) {
     }
 
     const role = (disk) => (disk.usage && disk.usage.role) || '';
+    // Failing and missing disks come first, in their own section.
+    const attention = storageDisksCache.filter((d) => diskProblem(d));
+    const missing = missingMembers();
+    const rest = storageDisksCache.filter((d) => !attention.includes(d));
     const groups = [
         {
             title: 'Available',
-            disks: storageDisksCache.filter((d) => ['empty', 'has_data', 'other_pool'].includes(role(d)))
+            disks: rest.filter((d) => ['empty', 'has_data', 'other_pool'].includes(role(d)))
         },
         {
             title: 'In use',
             // The system disk last: it is not one you work with.
-            disks: storageDisksCache.filter((d) => role(d) === 'pool').concat(storageDisksCache.filter((d) => role(d) === 'system'))
+            disks: rest.filter((d) => role(d) === 'pool').concat(rest.filter((d) => role(d) === 'system'))
         },
         {
             title: 'Used outside AlvaOS',
             hint: 'Something else uses them, so AlvaOS leaves them alone.',
-            disks: storageDisksCache.filter((d) => role(d) === 'in_use' || !role(d))
+            disks: rest.filter((d) => role(d) === 'in_use' || !role(d))
         }
     ];
 
     const shown = groups.filter((g) => g.disks.length);
     const noneFree = !groups[0].disks.length;
-    container.innerHTML = shown.map((g) => `
+    const urgent = attention.length || missing.length ? `
+        <section class="disk-group">
+            <h3 class="disk-group-title">Needs attention</h3>
+            ${missing.map(renderMissingRow).join('')}
+            ${attention.map(renderDiskRow).join('')}
+        </section>` : '';
+    container.innerHTML = urgent + shown.map((g) => `
         <section class="disk-group">
             <h3 class="disk-group-title">${escapeHtml(g.title)}</h3>
             ${g.hint ? `<p class="disk-group-hint">${escapeHtml(g.hint)}</p>` : ''}
@@ -466,14 +580,21 @@ async function wipeDisk(diskName) {
     }
 }
 
+// Time a disk has been powered on, in words.
+function runningFor(hours) {
+    if (hours < 48) return plural(Math.round(hours), 'hour');
+    if (hours < 24 * 60) return plural(Math.round(hours / 24), 'day');
+    if (hours < 24 * 730) return plural(Math.round(hours / 730), 'month');
+    return plural(Math.round(hours / 8760), 'year');
+}
+
 // View Disk Details (SMART)
 async function viewDiskDetails(diskName) {
     const token = localStorage.getItem('alvaos_token');
     const disk = storageDisksCache.find((d) => d.name === diskName) || {};
-    const serialTail = diskSerialTail(disk);
     const dlg = openDialog({
-        title: `Disk health: ${escapeHtml(diskModel(disk))}${serialTail ? ` (S/N ${escapeHtml(serialTail)})` : ''}`,
-        size: 'wide',
+        title: `Disk health: ${escapeHtml(diskNumber(disk) ? `Disk ${diskNumber(disk)}` : diskModel(disk))}`,
+        size: 'narrow',
         className: 'smart-dialog',
         body: `<p class="smart-loading">Reading the disk's own health report…</p>`,
         actions: '<button type="button" class="btn-secondary" data-close>Close</button>',
@@ -497,31 +618,27 @@ async function viewDiskDetails(diskName) {
             return;
         }
 
-        const status = data.smart_status?.passed ? 'Healthy' : 'Failing';
-        const color = data.smart_status?.passed ? 'var(--accent-success)' : 'var(--accent-danger)';
+        const problem = diskProblem(disk)
+            || (data.smart_status?.passed === false ? { severity: 'critical', text: 'The disk reports that it is failing. Replace it soon.' } : null);
+        const status = !problem ? 'Healthy' : problem.severity === 'critical' ? 'Failing' : 'Reports errors';
+        const tone = !problem ? 'ok' : problem.severity === 'critical' ? 'bad' : 'warn';
 
         // Handle NVMe vs ATA structures
-        const temp = data.temperature?.current ||
-            data.nvme_smart_health_information_log?.temperature ||
-            'N/A';
-        const hours = data.power_on_time?.hours ||
-            data.nvme_smart_health_information_log?.power_on_hours ||
-            'N/A';
-
+        const temp = data.temperature?.current || data.nvme_smart_health_information_log?.temperature;
+        const hours = data.power_on_time?.hours ?? data.nvme_smart_health_information_log?.power_on_hours;
         const attributes = data.ata_smart_attributes?.table || [];
-
+        const summary = [status, temp ? `${temp} °C` : '', hours ? `running ${runningFor(Number(hours))}` : ''].filter(Boolean).join(', ');
         const deviceLine = [diskTitle(disk), disk.path || `/dev/${diskName}`, disk.serial && disk.serial !== 'N/A' ? `S/N ${disk.serial}` : '']
             .filter(Boolean).join(' · ');
+
         dlg.body.innerHTML = `
-            <p class="field-hint" style="margin: 0 0 12px;">${escapeHtml(deviceLine)}</p>
-            <div class="smart-tiles">
-                <div style="border-bottom: 3px solid ${color};"><span>Status</span><strong style="color: ${color};">${escapeHtml(status)}</strong></div>
-                <div><span>Temperature</span><strong>${escapeHtml(temp)}&deg;C</strong></div>
-                <div><span>Power on</span><strong>${escapeHtml(hours)} hrs</strong></div>
-            </div>
-            ${attributes.length > 0 ? `
-                <details class="smart-attrs">
-                    <summary>All attributes (${attributes.length})</summary>
+            <p class="smart-summary ${tone}">${escapeHtml(summary)}</p>
+            ${problem ? `<p class="smart-problem">${escapeHtml(problem.text)}</p>` : ''}
+            <details class="smart-attrs">
+                <summary>Details</summary>
+                <p class="field-hint">${escapeHtml(deviceLine)}</p>
+                <p class="field-hint">${escapeHtml([hours ? `${hours} hours running` : '', selfTestText(disk)].filter(Boolean).join(' · '))}</p>
+                ${attributes.length > 0 ? `
                     <div class="table-scroll">
                         <table class="smart-table">
                             <thead><tr><th>ID</th><th>Attribute</th><th class="num">Raw value</th><th class="num">Normalized</th></tr></thead>
@@ -537,8 +654,8 @@ async function viewDiskDetails(diskName) {
                             </tbody>
                         </table>
                     </div>
-                </details>
-            ` : '<p class="smart-note">No extended attribute table available for this device type.</p>'}`;
+                ` : ''}
+            </details>`;
     } catch (error) {
         dlg.body.innerHTML = `<div class="smart-note warn"><strong>Could not read the health report</strong><p>${escapeHtml(error.message)}</p></div>`;
     }
@@ -547,7 +664,7 @@ async function viewDiskDetails(diskName) {
 // Show Create Pool Dialog
 // Disks that may go into a pool (empty ones), from a fresh disk list. When
 // none are free, explains why and opens the Disks tab, where it can be fixed.
-async function loadEmptyDisks() {
+async function loadEmptyDisks({ quietWhenNone = false } = {}) {
     const token = localStorage.getItem('alvaos_token');
     const response = await apiFetch(`${API_BASE}/storage/disks`, {
         headers: { 'Authorization': token || '' }
@@ -559,8 +676,8 @@ async function loadEmptyDisks() {
     const data = await response.json();
     const disks = Array.isArray(data.disks) ? data.disks : [];
     storageDisksCache = disks;
-    const empty = disks.filter((d) => d.usage && d.usage.can_add_to_pool);
-    if (!empty.length) {
+    const empty = disks.filter((d) => d.usage && d.usage.can_add_to_pool && (diskProblem(d) || {}).severity !== 'critical');
+    if (!empty.length && !quietWhenNone) {
         const withData = disks.filter((d) => d.usage && d.usage.can_erase).length;
         const dlg = window.openDialog({
             title: 'No empty disk yet',
@@ -996,75 +1113,22 @@ async function deletePool(poolId, poolName) {
 }
 
 // Folders of a pool (Btrfs subvolumes, but nobody needs to know that).
-let subvolumeDialog = null;
-
-async function manageSubvolumes(poolId) {
-    const token = localStorage.getItem('alvaos_token');
-    const response = await apiFetch(`${API_BASE}/storage/pools/${poolId}/subvolumes`, {
-        headers: { 'Authorization': token || '' }
-    });
-
-    if (!response.ok) {
-        showError('Could not load the folders.');
-        return;
+async function newFolder(poolId) {
+    const name = await window.showPrompt('', { title: 'New folder', label: 'Name', confirmLabel: 'Create folder' });
+    if (name === null || !name.trim()) return;
+    try {
+        const response = await apiFetch(`${API_BASE}/storage/pools/${encodeURIComponent(poolId)}/subvolumes`, {
+            method: 'POST',
+            headers: { 'Authorization': localStorage.getItem('alvaos_token') || '', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: name.trim() })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'The folder could not be created.');
+        showSuccess('Folder created.');
+        refreshPoolFolders(poolId);
+    } catch (error) {
+        showError(error.message);
     }
-
-    const data = await response.json();
-    const subvolumes = data.subvolumes || [];
-
-    subvolumeDialog?.close();
-    const dlg = openDialog({
-        title: 'Folders',
-        size: 'wide',
-        onClose: () => { if (subvolumeDialog === dlg) subvolumeDialog = null; },
-        body: `
-            <form class="subvol-new" onsubmit="return false">
-                <input type="text" id="new-subvol-name" placeholder="New folder name" aria-label="New folder name" autocomplete="off">
-                <button type="submit" class="btn-primary" id="create-subvol-btn">Create folder</button>
-            </form>
-            <div id="subvolumes-list" class="subvol-list">
-                ${subvolumes.length === 0 ? '<p class="field-hint">No folders yet.</p>' : subvolumes.map(sv => `
-                    <div class="subvol-row">
-                        <div><strong>${escapeHtml(sv.name)}</strong><span class="mono-text">${escapeHtml(sv.path)}</span></div>
-                        <button type="button" class="btn-danger-quiet" onclick="deleteSubvolume('${jsArg(poolId)}', '${jsArg(sv.name)}')">Delete</button>
-                    </div>`).join('')}
-            </div>`,
-        actions: '<button type="button" class="btn-secondary" data-close>Close</button>',
-    });
-    subvolumeDialog = dlg;
-    const panel = dlg.dialog;
-
-    panel.querySelector('#create-subvol-btn').addEventListener('click', async () => {
-        const name = panel.querySelector('#new-subvol-name').value.trim();
-
-        if (!name) {
-            showError('Enter a folder name.');
-            return;
-        }
-
-        try {
-            const createResponse = await apiFetch(`${API_BASE}/storage/pools/${poolId}/subvolumes`, {
-                method: 'POST',
-                headers: {
-                    'Authorization': token || '',
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ name })
-            });
-
-            const result = await createResponse.json();
-
-            if (!createResponse.ok) {
-                throw new Error(result.error || 'The folder could not be created.');
-            }
-
-            showSuccess(result.message);
-            manageSubvolumes(poolId);
-            if (typeof refreshPoolFolders === 'function') refreshPoolFolders(poolId);
-        } catch (error) {
-            showError(error.message);
-        }
-    });
 }
 
 // Delete a folder
@@ -1098,7 +1162,6 @@ async function deleteSubvolume(poolId, subvolName) {
 
         showSuccess(result.message);
 
-        if (subvolumeDialog) manageSubvolumes(poolId);
         if (typeof refreshPoolFolders === 'function') refreshPoolFolders(poolId);
     } catch (error) {
         showError(error.message);

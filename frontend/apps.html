@@ -49,10 +49,10 @@
 
         .app-icon svg { width: 26px; height: 26px; }
 
-        .app-card .app-head { display: flex; align-items: center; gap: 14px; min-width: 0; }
-        .app-card .app-title { min-width: 0; flex: 1; }
-        .app-card .app-name { margin: 0; font-size: 1rem; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .app-card .app-sub { margin-top: 2px; font-size: 0.82rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .app-card .app-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-width: 0; }
+        .app-card .app-title { flex: 1 1 7.5rem; min-width: 0; }
+        .app-card .app-name { margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.3; color: var(--text-primary); overflow-wrap: break-word; }
+        .app-card .app-sub { margin-top: 2px; font-size: 0.85rem; color: var(--text-secondary); }
         .app-card .app-description { margin: 0; font-size: 0.88rem; line-height: 1.45; color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
         .app-card .app-needs { margin: 0; font-size: 0.8rem; color: var(--text-secondary); }
         .app-card .app-needs.warn { color: var(--accent-warning); }
@@ -113,14 +113,15 @@
         .store-meta:empty { display: none; }
         .store-more { margin: 8px 0 0; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; color: var(--text-secondary); font-size: 0.88rem; }
 
-        .compose-quick-add { display: none; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); padding: var(--space-md); margin: 14px 0; }
+        .compose-intro { margin: 0 0 14px; font-size: 0.92rem; line-height: 1.45; color: var(--text-secondary); }
+        .compose-tip { margin: 8px 0 0; }
         .compose-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-        .compose-yaml-input { width: 100%; min-height: 220px; resize: vertical; border: 1px solid var(--border-default); border-radius: var(--radius-default); background: var(--console-bg); color: var(--console-fg); padding: 10px 12px; font-family: var(--font-mono); font-size: 0.84rem; line-height: 1.45; }
+        .compose-yaml-input { width: 100%; min-height: 150px; height: 26vh; resize: vertical; border: 1px solid var(--border-default); border-radius: var(--radius-default); background: var(--console-bg); color: var(--console-fg); padding: 10px 12px; font-family: var(--font-mono); font-size: 0.84rem; line-height: 1.45; }
         .compose-yaml-input:focus { outline: none; border-color: var(--accent-primary); box-shadow: 0 0 0 2px var(--accent-primary-soft); }
 
         /* ── Install dialog: the app, the one or two things to decide, everything else under Advanced ── */
-        #install-modal .modal-content { max-width: 520px; width: 92%; }
-        #install-modal .modal-body { margin-bottom: 1.25rem; padding-right: 2px; }
+        .modal-content.install-dialog { max-width: 520px; width: 92%; }
+        .modal-content.compose-dialog { max-width: 620px; width: 94%; }
         .install-app { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; }
         .install-app .app-icon { width: 48px; height: 48px; flex-shrink: 0; }
         .install-app p { margin: 0; font-size: 0.95rem; line-height: 1.45; color: var(--text-primary); }
@@ -221,8 +222,9 @@
         .containers-table th { background: var(--bg-body); padding: 10px 12px; text-align: left; font-size: 0.82rem; font-weight: 600; color: var(--text-secondary); border-bottom: 1px solid var(--border-default); }
         .containers-table td { padding: 10px 12px; border-bottom: 1px solid var(--border-default); color: var(--text-primary); font-size: 0.88rem; }
         .containers-table tr:last-child td { border-bottom: none; }
-        .container-status { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 12px; font-size: 0.8rem; font-weight: 500; background: var(--track); color: var(--text-secondary); }
-        .container-status.running { background: color-mix(in srgb, var(--accent-success) 15%, transparent); color: var(--accent-success); }
+        .container-status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--text-primary); white-space: nowrap; }
+        .container-status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text-tertiary); }
+        .container-status.running::before { background: var(--accent-success); }
         .container-actions { display: flex; gap: 6px; }
         .btn-icon { background: var(--bg-body); border: 1px solid var(--border-default); color: var(--text-primary); padding: 6px 10px; border-radius: var(--radius-btn); cursor: pointer; font-size: 0.85rem; transition: border-color 0.15s, background 0.15s; }
         .btn-icon:hover { border-color: var(--accent-primary); background: var(--bg-hover); }
@@ -234,6 +236,9 @@
         .empty-state-icon { margin-bottom: 1rem; opacity: 0.5; }
         .empty-state-icon svg { width: 40px; height: 40px; }
         .empty-state .btn-secondary { margin-top: 12px; }
+        .apps-empty { max-width: 460px; margin: 0 auto; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); padding: 2.5rem 1.5rem; }
+        .apps-empty strong { display: block; font-size: 1.1rem; color: var(--text-primary); }
+        .apps-empty p { margin: 6px 0 16px; }
 
         /* ── Overflow (…) menu on installed cards ── */
         .menu-wrap { position: relative; flex-shrink: 0; }
@@ -266,6 +271,8 @@
 
         @media (max-width: 760px) {
             .compose-grid { grid-template-columns: 1fr; }
+            .app-card .app-cta, .app-card .app-footer .app-cta, .store-more .btn-quiet, .chip, .modal-actions button, .apps-empty button { min-height: 44px; }
+            .app-card .menu-btn { width: 44px; height: 44px; }
             .store-tools input[type="search"] { max-width: none; }
             .detail-actions .btn-primary, .detail-actions .btn-secondary, .detail-actions .btn-update { flex: 1 1 auto; justify-content: center; }
             .apps-head { flex-direction: column; gap: 8px; }
@@ -350,7 +357,6 @@
         </header>
 
         <main class="content-scroll" id="main-content" tabindex="-1">
-            <div id="update-banner-slot"></div>
             <header class="page-head apps-head">
                 <div>
                     <h1>Apps</h1>
@@ -389,42 +395,7 @@
                 </div>
                 <div class="store-more">
                     Need something else?
-                    <button id="toggle-compose-btn" class="btn-quiet" type="button" aria-expanded="false">Add a custom app</button>
-                </div>
-                <div class="compose-quick-add">
-                    <h3 style="margin: 0 0 4px; font-size: 1rem; font-weight: 600;">Add a custom app</h3>
-                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 0 0 12px 0;">
-                        For people who know Docker: paste a Docker Compose file, choose where it keeps its files, and AlvaOS runs it like any other app.
-                    </p>
-                    <div class="compose-grid">
-                        <div class="setting-group" style="margin: 0;">
-                            <label class="setting-label" for="compose-app-name">App name</label>
-                            <input id="compose-app-name" type="text" placeholder="e.g. my-homelab-app" style="width: 100%; padding: 10px;">
-                            <div id="compose-app-name-error" class="field-error" style="display:none;"></div>
-                        </div>
-                        <div class="setting-group" style="margin: 0;">
-                            <label class="setting-label" for="compose-pool-select">Keep its files on</label>
-                            <select id="compose-pool-select" style="width: 100%; padding: 10px;">
-                                <option value="">Loading pools…</option>
-                            </select>
-                            <div id="compose-pool-select-error" class="field-error" style="display:none;"></div>
-                        </div>
-                    </div>
-                    <div class="setting-group" style="margin: 10px 0 0 0;">
-                        <label class="setting-label" for="compose-yaml-input">Docker Compose file</label>
-                        <textarea id="compose-yaml-input" class="compose-yaml-input" spellcheck="false" placeholder="services:
-  app:
-    image: nginx:latest
-    ports:
-      - &quot;8080:80&quot;
-    volumes:
-      - ${POOL_PATH}/data:/data"></textarea>
-                        <div id="compose-yaml-input-error" class="field-error" style="display:none;"></div>
-                    </div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap;">
-                        <div id="compose-add-meta" class="store-meta" style="margin: 0;">Tip: use <code>${POOL_PATH}</code> for data paths inside the app's folder.</div>
-                        <button id="compose-deploy-btn" class="btn-primary" disabled>Add app</button>
-                    </div>
+                    <button id="toggle-compose-btn" class="btn-quiet" type="button" aria-haspopup="dialog">Custom app&hellip;</button>
                 </div>
             </div>
 
@@ -437,15 +408,8 @@
         </main>
     </div>
 
-    <!-- App install dialog -->
-    <div id="install-modal" class="modal-overlay" style="display:none;">
-        <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="install-modal-title">
-            <div class="modal-title">
-                <span id="install-modal-title">Install app</span>
-                <button class="close-modal-btn modal-close-x" type="button" aria-label="Close">&times;</button>
-            </div>
-
-            <div class="modal-body">
+    <!-- Bodies of the install and custom app dialogs (apps.js opens them with openDialog) -->
+    <template id="install-template">
                 <div class="install-app">
                     <div id="install-app-icon" class="app-icon"></div>
                     <p id="install-app-desc"></p>
@@ -487,14 +451,37 @@
                 </div>
 
                 <div id="install-done" class="install-done" hidden></div>
-            </div>
+    </template>
 
-            <div class="modal-actions">
-                <button class="btn-quiet close-modal-btn" type="button">Cancel</button>
-                <button id="confirm-install-btn" class="btn-primary" type="button">Install</button>
-            </div>
-        </div>
-    </div>
+    <template id="compose-template">
+        <p class="compose-intro">Run an app that is not in the store: paste the Docker Compose file its makers give you.</p>
+        <div class="compose-grid">
+                        <div class="setting-group" style="margin: 0;">
+                            <label class="setting-label" for="compose-app-name">App name</label>
+                            <input id="compose-app-name" type="text" placeholder="e.g. my-homelab-app" style="width: 100%; padding: 10px;">
+                            <div id="compose-app-name-error" class="field-error" style="display:none;"></div>
+                        </div>
+                        <div class="setting-group" style="margin: 0;">
+                            <label class="setting-label" for="compose-pool-select">Keep its files on</label>
+                            <select id="compose-pool-select" style="width: 100%; padding: 10px;">
+                                <option value="">Loading pools…</option>
+                            </select>
+                            <div id="compose-pool-select-error" class="field-error" style="display:none;"></div>
+                        </div>
+                    </div>
+                    <div class="setting-group" style="margin: 10px 0 0 0;">
+                        <label class="setting-label" for="compose-yaml-input">Docker Compose file</label>
+                        <textarea id="compose-yaml-input" class="compose-yaml-input" spellcheck="false" placeholder="services:
+  app:
+    image: nginx:latest
+    ports:
+      - &quot;8080:80&quot;
+    volumes:
+      - ${POOL_PATH}/data:/data"></textarea>
+                        <div id="compose-yaml-input-error" class="field-error" style="display:none;"></div>
+                    </div>
+        <p id="compose-add-meta" class="store-meta compose-tip">Tip: write <code>${POOL_PATH}</code> where the file keeps its data.</p>
+    </template>
 
     <!-- Container Logs Modal -->
     <div id="container-logs-modal" class="logs-modal" aria-hidden="true">

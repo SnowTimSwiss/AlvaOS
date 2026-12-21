@@ -540,6 +540,14 @@ def parse_device_stats(text: str) -> dict[str, dict[str, int]]:
     return stats
 
 
+def pool_error_counters(mount_point: str) -> dict[str, dict[str, int]]:
+    """The error counters of every disk of a mounted pool; {} when they cannot be read."""
+    result, _ = run_sudo_command([CMD['BTRFS'], 'device', 'stats', mount_point])
+    if not result or result.returncode != 0:
+        return {}
+    return parse_device_stats(result.stdout or '')
+
+
 # ── Disk inventory ────────────────────────────────────────────────────────────
 #
 # Every disk gets one role, so the UI can say in plain words what is on it and

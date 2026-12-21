@@ -97,9 +97,6 @@ let currentAlertSettings = null;
 let currentUpsSettings = null;
 let currentUpsStatus = null;
 
-// Modal element references, only set while a modal is open
-let telegramModalEls = null;
-
 function getHeaders() {
     const token = localStorage.getItem('alvaos_token');
     return {
@@ -131,6 +128,26 @@ function openSysModal({ title, description = '', bodyHtml = '', confirmLabel = '
 
 // --- Data loading ---
 
+// The page is only shown when the NAS answers; otherwise one calm block.
+function showSettingsLoadFailure(failed) {
+    const layout = document.querySelector('.settings-layout');
+    let box = document.getElementById('settings-load-failure');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'settings-load-failure';
+        layout?.before(box);
+    }
+    if (layout) layout.hidden = failed;
+    box.hidden = !failed;
+    if (failed) {
+        window.renderLoadFailure(box, {
+            title: 'Could not load the settings',
+            detail: 'The NAS did not answer. Nothing was changed.',
+            onRetry: () => window.location.reload(),
+        });
+    }
+}
+
 async function fetchSettings() {
     try {
         const netRes = await fetch(`${API_BASE}/system/network`, { headers: getHeaders() });
@@ -140,6 +157,10 @@ async function fetchSettings() {
             return;
         }
 
+        if (netRes.status >= 500) {
+            showSettingsLoadFailure(true);
+            return;
+        }
         if (netRes.ok) {
             const netData = await netRes.json();
             if (els.netInterface) els.netInterface.textContent = netData.interface || 'N/A';
@@ -151,12 +172,15 @@ async function fetchSettings() {
             }
 
             currentHostname = netData.hostname || '';
+            window.alvaosBrandName?.(currentHostname);
             if (els.hostnameDisplay) els.hostnameDisplay.textContent = currentHostname || '-';
         } else {
             console.warn('Network fetch failed with status:', netRes.status);
         }
     } catch (e) {
         console.error('Network fetch error:', e);
+        showSettingsLoadFailure(true);
+        return;
     }
 
     try {
@@ -196,15 +220,15 @@ async function fetchSettings() {
     await fetchWatchdogStatus();
 }
 
-// --- Network / Hostname ---
+// --- Name ---
 
 function openHostnameModal() {
     const { panel, close } = openSysModal({
-        title: 'Change hostname',
-        description: 'The name this server shows on the network. A reboot may be required to apply everywhere.',
-        confirmLabel: 'Save hostname',
+        title: 'Change the name',
+        description: 'How this NAS shows up on your network. Some devices only see the new name after a restart.',
+        confirmLabel: 'Save name',
         bodyHtml: `
-            <label class="setting-label" for="m-hostname-input">Hostname</label>
+            <label class="setting-label" for="m-hostname-input">Name</label>
             <input type="text" id="m-hostname-input" class="mono-text" style="width:100%;"
                 value="${escapeHtml(currentHostname)}" placeholder="e.g. alvaos">
         `,
@@ -219,14 +243,14 @@ function openHostnameModal() {
 
 async function updateHostname(newHostname, confirmBtn) {
     if (!newHostname) {
-        showError('Hostname cannot be empty.');
+        showError('The name cannot be empty.');
         return false;
     }
 
     // Validate hostname (RFC 1123)
     const hostnamePattern = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
     if (!hostnamePattern.test(newHostname)) {
-        showError('Invalid hostname. Must start/end with alphanumeric, contain only letters, numbers, and hyphens, and be 1-63 characters.');
+        showError('Use letters, numbers and hyphens, up to 63 characters, not starting or ending with a hyphen.');
         return false;
     }
 
@@ -243,8 +267,9 @@ async function updateHostname(newHostname, confirmBtn) {
         });
 
         if (res.ok) {
-            showNotification('Hostname updated! System may need a reboot.', 'success');
+            showNotification('Name changed.', 'success');
             currentHostname = newHostname;
+            window.alvaosBrandName?.(newHostname);
             if (els.hostnameDisplay) els.hostnameDisplay.textContent = newHostname;
             return true;
         }
@@ -258,7 +283,7 @@ async function updateHostname(newHostname, confirmBtn) {
     } finally {
         if (confirmBtn) {
             confirmBtn.disabled = false;
-            confirmBtn.textContent = 'Save hostname';
+            confirmBtn.textContent = 'Save name';
         }
     }
 }
@@ -290,7 +315,7 @@ function openTimeModal() {
         confirmLabel: 'Save time zone',
         bodyHtml: `
             <div class="setting-group">
-                <label class="setting-label" for="m-timezone-select">Timezone</label>
+                <label class="setting-label" for="m-timezone-select">Time zone</label>
                 <select id="m-timezone-select" style="width:100%;">${options}</select>
             </div>
         `,
@@ -439,22 +464,22 @@ function openUpsModal() {
     const chargeSupported = !!status.charge_limit_supported;
 
     const { panel, close } = openSysModal({
-        title: 'Configure Battery UPS',
+        title: 'Laptop battery',
         description: 'Use a laptop battery as backup power and shut down safely before it runs out.',
-        confirmLabel: 'Save UPS settings',
+        confirmLabel: 'Save battery settings',
         bodyHtml: `
             <label style="display:flex; align-items:center; cursor:pointer; margin-bottom:14px;">
                 <input type="checkbox" id="m-ups-enabled" style="margin-right:8px;" ${settings.enabled ? 'checked' : ''}>
-                <span style="font-size:0.85rem; color:var(--text-secondary);">Enable Battery UPS Mode</span>
+                <span style="font-size:0.85rem; color:var(--text-secondary);">Shut down safely when the battery runs out</span>
             </label>
             <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
                 <div>
-                    <label class="setting-label" for="m-ups-charge">Charge Limit (%)</label>
+                    <label class="setting-label" for="m-ups-charge">Charge limit (%)</label>
                     <input type="number" id="m-ups-charge" min="50" max="100" style="width:100%;"
                         value="${Number(settings.charge_limit_percent || 80)}" ${chargeSupported ? '' : 'disabled title="This battery does not support configurable charge limits."'}>
                 </div>
                 <div>
-                    <label class="setting-label" for="m-ups-shutdown">Shutdown At (%)</label>
+                    <label class="setting-label" for="m-ups-shutdown">Shut down at (%)</label>
                     <input type="number" id="m-ups-shutdown" min="5" max="80" style="width:100%;"
                         value="${Number(settings.shutdown_percent || 20)}">
                 </div>
@@ -473,15 +498,15 @@ function openUpsModal() {
 
 async function saveUpsSettings(enabled, chargeLimit, shutdownLimit, confirmBtn) {
     if (!Number.isFinite(chargeLimit) || chargeLimit < 50 || chargeLimit > 100) {
-        showError('Charge Limit must be between 50 and 100.');
+        showError('The charge limit must be between 50 and 100.');
         return false;
     }
     if (!Number.isFinite(shutdownLimit) || shutdownLimit < 5 || shutdownLimit > 80) {
-        showError('Shutdown At must be between 5 and 80.');
+        showError('Shut down at must be between 5 and 80.');
         return false;
     }
     if (shutdownLimit >= chargeLimit) {
-        showError('Shutdown At must be lower than Charge Limit.');
+        showError('Shut down at must be lower than the charge limit.');
         return false;
     }
 
@@ -506,7 +531,7 @@ async function saveUpsSettings(enabled, chargeLimit, shutdownLimit, confirmBtn) 
             return false;
         }
         renderUpsSettings(data);
-        showNotification('Battery UPS settings saved.', 'success');
+        showNotification('Battery settings saved.', 'success');
         return true;
     } catch (e) {
         console.error(e);
@@ -515,7 +540,7 @@ async function saveUpsSettings(enabled, chargeLimit, shutdownLimit, confirmBtn) 
     } finally {
         if (confirmBtn) {
             confirmBtn.disabled = false;
-            confirmBtn.textContent = 'Save UPS settings';
+            confirmBtn.textContent = 'Save battery settings';
         }
     }
 }
@@ -544,45 +569,9 @@ function renderAlertsSummary() {
     if (typeof window.updateWeeklyReport === 'function') window.updateWeeklyReport();
 }
 
-function renderTelegramModal() {
-    if (!telegramModalEls) return;
-    const settings = currentAlertSettings || {};
-    const telegram = settings.telegram || {};
-    const pairing = settings.pairing || {};
-
-    if (telegramModalEls.enabled) telegramModalEls.enabled.checked = !!telegram.enabled;
-
-    if (telegramModalEls.tokenStatus) {
-        telegramModalEls.tokenStatus.textContent = telegram.bot_token_configured
-            ? 'Token is configured. Leave the field empty to keep it unchanged.'
-            : 'No token saved.';
-    }
-
-    if (telegramModalEls.pairingStatus) {
-        if (telegram.paired) {
-            telegramModalEls.pairingStatus.textContent = 'Paired';
-            telegramModalEls.pairingStatus.style.color = 'var(--accent-success)';
-        } else if (pairing.active) {
-            telegramModalEls.pairingStatus.textContent = 'Pairing pending';
-            telegramModalEls.pairingStatus.style.color = 'var(--accent-warning)';
-        } else {
-            telegramModalEls.pairingStatus.textContent = 'Not paired';
-            telegramModalEls.pairingStatus.style.color = 'var(--text-secondary)';
-        }
-    }
-
-    if (telegramModalEls.pairingCommand) {
-        telegramModalEls.pairingCommand.textContent = (pairing.active && pairing.command) ? pairing.command : '-';
-    }
-    if (telegramModalEls.pairedChat) {
-        telegramModalEls.pairedChat.textContent = telegram.paired_chat || '-';
-    }
-}
-
 function renderAlertSettings(settings) {
     currentAlertSettings = settings || null;
     renderAlertsSummary();
-    renderTelegramModal();
 }
 
 async function fetchAlertSettings() {
@@ -594,212 +583,162 @@ async function fetchAlertSettings() {
         }
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.success) {
-            if (window.showToast) window.showToast(data.error || 'Failed to load alert settings', 'error');
+            setStatus(els.telegramStatus, 'off', 'Unknown');
             return;
         }
         renderAlertSettings(data.settings || {});
     } catch (e) {
+        setStatus(els.telegramStatus, 'off', 'Unknown');
         console.warn('Alert settings fetch failed', e);
     }
 }
 
-function openTelegramModal() {
-    const { panel, close } = openSysModal({
-        title: 'Configure Telegram',
-        description: 'Pair a Telegram bot to receive critical system alerts.',
-        cancelLabel: 'Close',
-        onConfirm: null,
-        onClose: () => { telegramModalEls = null; },
-        bodyHtml: `
-            <div class="setting-group">
-                <label style="display: flex; align-items: center; cursor: pointer;">
-                    <input type="checkbox" id="telegram-enabled-toggle" style="margin-right:8px;">
-                    <span style="font-size:0.85rem; color:var(--text-secondary);">Enable Telegram delivery</span>
-                </label>
-            </div>
-
-            <div class="setting-group">
-                <label class="setting-label" for="telegram-bot-token">Bot Token</label>
-                <input type="password" id="telegram-bot-token" placeholder="123456789:AA..." autocomplete="off" style="width:100%;">
-                <div class="metric-sub" id="telegram-token-status" style="margin-top:6px;">No token saved.</div>
-            </div>
-
-            <div style="display:flex; gap:10px; flex-wrap: wrap; margin-bottom: 12px;">
-                <button type="button" id="telegram-save-btn" class="btn-primary">Save Settings</button>
-                <button type="button" id="telegram-start-pairing-btn" class="btn-secondary">Generate Pairing Code</button>
-            </div>
-
-            <div class="list-box" style="margin-bottom: 12px;">
-                <div class="list-item">
-                    <span>Pairing Status</span>
-                    <span id="telegram-pairing-status" class="mono-text">Not paired</span>
-                </div>
-                <div class="list-item">
-                    <span>Pairing Command</span>
-                    <span id="telegram-pairing-command" class="mono-text">-</span>
-                </div>
-                <div class="list-item">
-                    <span>Paired Chat</span>
-                    <span id="telegram-paired-chat" class="mono-text">-</span>
-                </div>
-            </div>
-
-            <div style="display:flex; gap:10px; flex-wrap: wrap;">
-                <button type="button" id="telegram-check-pairing-btn" class="btn-secondary">Check Pairing</button>
-                <button type="button" id="telegram-test-btn" class="btn-secondary">Send Test Alert</button>
-                <button type="button" id="telegram-unpair-btn" class="btn-secondary"
-                    style="border-color:var(--accent-danger); color:var(--accent-danger);">Unpair</button>
-            </div>
-        `
+// Telegram in two steps: paste the bot's token, then pair a chat. One button
+// at the bottom says what happens next.
+async function telegramApi(path, body) {
+    const res = await fetch(`${API_BASE}/alerts/${path}`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(body || {})
     });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) throw new Error(data.error || 'That did not work. Try again.');
+    if (data.settings) renderAlertSettings(data.settings);
+    return data;
+}
 
-    telegramModalEls = {
-        enabled: panel.querySelector('#telegram-enabled-toggle'),
-        token: panel.querySelector('#telegram-bot-token'),
-        tokenStatus: panel.querySelector('#telegram-token-status'),
-        pairingStatus: panel.querySelector('#telegram-pairing-status'),
-        pairingCommand: panel.querySelector('#telegram-pairing-command'),
-        pairedChat: panel.querySelector('#telegram-paired-chat'),
+function openTelegramModal() {
+    const dlg = openDialog({ title: 'Telegram', body: '', actions: ' ' });
+    const actions = dlg.dialog.querySelector('.modal-actions');
+    const telegram = () => currentAlertSettings?.telegram || {};
+    const pairing = () => currentAlertSettings?.pairing || {};
+
+    const show = (body, buttons) => {
+        dlg.body.innerHTML = `${body}<div class="pw-error" id="tg-error" role="alert"></div>`;
+        actions.innerHTML = buttons;
+    };
+    const fail = (error) => {
+        const box = dlg.$('#tg-error');
+        if (box) box.textContent = error instanceof TypeError ? 'The NAS did not answer. Try again in a moment.' : error.message;
+    };
+    // Runs a request from a button: busy label, error inside the dialog.
+    const run = async (button, label, work) => {
+        const before = button.textContent;
+        button.disabled = true;
+        button.textContent = label;
+        const box = dlg.$('#tg-error');
+        if (box) box.textContent = '';
+        try {
+            await work();
+        } catch (error) {
+            fail(error);
+        } finally {
+            button.disabled = false;
+            button.textContent = before;
+        }
     };
 
-    panel.querySelector('#telegram-save-btn')?.addEventListener('click', saveTelegramSettings);
-    panel.querySelector('#telegram-start-pairing-btn')?.addEventListener('click', startTelegramPairing);
-    panel.querySelector('#telegram-check-pairing-btn')?.addEventListener('click', checkTelegramPairing);
-    panel.querySelector('#telegram-test-btn')?.addEventListener('click', sendTelegramTest);
-    panel.querySelector('#telegram-unpair-btn')?.addEventListener('click', unpairTelegram);
-
-    renderTelegramModal();
-}
-
-async function saveTelegramSettings() {
-    if (!telegramModalEls) return;
-    const payload = {
-        telegram: {
-            enabled: !!telegramModalEls.enabled?.checked,
-        }
+    const tokenStep = () => {
+        show(`
+            <p class="sys-modal-text">Step 1 of 2. AlvaOS sends messages through a Telegram bot of your own.</p>
+            <ol class="tg-how">
+                <li>In Telegram, open <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>.</li>
+                <li>Send <code>/newbot</code> and pick a name.</li>
+                <li>Copy the token it answers with.</li>
+            </ol>
+            <label class="pw-field">Bot token
+                <input type="password" id="tg-token" placeholder="123456789:AA…" autocomplete="off"></label>`,
+        '<button type="button" class="btn-primary" id="tg-next" disabled>Save and continue</button>');
+        const input = dlg.$('#tg-token');
+        const next = dlg.$('#tg-next');
+        input.addEventListener('input', () => { next.disabled = !input.value.trim(); });
+        input.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !next.disabled) next.click(); });
+        next.addEventListener('click', () => run(next, 'Saving…', async () => {
+            await telegramApi('settings', { telegram: { enabled: true, bot_token: input.value.trim() } });
+            await pairStep();
+        }));
+        input.focus();
     };
 
-    const tokenValue = String(telegramModalEls.token?.value || '').trim();
-    if (tokenValue) {
-        payload.telegram.bot_token = tokenValue;
-    }
+    const newCode = async () => {
+        const data = await telegramApi('telegram/pairing/start');
+        currentAlertSettings = { ...(currentAlertSettings || {}), pairing: data.pairing };
+        renderAlertsSummary();
+    };
 
-    try {
-        const res = await fetch(`${API_BASE}/alerts/settings`, {
-            method: 'POST',
-            headers: getHeaders(),
-            body: JSON.stringify(payload)
+    const pairStep = async () => {
+        let problem = null;
+        if (!pairing().active || !pairing().command) {
+            try { await newCode(); } catch (error) { problem = error; }
+        }
+        const command = pairing().command || '';
+        show(`
+            <p class="sys-modal-text">Step 2 of 2. Open your bot in Telegram, send it this message, then check.</p>
+            <div class="tg-code"><code>${escapeHtml(command || '…')}</code>
+                <button type="button" class="btn-secondary" id="tg-copy">Copy</button></div>
+            <button type="button" class="btn-quiet" id="tg-other">Use another token</button>`,
+        '<button type="button" class="btn-primary" id="tg-check">Check pairing</button>');
+        if (problem) fail(problem);
+        dlg.$('#tg-other').addEventListener('click', tokenStep);
+        dlg.$('#tg-copy').addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(command);
+                showSuccess('Copied');
+            } catch (_e) {
+                window.getSelection().selectAllChildren(dlg.$('.tg-code code'));
+            }
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-            showError(data.error || 'Failed to save Telegram settings');
-            return;
-        }
+        const check = dlg.$('#tg-check');
+        check.addEventListener('click', () => run(check, 'Checking…', async () => {
+            const data = await telegramApi('telegram/pairing/check');
+            if (!data.paired) throw new Error('Nothing arrived yet. Send the message to your bot, then check again.');
+            if (!telegram().enabled) await telegramApi('settings', { telegram: { enabled: true } });
+            doneStep();
+        }));
+        check.focus();
+    };
 
-        if (telegramModalEls.token) telegramModalEls.token.value = '';
-        renderAlertSettings(data.settings || {});
-        showNotification('Telegram settings saved.', 'success');
-    } catch (e) {
-        console.error(e);
-        showError('Connection failed while saving Telegram settings.');
-    }
-}
-
-async function startTelegramPairing() {
-    try {
-        const res = await fetch(`${API_BASE}/alerts/telegram/pairing/start`, {
-            method: 'POST',
-            headers: getHeaders(),
-            body: JSON.stringify({})
+    const doneStep = () => {
+        show(`
+            <p class="sys-modal-text">Problems that need action are sent to <strong>${escapeHtml(telegram().paired_chat || 'your chat')}</strong>.</p>
+            <label class="tg-switch"><span>Send messages</span>
+                <span class="toggle"><input type="checkbox" id="tg-enabled" ${telegram().enabled ? 'checked' : ''}><span class="toggle-slider"></span></span></label>
+            <p class="pw-ok" id="tg-ok" role="status"></p>`,
+        `<button type="button" class="btn-secondary btn-quiet" id="tg-off">Disconnect</button>
+         <button type="button" class="btn-primary" id="tg-test">Send a test</button>`);
+        const toggle = dlg.$('#tg-enabled');
+        toggle.addEventListener('change', async () => {
+            try {
+                await telegramApi('settings', { telegram: { enabled: toggle.checked } });
+            } catch (error) {
+                toggle.checked = !toggle.checked;
+                fail(error);
+            }
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-            showError(data.error || 'Failed to create pairing code');
-            return;
-        }
-
-        if (data.pairing) {
-            renderAlertSettings({ ...(currentAlertSettings || {}), pairing: data.pairing, telegram: currentAlertSettings?.telegram || {} });
-        }
-        showNotification(data.message || 'Pairing code generated.', 'info');
-        await fetchAlertSettings();
-    } catch (e) {
-        console.error(e);
-        showError('Connection failed while generating a pairing code.');
-    }
-}
-
-async function checkTelegramPairing() {
-    try {
-        const res = await fetch(`${API_BASE}/alerts/telegram/pairing/check`, {
-            method: 'POST',
-            headers: getHeaders(),
-            body: JSON.stringify({})
+        const test = dlg.$('#tg-test');
+        test.addEventListener('click', () => run(test, 'Sending…', async () => {
+            await telegramApi('telegram/test');
+            dlg.$('#tg-ok').textContent = 'Sent. Look in Telegram.';
+        }));
+        dlg.$('#tg-off').addEventListener('click', async () => {
+            if (!await showConfirm('Disconnect Telegram?\nNo more messages are sent there. You can pair it again later.', { confirmLabel: 'Disconnect Telegram', focusCancel: true })) return;
+            run(dlg.$('#tg-off'), 'Disconnecting…', async () => {
+                await telegramApi('telegram/unpair');
+                dlg.close();
+                showSuccess('Telegram is disconnected.');
+            });
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-            showError(data.error || 'Pairing check failed');
-            return;
-        }
+        test.focus();
+    };
 
-        if (data.settings) {
-            renderAlertSettings(data.settings);
-        }
-
-        if (data.paired) {
-            showNotification(data.message || 'Telegram pairing complete.', 'success');
-        } else {
-            showNotification(data.message || 'No matching Telegram pairing message found yet.', 'info');
-        }
-    } catch (e) {
-        console.error(e);
-        showError('Connection failed while checking Telegram pairing.');
-    }
-}
-
-async function sendTelegramTest() {
-    try {
-        const res = await fetch(`${API_BASE}/alerts/telegram/test`, {
-            method: 'POST',
-            headers: getHeaders(),
-            body: JSON.stringify({})
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-            showError(data.error || 'Failed to send test alert');
-            return;
-        }
-
-        showNotification(data.message || 'Test alert sent.', 'success');
-    } catch (e) {
-        console.error(e);
-        showError('Connection failed while sending test alert.');
-    }
-}
-
-async function unpairTelegram() {
-    const confirmed = await showConfirm('Remove Telegram pairing?\nYou can pair it again later.');
-    if (!confirmed) return;
-
-    try {
-        const res = await fetch(`${API_BASE}/alerts/telegram/unpair`, {
-            method: 'POST',
-            headers: getHeaders(),
-            body: JSON.stringify({})
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-            showError(data.error || 'Failed to remove pairing');
-            return;
-        }
-
-        if (data.settings) {
-            renderAlertSettings(data.settings);
-        }
-        showNotification(data.message || 'Telegram pairing removed.', 'success');
-    } catch (e) {
-        console.error(e);
-        showError('Connection failed while removing Telegram pairing.');
+    if (!currentAlertSettings) {
+        show('<p class="sys-modal-text">The NAS did not answer. Close this and try again in a moment.</p>', '<button type="button" class="btn-primary" data-close>Close</button>');
+    } else if (telegram().paired) {
+        doneStep();
+    } else if (telegram().bot_token_configured) {
+        pairStep();
+    } else {
+        tokenStep();
     }
 }
 
@@ -809,7 +748,7 @@ async function sendPowerAction(action) {
     const question = action === 'reboot'
         ? 'Restart the NAS?\nShares and apps are away for a minute or two. This page reconnects by itself.'
         : 'Shut down the NAS?\nShares, apps and backups stop until you turn it on again with its power button.';
-    if (!await showConfirm(question, { confirmLabel: action === 'reboot' ? 'Restart' : 'Shut down' })) return;
+    if (!await showConfirm(question, { confirmLabel: action === 'reboot' ? 'Restart' : 'Shut down', focusCancel: true })) return;
 
     try {
         const res = await fetch(`${API_BASE}/system/power`, {
@@ -818,15 +757,14 @@ async function sendPowerAction(action) {
             body: JSON.stringify({ action })
         });
 
-        if (res.ok) {
-            if (window.handleConnectionError) window.handleConnectionError();
-        } else {
+        // On success app.js shows the restarting or shutting-down screen.
+        if (!res.ok) {
             const err = await res.json().catch(() => ({}));
-            showError('Power action failed: ' + (err.error || 'Unknown error'));
+            showError(err.error || (action === 'reboot' ? 'The NAS did not restart.' : 'The NAS did not shut down.'));
         }
     } catch (e) {
         console.error('Power action error:', e);
-        showError('Connection failed');
+        showError('The NAS did not answer. Try again in a moment.');
     }
 }
 
@@ -854,6 +792,7 @@ async function fetch2faStatus() {
             els.tfaDisableBtn.style.display = (totpAvailable && enabled) ? 'block' : 'none';
         }
     } catch (e) {
+        setStatus(els.tfaStatus, 'off', 'Unknown');
         console.error('Failed to fetch 2FA status:', e);
     }
 }
@@ -914,7 +853,7 @@ async function saveSshSettings(enabled) {
 async function setSshAccess(enabled) {
     if (enabled) {
         const confirmed = await showConfirm(
-            'Turn on SSH?\n\nThis opens a command line over the network. You sign in as root with an admin public key, or with the admin password while that is allowed. Leave it off unless you need it.', { confirmLabel: 'Turn on SSH' }
+            'Turn on SSH?\n\nThis opens a command line over the network. You sign in as root with an admin public key, or with the admin password while that is allowed. Leave it off unless you need it.', { confirmLabel: 'Turn on SSH', focusCancel: true }
         );
         if (!confirmed) return;
     }

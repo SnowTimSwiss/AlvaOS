@@ -659,7 +659,7 @@ async function renderInspector() {
     }
 
     const webUiUrl = buildWebUiUrl(selected.app_id, appDetails, appContainers);
-    const networkUrl = buildWebUiUrl(selected.app_id, appDetails, appContainers, window.alvaosNasHost ? window.alvaosNasHost() : '');
+    const networkUrl = buildWebUiUrl(selected.app_id, appDetails, appContainers, window.alvaosWebHost ? window.alvaosWebHost() : '');
     const appId = selected.app_id;
     const escId = escapeHtml(appId);
     const jsId = jsArg(appId);
@@ -854,11 +854,11 @@ async function loadInstalledWorkspace(preserveSelection = true) {
             containersCache = [];
             if (detailDialog) detailDialog.close();
             container.innerHTML = `
-                <div class="empty-state">
+                <div class="empty-state apps-empty">
                     <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('package', '', 'aria-hidden="true"') : ''}</div>
-                    <div style="color: var(--text-primary); font-weight: 600;">No apps yet</div>
-                    <p style="font-size: 0.9rem; margin-top: 6px;">Install your first app from the app store.</p>
-                    <button id="open-store-btn" class="btn-primary" style="margin-top: 14px;">Browse the app store</button>
+                    <strong>No apps yet</strong>
+                    <p>Install your first app from the app store.</p>
+                    <button type="button" id="open-store-btn" class="btn-primary">Browse the app store</button>
                 </div>
             `;
 
@@ -903,13 +903,11 @@ async function loadInstalledWorkspace(preserveSelection = true) {
         containersLoaded = false;
         containersLoading = false;
         containersCache = [];
-        container.innerHTML = `
-            <div class="empty-state">
-                <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('triangle-alert', '', 'aria-hidden="true"') : ''}</div>
-                <div>Your apps could not be loaded.</div>
-                <button type="button" class="btn-secondary" onclick="loadInstalledWorkspace(true)">Try again</button>
-            </div>
-        `;
+        window.renderLoadFailure(container, {
+            title: 'Your apps could not be loaded',
+            detail: 'AlvaOS did not answer. Your apps and their files are not affected.',
+            onRetry: () => loadInstalledWorkspace(true),
+        });
     }
 }
 
@@ -952,13 +950,11 @@ async function loadAvailableApps() {
             console.error('Error loading apps:', error);
             availableAppsCache = [];
             setStoreMeta('');
-            container.innerHTML = `
-                <div class="empty-state" style="grid-column: 1/-1;">
-                    <div class="empty-state-icon">${window.alvaIcon ? window.alvaIcon('triangle-alert', '', 'aria-hidden="true"') : '!'}</div>
-                    <div>The app store could not be loaded. Check the internet connection.</div>
-                    <button type="button" class="btn-secondary" onclick="loadAvailableApps()">Try again</button>
-                </div>
-            `;
+            window.renderLoadFailure(container, {
+                title: 'The app store could not be loaded',
+                detail: 'Check that the NAS has internet, then try again.',
+                onRetry: loadAvailableApps,
+            });
         } finally {
             availableAppsLoadPromise = null;
         }
@@ -976,6 +972,25 @@ function slugifyAppId(value) {
         .replace(/^[-_.]+|[-_.]+$/g, '')
         .slice(0, 64)
         .replace(/[-_.]+$/g, '');
+}
+
+let composeDialog = null;
+
+function openComposeDialog() {
+    if (composeDialog && !composeDialog.closed) return;
+    composeDialog = openDialog({
+        title: 'Custom app',
+        className: 'compose-dialog',
+        body: document.getElementById('compose-template').innerHTML,
+        actions: `<button type="button" class="btn-secondary" data-close>Cancel</button>
+            <button type="button" id="compose-deploy-btn" class="btn-primary" disabled>Add app</button>`,
+        onClose: () => { composeDialog = null; },
+    });
+    composeDialog.$('#compose-app-name').addEventListener('input', updateComposeDeployButtonState);
+    composeDialog.$('#compose-pool-select').addEventListener('change', updateComposeDeployButtonState);
+    composeDialog.$('#compose-yaml-input').addEventListener('input', updateComposeDeployButtonState);
+    composeDialog.$('#compose-deploy-btn').addEventListener('click', deployComposeApp);
+    loadComposePoolOptions();
 }
 
 function updateComposeDeployButtonState() {
@@ -1015,7 +1030,7 @@ async function loadComposePoolOptions() {
 
             if (pools.length === 0) {
                 poolSelect.innerHTML = '<option value="">No storage pools yet</option>';
-                setComposeMeta('Create a storage pool first (Storage › Pools).', true);
+                setComposeMeta('Apps need a pool (your disks together). Set one up under Storage first.', true);
                 return;
             }
 
@@ -1028,11 +1043,11 @@ async function loadComposePoolOptions() {
             }
 
             poolSelect.disabled = false;
-            setComposeMeta('Tip: use ${POOL_PATH} for data paths inside the app\'s folder.', false);
+            setComposeMeta('Tip: write ${POOL_PATH} where the file keeps its data.', false);
         } catch (error) {
             console.error('Error loading compose pools:', error);
             poolSelect.innerHTML = '<option value="">Storage pools are not available right now</option>';
-            setComposeMeta(`The storage pools could not be loaded: ${error.message}`, true);
+            setComposeMeta('The pools could not be loaded. Close this and try again.', true);
         } finally {
             composePoolsLoadPromise = null;
             updateComposeDeployButtonState();
@@ -1085,6 +1100,8 @@ async function deployComposeApp() {
     }
 
     setLoadingButtonState(deployBtn, true, 'Adding…');
+    const dlg = composeDialog;
+    let resolvedAppId = appId;
     try {
         const response = await apiFetch(`${API_BASE}/apps/install/compose`, {
             method: 'POST',
@@ -1101,24 +1118,30 @@ async function deployComposeApp() {
         });
 
         const payload = await response.json();
-        if (!response.ok) {
-            throw new Error(payload?.error || 'The app could not be added.');
+        if (!response.ok) throw new Error(payload?.error || '');
+        resolvedAppId = String(payload?.app_id || appId);
+    } catch (error) {
+        // The file is still there to correct; the reason is a detail, the sentence stays plain.
+        console.error('Compose deploy error:', error);
+        const box = dlg?.$('#compose-yaml-input-error');
+        if (box) {
+            box.style.display = 'block';
+            box.innerHTML = `The app was not added. Check the Compose file and try again.${error.message ? `<details class="install-advanced"><summary>Details</summary>${escapeHtml(error.message)}</details>` : ''}`;
         }
+        setLoadingButtonState(deployBtn, false);
+        updateComposeDeployButtonState();
+        return;
+    }
 
-        const resolvedAppId = String(payload?.app_id || appId);
-        showNotification(`Adding "${appName}"…`, 'info');
-
+    dlg?.close();
+    showNotification(`Adding "${appName}"…`, 'info');
+    try {
         await waitForAppOperation(resolvedAppId, 'install', 1800);
-
         showNotification(`"${appName}" is running`, 'success');
-        nameInput.value = '';
         setActiveTab('installed');
     } catch (error) {
         console.error('Compose deploy error:', error);
-        showNotification(`"${appName}" could not be added: ${error.message}`, 'error');
-    } finally {
-        setLoadingButtonState(deployBtn, false);
-        updateComposeDeployButtonState();
+        showNotification(`"${appName}" could not be added. Open Apps to check on it.`, 'error');
     }
 }
 
@@ -1308,6 +1331,21 @@ async function nasTimezone() {
 
 // What the person needs after the install: the password they chose, once more, to keep.
 let installShowAfter = [];
+let installDialog = null;
+const installOpen = () => Boolean(installDialog && !installDialog.closed);
+const closeInstall = () => { installDialog?.close(); };
+
+function openInstallDialog() {
+    closeInstall();
+    installDialog = openDialog({
+        title: 'Install app',
+        className: 'install-dialog',
+        body: document.getElementById('install-template').innerHTML,
+        actions: `<button class="btn-secondary close-modal-btn" type="button">Cancel</button>
+            <button id="confirm-install-btn" class="btn-primary" type="button" disabled>Install</button>`,
+        onClose: () => { installDialog = null; installPollGeneration += 1; },
+    });
+}
 
 function setInstallView(view) {
     document.getElementById('install-form').hidden = view !== 'form';
@@ -1316,48 +1354,19 @@ function setInstallView(view) {
 }
 
 async function showInstallWizard(appId) {
-    const modal = document.getElementById('install-modal');
+    installShowAfter = [];
+    openInstallDialog();
+    const dlg = installDialog;
     const ask = document.getElementById('install-ask');
     const advanced = document.getElementById('install-advanced');
     const envFields = document.getElementById('install-env-fields');
     const nopool = document.getElementById('install-nopool');
     const confirmBtn = document.getElementById('confirm-install-btn');
-    const closeBtns = document.querySelectorAll('.close-modal-btn');
-    const titleEl = document.getElementById('install-modal-title');
-
-    // Reset: a new dialog starts clean, with no progress or log left from an earlier install.
-    installPollGeneration += 1;
-    installShowAfter = [];
-    modal.style.display = 'flex';
-    titleEl.textContent = 'Install app';
-    document.getElementById('install-pool-select')?.remove();
-    document.getElementById('install-app-desc').textContent = '';
-    document.getElementById('install-app-icon').innerHTML = '';
-    ask.innerHTML = '';
-    envFields.innerHTML = '';
-    document.getElementById('install-folders').innerHTML = '';
-    document.getElementById('install-port-fields').innerHTML = '';
-    document.getElementById('install-where').textContent = '';
-    advanced.hidden = true;
-    advanced.open = false;
-    nopool.hidden = true;
-    setInstallView('form');
+    const closeBtns = dlg.$$('.close-modal-btn');
+    const titleEl = dlg.dialog.querySelector('.modal-title span');
     const progressStatus = document.getElementById('install-progress-status');
-    progressStatus.textContent = '';
-    progressStatus.style.color = '';
-    { const b = document.getElementById('install-progress-bar'); b.classList.remove('indeterminate'); b.style.width = '0%'; }
-    document.getElementById('install-progress-percent').textContent = '';
-    closeBtns.forEach((btn) => { if (btn.classList.contains('btn-quiet')) { btn.textContent = 'Cancel'; btn.hidden = false; } });
-    confirmBtn.hidden = false;
-    confirmBtn.disabled = true;
-    confirmBtn.textContent = 'Install';
-
-    const closeInstallModal = () => { modal.style.display = 'none'; };
-    closeBtns.forEach((btn) => { btn.onclick = closeInstallModal; });
-    if (!modal.dataset.dismissAttached) {
-        modal.dataset.dismissAttached = 'true';
-        attachModalDismiss(modal, closeInstallModal);
-    }
+    setInstallView('form');
+    closeBtns.forEach((btn) => { btn.onclick = closeInstall; });
 
     try {
         const [appRes, poolsRes, sharesRes, timezone] = await Promise.all([
@@ -1371,6 +1380,7 @@ async function showInstallWizard(appId) {
         const app = await appRes.json();
         const appName = app.name || appId;
         const pools = (await poolsRes.json()).pools || [];
+        if (dlg.closed) return;
         let shares = [];
         try {
             if (sharesRes && sharesRes.ok) shares = ((await sharesRes.json()).shares || []).filter((sh) => sh && sh.path);
@@ -1430,11 +1440,12 @@ async function showInstallWizard(appId) {
         renderInstallPorts(app);
         advanced.hidden = false;
         confirmBtn.disabled = false;
+        (dlg.$('#install-ask input, #install-ask select') || confirmBtn).focus();
 
         confirmBtn.onclick = async () => {
             const environmentVars = {};
             const missing = [];
-            document.querySelectorAll('#install-modal [data-env-key]').forEach((inputEl) => {
+            dlg.$$('[data-env-key]').forEach((inputEl) => {
                 const key = inputEl.getAttribute('data-env-key');
                 const value = (inputEl.value || '').trim();
                 inputEl.style.borderColor = '';
@@ -1482,18 +1493,20 @@ async function showInstallWizard(appId) {
                 progressStatus.textContent = 'Installing…';
                 document.getElementById('install-log-content').textContent = '';
                 confirmBtn.hidden = true;
-                closeBtns.forEach((btn) => { if (btn.classList.contains('btn-quiet')) btn.textContent = 'Close'; });
+                closeBtns.forEach((btn) => { btn.textContent = 'Close'; });
                 pollInstallStatus(appId, appName);
             } catch (error) {
                 console.error('Install error:', error);
-                showNotification(`${appName} could not be installed: ${error.message}`, 'error');
+                showNotification(`${appName} could not be installed. Nothing was changed.`, 'error');
                 confirmBtn.disabled = false;
                 confirmBtn.textContent = `Install ${appName}`;
             }
         };
     } catch (err) {
-        showNotification(err.message, 'error');
-        modal.style.display = 'none';
+        console.error('Install dialog:', err);
+        if (dlg.closed) return;
+        closeInstall();
+        showNotification('The app details could not be loaded. Try again in a moment.', 'error');
     }
 }
 
@@ -2186,27 +2199,7 @@ document.getElementById('container-terminal-input')?.addEventListener('keydown',
         runTerminalCommand();
     }
 });
-document.getElementById('compose-app-name')?.addEventListener('input', updateComposeDeployButtonState);
-document.getElementById('compose-pool-select')?.addEventListener('change', updateComposeDeployButtonState);
-document.getElementById('compose-yaml-input')?.addEventListener('input', updateComposeDeployButtonState);
-document.getElementById('compose-deploy-btn')?.addEventListener('click', deployComposeApp);
-document.getElementById('toggle-compose-btn')?.addEventListener('click', () => {
-    const composeEl = document.querySelector('.compose-quick-add');
-    if (!composeEl) return;
-    const isHidden = window.getComputedStyle(composeEl).display === 'none';
-    composeEl.style.display = isHidden ? 'block' : 'none';
-
-    const toggleBtn = document.getElementById('toggle-compose-btn');
-    if (toggleBtn) {
-        toggleBtn.setAttribute('aria-expanded', String(isHidden));
-        toggleBtn.textContent = isHidden ? 'Hide the custom app form' : 'Add a custom app';
-    }
-
-    if (isHidden) {
-        loadComposePoolOptions();
-        composeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
-});
+document.getElementById('toggle-compose-btn')?.addEventListener('click', openComposeDialog);
 document.getElementById('container-terminal-modal')?.addEventListener('click', (event) => {
     if (event.target?.id === 'container-terminal-modal') {
         closeTerminalModal();
@@ -2217,10 +2210,6 @@ document.addEventListener('keydown', (event) => {
         closeLogsModal();
         closeTerminalModal();
         closeAllInspectorMenus();
-        const installModal = document.getElementById('install-modal');
-        if (installModal && installModal.style.display !== 'none' && !document.querySelector('.modal-overlay:not(#install-modal)')) {
-            installModal.style.display = 'none';
-        }
     }
 });
 // Any click outside an open (...) menu dismisses it. Menu buttons/items call
@@ -2238,7 +2227,7 @@ async function pollInstallStatus(appId, appName = appId) {
     const logEl = document.getElementById('install-log-content');
     const logContainer = document.getElementById('install-log-container');
     const confirmBtn = document.getElementById('confirm-install-btn');
-    const modal = document.getElementById('install-modal');
+    const dlg = installDialog;
 
     const poll = async () => {
         if (generation !== installPollGeneration) return;
@@ -2273,7 +2262,7 @@ async function pollInstallStatus(appId, appName = appId) {
                 loadInstalledWorkspace(true);
                 const keep = installShowAfter;
                 installShowAfter = [];
-                if (keep.length && modal.style.display !== 'none') {
+                if (keep.length && installOpen()) {
                     // The password they sign in with, once more, before the dialog goes.
                     const done = document.getElementById('install-done');
                     done.innerHTML = `
@@ -2295,23 +2284,24 @@ async function pollInstallStatus(appId, appName = appId) {
                     confirmBtn.hidden = false;
                     confirmBtn.disabled = false;
                     confirmBtn.textContent = 'Done';
-                    confirmBtn.onclick = () => { modal.style.display = 'none'; };
-                    document.querySelectorAll('#install-modal .close-modal-btn.btn-quiet').forEach((btn) => { btn.hidden = true; });
+                    confirmBtn.onclick = closeInstall;
+                    dlg.$$('.close-modal-btn').forEach((btn) => { btn.hidden = true; });
+                    confirmBtn.focus();
                     showNotification(`${appName} is installed.`, 'success');
                     return;
                 }
                 showNotification(`${appName} is installed.`, 'success');
                 statusEl.textContent = `${appName} is ready.`;
-                setTimeout(() => { if (generation === installPollGeneration) modal.style.display = 'none'; }, 1500);
+                setTimeout(() => { if (generation === installPollGeneration) closeInstall(); }, 1500);
                 return;
             }
 
             if (data.status === 'error') {
-                showNotification(`${appName} could not be installed: ${data.message}`, 'error');
+                showNotification(`${appName} could not be installed. See Details.`, 'error');
                 statusEl.textContent = 'The installation did not finish.';
                 barEl.classList.remove('indeterminate');
                 statusEl.style.color = 'var(--accent-danger)';
-                const details = document.querySelector('#install-modal .install-log-details');
+                const details = dlg?.$('.install-log-details');
                 if (details) details.open = true;
                 // Same choices, once more: the install button's handler reads the (hidden) form again.
                 confirmBtn.hidden = false;

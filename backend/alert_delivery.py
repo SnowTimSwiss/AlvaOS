@@ -225,6 +225,12 @@ def _nas_name() -> str:
         return 'AlvaOS'
 
 
+def _sent_key(alert: dict[str, Any]) -> str:
+    """An alert with a 'revision' is news again when the revision changes."""
+    revision = alert.get('revision')
+    return f"{alert.get('id')}#{revision}" if revision else str(alert.get('id'))
+
+
 def problems_to_send(alerts: list[dict[str, Any]], state: dict[str, Any]) -> list[dict[str, Any]]:
     """Problems seen at this check and the one before, not sent yet. Updates
     state['seen'] and state['sent']; gone problems can be sent again later."""
@@ -233,9 +239,9 @@ def problems_to_send(alerts: list[dict[str, Any]], state: dict[str, Any]) -> lis
                and not str(a.get('id', '')).startswith(NOT_SENT_PREFIXES)]
     ids = [str(a.get('id')) for a in current]
     lasting = [a for a in current if str(a.get('id')) in state['seen']]
-    new = [a for a in lasting if str(a.get('id')) not in state['sent']]
+    new = [a for a in lasting if _sent_key(a) not in state['sent']]
     state['seen'] = ids
-    state['sent'] = [i for i in state['sent'] if i in ids]
+    state['sent'] = [i for i in state['sent'] if i.split('#')[0] in ids]
     return new
 
 
@@ -309,7 +315,7 @@ def run_once(collect: Callable[[], list[dict[str, Any]]] | None = None,
         if new:
             subject, body = problem_message(new, name)
             if send(state, subject, body):
-                state['sent'] += [str(p.get('id')) for p in new]
+                state['sent'] += [_sent_key(p) for p in new]
         if report_due(state, now or datetime.now()):
             subject, body = report_message(alerts, pools(), name)
             if send(state, subject, body):

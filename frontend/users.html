@@ -101,6 +101,9 @@
         /* Dialogs */
         .user-modal-text { color: var(--text-secondary); margin: 0 0 1rem; }
         .user-modal-input { width: 100%; margin-top: 4px; }
+        .hub-address { display: flex; gap: 8px; align-items: stretch; }
+        .hub-address input { flex: 1; min-width: 0; margin-top: 0; font-family: var(--font-mono); }
+        #users-container .load-failure { grid-column: 1 / -1; }
         .user-modal-error { color: var(--accent-danger); font-size: 0.85rem; margin-top: 4px; }
         .user-modal-error:empty { display: none; }
         .personal-field { display: block; font-size: 0.9rem; color: var(--text-secondary); margin-bottom: 10px; }
@@ -123,7 +126,8 @@
 
         @media (max-width: 760px) {
             .user-grid { grid-template-columns: 1fr; }
-            .users-head > .btn-primary { width: 100%; }
+            .users-head > .btn-primary { width: 100%; min-height: 44px; }
+            .user-actions .btn-secondary, .user-actions summary, .more-menu-list button, .hub-address .btn-secondary, .modal-actions button { min-height: 44px; }
         }
     </style>
 </head>
@@ -189,7 +193,6 @@
         </header>
 
         <main class="content-scroll" id="main-content" tabindex="-1">
-            <div id="update-banner-slot"></div>
             <div class="users-head">
                 <header class="page-head">
                     <h1>Users</h1>

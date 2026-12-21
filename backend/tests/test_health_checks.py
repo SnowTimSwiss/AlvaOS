@@ -1,7 +1,7 @@
 """Nightly data checks: when they start, and what they report."""
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -282,9 +282,89 @@ def test_failing_disks_raise_alerts(state, monkeypatch):
     }}))
     monkeypatch.setattr(storage_manager, "load_pools_state", dict)
     monkeypatch.setattr(storage_manager, "detect_btrfs_pools", lambda: ([], None))
+    bell = []
+    monkeypatch.setattr(alerts_manager, "push_notification", lambda **kw: bell.append(kw))
 
     alerts = {a["id"]: a for a in alerts_manager._collect_system_alerts()}
+    alerts_manager._collect_system_alerts()
+    # One bell entry per bad disk, not repeated at the next check.
+    assert sorted(b["severity"] for b in bell) == ["critical", "warning"]
     assert alerts["disk-S1-smart"]["severity"] == "critical"
-    assert alerts["disk-S1-smart"]["title"] == "Disk WDC WD40 (sdb) is failing"
+    assert alerts["disk-S1-smart"]["title"] == "Disk WDC WD40 is failing"
     assert alerts["disk-S2-smart"]["severity"] == "warning"
     assert "disk-S3-smart" not in alerts
+
+
+def error_setup(monkeypatch, counters, raid="raid1", serials=("S1", "S2")):
+    """A mounted two-disk pool "tank" whose error counters are `counters`."""
+    import alerts_manager
+    import storage_manager
+
+    disks = [{"name": name, "serial": serial, "usage": {"role": "pool"}}
+             for name, serial in zip(("sda", "sdb"), serials, strict=True)]
+    bell = []
+    monkeypatch.setattr(storage_manager, "load_pools_state",
+                        lambda: {"u-1": {"name": "tank", "mount_point": "/mnt/x"}})
+    monkeypatch.setattr(storage_manager, "detect_btrfs_pools",
+                        lambda: ([{"id": "u-1", "raid_level": raid, "status": "healthy"}], None))
+    monkeypatch.setattr(storage_manager, "disk_inventory", lambda: disks)
+    monkeypatch.setattr(storage_manager, "pool_error_counters", lambda mount: {
+        f"/dev/{d}": {"write_io_errs": 0, "read_io_errs": n} for d, n in counters.items()})
+    monkeypatch.setattr(alerts_manager.os.path, "ismount", lambda path: True)
+    monkeypatch.setattr(alerts_manager, "push_notification", lambda **kw: bell.append(kw))
+
+    def collect():
+        return [a for a in alerts_manager._collect_system_alerts() if a["id"].endswith("-errors")]
+    return collect, bell
+
+
+def test_error_counters_warn_once_per_disk(state, monkeypatch):
+    counters = {"sda": 0, "sdb": 5000}
+    collect, bell = error_setup(monkeypatch, counters)
+    first, second = collect(), collect()
+    assert [a["id"] for a in first] == ["disk-S2-errors"] == [a["id"] for a in second]
+    assert first[0]["title"] == 'Disk 2 in "tank" had read or write errors'
+    assert first[0]["severity"] == "warning" and "files are safe" in first[0]["message"]
+    assert first[0]["revision"] == second[0]["revision"] == 5000
+    assert len(bell) == 1 and bell[0]["link"] == "storage.html#disks"
+
+
+def test_grown_error_counters_are_news_once_a_day(state, monkeypatch):
+    counters = {"sdb": 3}
+    collect, bell = error_setup(monkeypatch, counters)
+    collect()
+    counters["sdb"] = 7
+    assert collect()[0]["revision"] == 3 and len(bell) == 1
+    later = datetime.now() + timedelta(hours=25)
+    assert hc.note_disk_errors("S2", 7, later) == 7
+    assert collect()[0]["revision"] == 7 and len(bell) == 2
+
+
+def test_reset_counters_and_a_new_disk_end_the_warning(state, monkeypatch):
+    counters = {"sdb": 3}
+    collect, bell = error_setup(monkeypatch, counters)
+    collect()
+    counters["sdb"] = 0
+    assert collect() == []
+    counters["sdb"] = 1
+    assert collect()[0]["revision"] == 1 and len(bell) == 2
+    collect, bell = error_setup(monkeypatch, {"sdb": 0}, serials=("S1", "NEW"))
+    assert collect() == []
+
+
+def test_errors_without_a_second_copy_do_not_claim_safety(state, monkeypatch):
+    collect, _ = error_setup(monkeypatch, {"sdb": 1}, raid="single")
+    assert "only one copy" in collect()[0]["message"]
+
+
+def test_grown_errors_are_sent_again():
+    import alert_delivery
+
+    delivery = {"seen": [], "sent": []}
+    alert = {"id": "disk-S2-errors", "severity": "warning", "revision": 3}
+    assert alert_delivery.problems_to_send([alert], delivery) == []
+    assert alert_delivery.problems_to_send([alert], delivery) == [alert]
+    delivery["sent"].append("disk-S2-errors#3")
+    assert alert_delivery.problems_to_send([alert], delivery) == []
+    grown = {**alert, "revision": 7}
+    assert alert_delivery.problems_to_send([grown], delivery) == [grown]

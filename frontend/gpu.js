@@ -145,7 +145,7 @@
             state = await api('/system/gpu');
         } catch (e) {
             state = null;
-            if (dlg && !dlg.closed) dlg.body.innerHTML = `<p class="gpu-text">${esc(e.message)}</p>`;
+            if (dlg && !dlg.closed) dlg.body.innerHTML = '<p class="gpu-text">The graphics card could not be checked. Close this and try again in a moment.</p>';
             return;
         }
         render();

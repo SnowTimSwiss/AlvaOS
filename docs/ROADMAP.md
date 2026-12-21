@@ -27,6 +27,8 @@ Current version: **v1.0.0-rc1** (release candidate: design refresh, first look b
 - [~] Terminal as administrator: needs a run on a real NAS
 - [~] Progress of a real update and driver install in the top bar
 - [ ] Find the cause of the Hub sign-in loop (the page now says what went wrong)
+- [x] UX pass 3: honest states when something is wrong, no settings lying on pages, photo folders found by themselves, Undo after delete
+- [~] Disk error alert and replacing a failing disk: needs a really bad disk
 - [ ] Passkeys
 - [ ] Later: a GRUB menu with the AlvaOS name and a rollback entry
 - [ ] Reset the admin password (console or installer), then "Forgot the password?" on the sign-in page
