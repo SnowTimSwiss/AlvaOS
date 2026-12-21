@@ -17,6 +17,7 @@ from flask import Blueprint, jsonify, request
 
 # ── AlvaOS managers ───────────────────────────────────────────────────────────
 import health_checks
+import jobs
 from common import (
     CMD, run_sudo_command, build_privileged_cmd, format_bytes_gib,
 )
@@ -1035,7 +1036,29 @@ def scrub_pool(pool_id):
     failed = _start_background([CMD['BTRFS'], 'scrub', 'start', '-B', '-c', '3', mount_point])
     if failed:
         return jsonify({'error': f'The data check did not start: {failed}'}), 500
+    jobs.start('scrub', f'Checking the data on {pool_info.get("name") or pool_id}', key=f'scrub:{pool_id}',
+               progress=0, link='storage.html', data={'mount_point': mount_point})
     return jsonify({'success': True, 'message': 'Data check started. The pool stays usable meanwhile.'})
+
+
+def _follow_scrub(job):
+    """The tasks list in the top bar (jobs.py) follows a data check through btrfs,
+    which runs it on its own (and on across a backend restart)."""
+    scrub = parse_scrub_status(_btrfs_output(['scrub', 'status', job.data.get('mount_point', '')])[0])
+    if scrub['state'] == 'running':
+        job.update(progress=scrub.get('percent'), step=f'{scrub["time_left"]} left' if scrub.get('time_left') else '')
+    elif scrub['state'] == 'finished':
+        bad = scrub.get('uncorrectable') or 0
+        if bad:
+            job.finish(error=f'It found {bad} damaged block{"s" if bad != 1 else ""} it could not repair.')
+        else:
+            job.finish(done_text='The data check is done. Everything is fine.' if not scrub.get('errors')
+                       else 'The data check is done. It found and repaired some damaged blocks.')
+    elif scrub['state'] in ('aborted', 'canceled', 'cancelled', 'interrupted'):
+        job.finish(error='The data check was stopped before the end.')
+
+
+jobs.register_syncer('scrub', _follow_scrub)
 
 
 def _mounted_managed_pools():

@@ -1,7 +1,13 @@
-// AlvaOS Share Users (SMB/NFS access accounts, separate from the AlvaOS admin login)
-// API_BASE is defined in app.js
+// AlvaOS Users: the people who use this NAS (share and Hub accounts, separate
+// from the admin login). users.html shows one card per person; what they can
+// open, their personal folder and their password are changed in dialogs.
+// storage.html loads this file too: the share dialogs use usersApi,
+// usersApiError and USERNAME_PATTERN to add a person on the spot.
+// API_BASE is defined in app.js.
 
 const USERNAME_PATTERN = /^[a-z_][a-z0-9_-]{1,31}$/;
+
+const usersState = { users: [], shares: [], hub: null, pools: [] };
 
 function usersNotify(message, type = 'info') {
     if (window.showToast) {
@@ -75,7 +81,34 @@ async function usersApi(path, options = {}) {
     return response;
 }
 
-function setUsersContainerMessage(message, className) {
+// GET a path; the JSON answer, or null when it did not work.
+async function usersGet(path) {
+    const response = await usersApi(path);
+    return response && response.ok ? await usersReadJson(response) : null;
+}
+
+// Send JSON; the answer, or throws with a sentence to show.
+async function usersSend(method, path, json, fallback) {
+    const response = await usersApi(path, { method, json });
+    const result = await usersReadJson(response);
+    if (!response) throw new Error('No connection to the NAS.');
+    if (!response.ok) throw new Error(usersApiError(response, result, fallback));
+    return result || {};
+}
+
+function usersIcon(name) {
+    return window.alvaIcon ? window.alvaIcon(name, '', 'aria-hidden="true"') : '';
+}
+
+function usersGb(bytes) {
+    return window.alvaosFormatBytes(bytes);
+}
+
+function usersList(items) {
+    return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+function setUsersContainerMessage(message, className = 'tab-loading') {
     const container = document.getElementById('users-container');
     if (!container) return;
     container.innerHTML = `<p class="${className}">${usersEscapeHtml(message)}</p>`;
@@ -84,227 +117,484 @@ function setUsersContainerMessage(message, className) {
 function setUserRowBusy(row, busy) {
     if (!row) return;
     row.classList.toggle('is-busy', !!busy);
-    row.querySelectorAll('button, input').forEach((el) => {
+    row.querySelectorAll('button').forEach((el) => {
         el.disabled = !!busy;
     });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    const createBtn = document.getElementById('create-user-btn');
-    if (createBtn) createBtn.addEventListener('click', showCreateUserModal);
+    // Only on users.html: storage.html loads this file for its helpers.
+    if (!document.getElementById('users-container')) return;
+    document.getElementById('create-user-btn')?.addEventListener('click', showCreateUserModal);
+    document.addEventListener('click', (event) => {
+        document.querySelectorAll('details.more-menu[open]').forEach((menu) => {
+            if (!menu.contains(event.target)) menu.open = false;
+        });
+    });
+    loadUsers();
 });
+
+// ── Loading ──────────────────────────────────────────────────────────────────
 
 async function loadUsers() {
     const container = document.getElementById('users-container');
-    if (container && !container.querySelector('.user-card')) setUsersContainerMessage('Loading users…', 'tab-loading');
+    if (!container) return;
+    if (!container.querySelector('.user-card')) setUsersContainerMessage('Loading…');
 
-    const [response, sharesResponse] = await Promise.all([usersApi('/users'), usersApi('/storage/shares')]);
+    const [response, shares, hub, pools] = await Promise.all([
+        usersApi('/users'), usersGet('/storage/shares'), usersGet('/hub'), usersGet('/storage/pools'),
+    ]);
     const data = await usersReadJson(response);
-    const sharesData = sharesResponse && sharesResponse.ok ? await usersReadJson(sharesResponse) : null;
 
     if (!response) {
-        setUsersContainerMessage('Could not load the users.', 'tab-loading');
+        setUsersContainerMessage('Could not load the people.');
         return;
     }
-
     if (response.status === 403) {
-        setUsersContainerMessage('Only the admin can see the users.', 'tab-loading');
+        setUsersContainerMessage('Only the admin can see the people.');
         return;
     }
-
     if (!response.ok || !data) {
-        setUsersContainerMessage(usersApiError(response, data, 'Could not load the users.'), 'tab-loading');
+        setUsersContainerMessage(usersApiError(response, data, 'Could not load the people.'));
         return;
     }
 
-    renderUsers(data.users || [], (sharesData && sharesData.shares) || []);
+    usersState.users = data.users || [];
+    usersState.shares = (shares && shares.shares) || [];
+    usersState.hub = hub && Array.isArray(hub.apps) ? hub : null;
+    usersState.pools = ((pools && pools.pools) || []).filter((p) => p.is_managed !== false && !p.is_system_pool && p.mount_point && p.mount_point !== '/');
+    renderUsers();
 }
 
-// What a person can open: [{name, role}] from the shares' SMB permissions.
-function sharesOfUser(username, shares) {
+// ── What a person can open ──────────────────────────────────────────────────
+
+// Shared folders (not anyone's personal one) a person can open: [{share, role}].
+function sharesOfUser(username, shares = usersState.shares) {
     return shares
-        .filter((share) => share.protocol === 'smb' && ['read', 'write'].includes((share.smb_permissions || {})[username]))
-        .map((share) => ({ name: share.name, role: share.smb_permissions[username] === 'write' && !share.read_only ? 'edit' : 'read' }))
+        .filter((share) => share.protocol !== 'nfs' && !share.personal_for
+            && ['read', 'write'].includes((share.smb_permissions || {})[username]))
+        .map((share) => ({ share, name: share.name, role: share.smb_permissions[username] === 'write' && !share.read_only ? 'edit' : 'read' }))
         .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// "Can edit Documents and Photos · can read Media", in the words of the share cards.
-function usersAccessText(access, personal) {
-    const names = (role) => access.filter((a) => a.role === role && (!personal || a.name !== personal.name)).map((a) => a.name);
-    const list = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
-    const edit = names('edit');
-    const read = names('read');
-    const parts = [];
-    if (edit.length) parts.push(`Can edit ${list(edit)}`);
-    if (read.length) parts.push(`${edit.length ? 'can' : 'Can'} read ${list(read)}`);
-    return parts.join(' · ');
+function personalFolderOf(username) {
+    return usersState.shares.find((share) => share.personal_for === username) || null;
 }
 
-function renderUsers(users, shares = []) {
+// Hub apps someone can sign in to (on, not a built-in feature).
+function hubAppsList() {
+    const hub = usersState.hub;
+    if (!hub || hub.enabled === false) return [];
+    return hub.apps.filter((app) => app.enabled && !app.feature);
+}
+
+function hubAllows(app, username) {
+    const byId = Object.fromEntries((usersState.hub?.apps || []).map((a) => [a.id, a]));
+    const one = (a) => !!a && a.enabled && (a.people == null || a.people.includes(username));
+    return one(app) && (app.needs || []).every((need) => one(byId[need]));
+}
+
+// "Opens Documents, Photos and their own folder · Hub": one short line.
+function usersAccessLine(username) {
+    const names = sharesOfUser(username).map((a) => a.name);
+    const items = names.length > 3 ? [`${names.length} shared folders`] : names.slice();
+    if (personalFolderOf(username)) items.push('their own folder');
+    const hub = hubAppsList().some((app) => hubAllows(app, username));
+    if (!items.length) return hub ? 'Only the Hub' : 'Nothing yet';
+    return `Opens ${usersList(items)}${hub ? ' · Hub' : ''}`;
+}
+
+// ── Cards ────────────────────────────────────────────────────────────────────
+
+function renderUsers() {
     const container = document.getElementById('users-container');
     if (!container) return;
+    const users = usersState.users;
 
     if (!users.length) {
         container.innerHTML = `
-            <div class="pool-section empty-state">
-                <div class="pool-name">No users yet</div>
-                <p>Add the people in your home or team, then choose which shared folders each of them can open.</p>
-                <button type="button" class="btn-primary" onclick="showCreateUserModal()">Add user</button>
+            <div class="users-empty">
+                <strong>No people yet</strong>
+                <p>Add the people in your home. Each gets a name and password.</p>
+                <button type="button" class="btn-primary" onclick="showCreateUserModal()">Add person</button>
             </div>`;
         return;
     }
 
-    container.innerHTML = '';
-
-    users.forEach((user) => {
+    container.innerHTML = users.map((user) => {
         const username = String(user?.username || '').trim();
-        const access = sharesOfUser(username, shares);
-        const personal = shares.find((share) => share.personal_for === username);
-        const others = usersAccessText(access, personal);
-        const lines = [
-            personal ? `Personal folder “${personal.name}”${personal.quota_bytes ? `: ${personal.used_bytes != null ? `${usersGb(personal.used_bytes)} of ` : 'up to '}${usersGb(personal.quota_bytes)}` : ''}` : '',
-            others || (personal ? '' : 'Not in any shared folder yet. Give access from the Shares tab.'),
-        ].filter(Boolean);
+        const name = usersEscapeHtml(username);
+        const broken = user.system_exists === false;
+        const needsPassword = !broken && user.files_ready === false;
+        const line = broken
+            ? '<div class="user-line warn">This account is damaged. Remove it and add it again.</div>'
+            : needsPassword
+                ? '<div class="user-line warn">Set the password once more for the Hub.</div>'
+                : `<div class="user-line">${usersEscapeHtml(usersAccessLine(username))}</div>`;
+        return `
+            <div class="user-card" data-user="${name}">
+                <div class="user-top">
+                    <span class="avatar" aria-hidden="true">${usersEscapeHtml(username.slice(0, 1))}</span>
+                    <div class="user-who">
+                        <div class="user-name">${name}</div>
+                        ${line}
+                    </div>
+                </div>
+                <div class="user-actions">
+                    ${needsPassword
+                        ? '<button type="button" class="btn-secondary password-btn">Set password</button>'
+                        : '<button type="button" class="btn-secondary access-btn">What they can open</button>'}
+                    <details class="more-menu">
+                        <summary aria-label="More for ${name}" title="More">⋯</summary>
+                        <div class="more-menu-list" role="menu">
+                            ${needsPassword ? '<button type="button" role="menuitem" class="access-btn">What they can open</button>' : ''}
+                            <button type="button" role="menuitem" class="folder-btn">Personal folder</button>
+                            ${needsPassword ? '' : '<button type="button" role="menuitem" class="password-btn">Change password</button>'}
+                            <button type="button" role="menuitem" class="danger remove-btn">Remove ${name}</button>
+                        </div>
+                    </details>
+                </div>
+            </div>`;
+    }).join('');
 
-        const row = document.createElement('div');
-        row.className = 'pool-card user-card';
-        row.style.cursor = 'default';
-        row.dataset.user = username;
-        row.innerHTML = `
-            <div class="pool-head">
-                <span class="avatar">${usersEscapeHtml(username.slice(0, 1))}</span>
-                <span class="pool-name">${usersEscapeHtml(username)}</span>
-                ${user.system_exists === false ? '<span class="pill warn" title="The account exists in AlvaOS but not on the system. Remove the user and add them again.">Account broken</span>' : ''}
-                ${user.files_ready === false && user.system_exists !== false ? '<span class="pill warn" title="Set the password once more so this user can also sign in to the Hub.">Set password again</span>' : ''}
-            </div>
-            <div class="pool-line">${lines.length ? lines.map((l) => usersEscapeHtml(l)).join('<br>') : ''}</div>
-            <div class="pool-actions">
-                <button type="button" class="btn-secondary reset-pass-btn">Change password</button>
-                <button type="button" class="btn-danger-quiet delete-user-btn">Remove</button>
-            </div>
-        `;
-        container.appendChild(row);
-        row.querySelector('.delete-user-btn').addEventListener('click', () => deleteUser(username, row, access));
-        row.querySelector('.reset-pass-btn').addEventListener('click', () => showPasswordResetModal(username, row));
+    container.querySelectorAll('.user-card').forEach((row) => {
+        const username = row.dataset.user;
+        const closeMenu = () => { const menu = row.querySelector('details.more-menu'); if (menu) menu.open = false; };
+        const on = (selector, handler) => row.querySelectorAll(selector).forEach((btn) => btn.addEventListener('click', () => { closeMenu(); handler(); }));
+        on('.access-btn', () => showAccessDialog(username));
+        on('.folder-btn', () => showPersonalFolderDialog(username));
+        on('.password-btn', () => showPasswordResetModal(username, row));
+        on('.remove-btn', () => deleteUser(username, row));
     });
 }
 
-const PERSONAL_LIMITS = [['', 'No limit'], ['10', '10 GB'], ['50', '50 GB'], ['100', '100 GB'], ['250', '250 GB'], ['500', '500 GB'], ['1000', '1 TB'], ['other', 'Other…']];
+// ── What they can open (shared folders and Hub apps) ─────────────────────────
 
-function usersGb(bytes) {
-    return window.alvaosFormatBytes(bytes);
-}
+function showAccessDialog(username) {
+    const shares = usersState.shares
+        .filter((share) => share.protocol !== 'nfs' && !share.personal_for)
+        .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const apps = hubAppsList();
+    const roleOf = (share) => {
+        const perm = (share.smb_permissions || {})[username];
+        if (perm === 'write' && !share.read_only) return 'write';
+        return perm === 'read' || perm === 'write' ? 'read' : '';
+    };
 
-async function showCreateUserModal() {
-    let pools = [];
-    try {
-        const res = await usersApi('/storage/pools');
-        const data = res && res.ok ? await usersReadJson(res) : null;
-        pools = ((data && data.pools) || []).filter((p) => p.is_managed !== false && !p.is_system_pool && p.mount_point);
-    } catch (_e) {
-        pools = [];
-    }
+    const shareRows = shares.map((share) => {
+        const label = usersEscapeHtml(share.name);
+        if (share.guest_access) {
+            return `<div class="access-row"><span>${label}</span><span class="muted">Everyone</span></div>`;
+        }
+        const role = roleOf(share);
+        return `
+            <div class="access-row">
+                <span id="acc-${usersEscapeHtml(share.id)}">${label}</span>
+                <select data-share="${usersEscapeHtml(share.id)}" aria-labelledby="acc-${usersEscapeHtml(share.id)}">
+                    <option value="" ${role === '' ? 'selected' : ''}>No access</option>
+                    <option value="read" ${role === 'read' ? 'selected' : ''}>Can read</option>
+                    ${share.read_only ? '' : `<option value="write" ${role === 'write' ? 'selected' : ''}>Can edit</option>`}
+                </select>
+            </div>`;
+    }).join('') || '<p class="muted" style="margin: 0;">No shared folders yet.</p>';
+
+    const appRows = apps.map((app) => `
+        <div class="access-row">
+            <label><span>${usersEscapeHtml(app.name)}</span>
+                <input type="checkbox" data-app="${usersEscapeHtml(app.id)}" ${hubAllows(app, username) ? 'checked' : ''}></label>
+        </div>`).join('');
+
     const dlg = openDialog({
-        title: 'Add user',
+        title: `What ${usersEscapeHtml(username)} can open`,
         form: true,
         body: `
-            <p class="user-modal-text">They sign in with this name and password to open shared folders and the Hub.</p>
-            <div class="modal-row">
-                <label class="personal-field">Name
-                    <input type="text" id="create-user-name-input" class="user-modal-input" placeholder="e.g. alex" autocomplete="off" />
-                    <span id="create-user-name-error" class="user-modal-error" style="display:none;"></span></label>
-                <label class="personal-field">Password
-                    <input type="password" id="create-user-pass-input" class="user-modal-input" placeholder="At least 8 characters" autocomplete="new-password" />
-                    <span id="create-user-pass-error" class="user-modal-error" style="display:none;"></span></label>
-            </div>
-            ${pools.length ? `
-            <label class="personal-toggle"><input type="checkbox" id="personal-on" checked> A personal folder only this user can open</label>
-            <div class="personal-opts" id="personal-opts">
-                <div class="modal-row">
-                    <label class="personal-field">Pool<select id="personal-pool" class="user-modal-input">${pools.length === 1 ? '' : '<option value="">Choose a pool…</option>'}${pools.map((p) => `<option value="${usersEscapeHtml(p.id)}">${usersEscapeHtml(p.name || p.id)}${p.free_bytes ? ` (${usersGb(p.free_bytes)} free)` : ''}</option>`).join('')}</select></label>
-                    <label class="personal-field">Space limit<select id="personal-limit" class="user-modal-input">${PERSONAL_LIMITS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
-                </div>
-                <label class="personal-field" id="personal-other-field" hidden>Limit in GB<input type="number" id="personal-other" class="user-modal-input" min="1" step="1" placeholder="e.g. 200"></label>
-                <div id="personal-error" class="user-modal-error" style="display:none;"></div>
-                <p class="user-modal-hint">The folder gets the user's name. You can change the limit later on the Shares tab.</p>
-            </div>` : ''}`,
+            <section class="access-group">
+                <h3>Shared folders</h3>
+                ${shareRows}
+            </section>
+            ${apps.length ? `
+            <section class="access-group">
+                <h3>Hub</h3>
+                ${appRows}
+            </section>` : ''}
+            <div class="user-modal-error" id="access-error" role="alert"></div>`,
         actions: `
-            <button type="button" id="cancel-create-btn" class="btn-secondary" data-close>Cancel</button>
-            <button type="submit" id="confirm-create-btn" class="btn-primary">Add user</button>`,
+            <button type="button" class="btn-secondary" data-close>Cancel</button>
+            <button type="submit" class="btn-primary" id="access-save">Save</button>`,
     });
-    const panel = dlg.dialog;
-    dlg.form.addEventListener('submit', (event) => event.preventDefault());
 
-    const cancelBtn = panel.querySelector('#cancel-create-btn');
-    const confirmBtn = panel.querySelector('#confirm-create-btn');
-    const closeXBtn = panel.querySelector('#close-create-user-x');
-    const nameInput = panel.querySelector('#create-user-name-input');
-    const passInput = panel.querySelector('#create-user-pass-input');
-    const nameError = panel.querySelector('#create-user-name-error');
-    const passError = panel.querySelector('#create-user-pass-error');
-
-    const setFieldError = (el, message) => {
-        if (!el) return;
-        el.textContent = message || '';
-        el.style.display = message ? 'block' : 'none';
-    };
-
-    if (nameInput) nameInput.focus();
-    const personalOn = panel.querySelector('#personal-on');
-    const limitSelect = panel.querySelector('#personal-limit');
-    personalOn?.addEventListener('change', () => { panel.querySelector('#personal-opts').hidden = !personalOn.checked; });
-    limitSelect?.addEventListener('change', () => { panel.querySelector('#personal-other-field').hidden = limitSelect.value !== 'other'; });
-    const personalChoice = () => {
-        if (!personalOn || !personalOn.checked) return null;
-        const pool = panel.querySelector('#personal-pool').value;
-        const limit = limitSelect.value === 'other' ? panel.querySelector('#personal-other').value : limitSelect.value;
-        return { pool_id: pool, limit_gb: limit ? Number(limit) : null };
-    };
-
-    if (confirmBtn) {
-        confirmBtn.addEventListener('click', async () => {
-            const username = String(nameInput?.value || '').trim();
-            const password = String(passInput?.value || '');
-            setFieldError(nameError, '');
-            setFieldError(passError, '');
-            setFieldError(panel.querySelector('#personal-error'), '');
-
-            if (!username) {
-                setFieldError(nameError, 'Enter a name.');
-                return;
+    // An app that needs another (Photos needs Files) follows it.
+    const syncNeeds = () => {
+        apps.forEach((app) => {
+            const box = dlg.$(`input[data-app="${app.id}"]`);
+            const missing = (app.needs || []).some((need) => {
+                const other = dlg.$(`input[data-app="${need}"]`);
+                return other && !other.checked;
+            });
+            if (box) {
+                box.disabled = missing;
+                if (missing) box.checked = false;
             }
-            if (!USERNAME_PATTERN.test(username)) {
-                setFieldError(nameError, 'Use 2 to 32 lowercase letters, numbers, _ or -, starting with a letter.');
-                return;
-            }
-            if (!password || password.length < 8) {
-                setFieldError(passError, 'Use at least 8 characters.');
-                return;
-            }
-            const personal = personalChoice();
-            if (personal && !personal.pool_id) {
-                setFieldError(panel.querySelector('#personal-error'), 'Choose the pool for the personal folder.');
-                panel.querySelector('#personal-pool').focus();
-                return;
-            }
-            if (personal && personal.limit_gb !== null && !(personal.limit_gb >= 1)) {
-                setFieldError(panel.querySelector('#personal-error'), 'Enter the space limit in GB, at least 1.');
-                return;
-            }
-
-            confirmBtn.disabled = true;
-            if (!confirmBtn.dataset.defaultLabel) confirmBtn.dataset.defaultLabel = confirmBtn.textContent || 'Add user';
-            confirmBtn.textContent = 'Adding…';
-            const created = await createUser(username, password, personal);
-            confirmBtn.disabled = false;
-            confirmBtn.textContent = confirmBtn.dataset.defaultLabel;
-
-            if (created) dlg.close();
         });
+    };
+    dlg.$$('input[data-app]').forEach((box) => box.addEventListener('change', syncNeeds));
+    syncNeeds();
+
+    dlg.form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const error = dlg.$('#access-error');
+        const save = dlg.$('#access-save');
+        error.textContent = '';
+        save.disabled = true;
+        save.textContent = 'Saving…';
+        try {
+            await saveAccess(username, shares, apps, dlg, roleOf);
+            dlg.close();
+            usersNotify(`Saved what ${username} can open.`, 'success');
+            loadUsers();
+        } catch (problem) {
+            error.textContent = problem.message;
+            save.disabled = false;
+            save.textContent = 'Save';
+            loadUsers();
+        }
+    });
+}
+
+async function saveAccess(username, shares, apps, dlg, roleOf) {
+    for (const select of dlg.$$('select[data-share]')) {
+        const share = shares.find((s) => String(s.id) === select.dataset.share);
+        if (!share || select.value === roleOf(share)) continue;
+        const perms = { ...(share.smb_permissions || {}) };
+        if (select.value) perms[username] = select.value;
+        else delete perms[username];
+        if (!share.guest_access && !Object.values(perms).some((r) => r === 'read' || r === 'write')) {
+            throw new Error(`${share.name} needs at least one person. Give someone else access to it first.`);
+        }
+        await usersSend('PUT', '/storage/shares/permissions',
+            { share_id: share.id, smb_permissions: perms, guest_access: !!share.guest_access },
+            `Access to ${share.name} was not changed.`);
+    }
+
+    const everyone = (usersState.hub?.people || usersState.users.map((u) => u.username)).slice();
+    const changes = {};
+    apps.forEach((app) => {
+        const box = dlg.$(`input[data-app="${app.id}"]`);
+        if (!box || box.checked === hubAllows(app, username)) return;
+        const current = app.people == null ? everyone.slice() : app.people.slice();
+        const next = box.checked ? [...new Set([...current, username])] : current.filter((p) => p !== username);
+        if (!next.length) throw new Error(`Someone has to keep ${app.name}. Turn it off on the Hub page instead.`);
+        changes[app.id] = { people: everyone.every((p) => next.includes(p)) ? null : next.sort() };
+    });
+    if (Object.keys(changes).length) {
+        await usersSend('POST', '/hub', { apps: changes }, 'The Hub was not changed.');
     }
 }
 
-async function createUser(username, password, personal = null) {
+// ── Personal folder ──────────────────────────────────────────────────────────
+
+const PERSONAL_LIMITS = [['', 'No limit'], ['10', '10 GB'], ['50', '50 GB'], ['100', '100 GB'], ['200', '200 GB'], ['500', '500 GB'], ['1000', '1 TB'], ['other', 'Other…']];
+
+function limitOptions(currentGb) {
+    const known = PERSONAL_LIMITS.some(([v]) => v === String(currentGb || ''));
+    const value = currentGb && !known ? 'other' : String(currentGb || '');
+    return PERSONAL_LIMITS.map(([v, l]) => `<option value="${v}" ${v === value ? 'selected' : ''}>${l}</option>`).join('');
+}
+
+function bindLimit(dlg) {
+    const select = dlg.$('#personal-limit');
+    const other = dlg.$('#personal-other-field');
+    select?.addEventListener('change', () => { other.hidden = select.value !== 'other'; });
+    return () => {
+        const raw = select.value === 'other' ? dlg.$('#personal-other').value : select.value;
+        return raw ? Number(raw) : null;
+    };
+}
+
+function limitFieldsHtml(currentGb) {
+    const known = PERSONAL_LIMITS.some(([v]) => v === String(currentGb || ''));
+    return `
+        <label class="personal-field">Space limit
+            <select id="personal-limit" class="user-modal-input">${limitOptions(currentGb)}</select></label>
+        <label class="personal-field" id="personal-other-field" ${currentGb && !known ? '' : 'hidden'}>Limit in GB
+            <input type="number" id="personal-other" class="user-modal-input" min="1" step="1" value="${currentGb && !known ? usersEscapeHtml(currentGb) : ''}" placeholder="e.g. 200"></label>`;
+}
+
+function showPersonalFolderDialog(username) {
+    const folder = personalFolderOf(username);
+    const name = usersEscapeHtml(username);
+    if (!folder) {
+        const hub = usersState.hub;
+        const canMake = hub && (hub.needs_personal_folder || []).includes(username) && usersState.pools.length;
+        const dlg = openDialog({
+            title: 'Personal folder',
+            size: 'narrow',
+            form: !!canMake,
+            body: canMake ? `
+                <p class="user-modal-text">${name} has no personal folder yet. The Hub keeps their own photos and calendars there.</p>
+                <label class="personal-field">Pool
+                    <select id="personal-pool" class="user-modal-input">${usersState.pools.map((p) => `<option value="${usersEscapeHtml(p.id)}">${usersEscapeHtml(p.name || p.id)}</option>`).join('')}</select></label>
+                ${limitFieldsHtml('')}
+                <div class="user-modal-error" id="personal-error" role="alert"></div>`
+                : `<p class="user-modal-text" style="margin: 0;">${name} has no personal folder. One is made when you add a user, or when a Hub app needs it.</p>`,
+            actions: canMake
+                ? '<button type="button" class="btn-secondary" data-close>Cancel</button><button type="submit" class="btn-primary" id="personal-save">Make folder</button>'
+                : '<button type="button" class="btn-secondary" data-close>Close</button>',
+        });
+        if (!canMake) return;
+        const readLimit = bindLimit(dlg);
+        dlg.form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const limit = readLimit();
+            if (limit !== null && !(limit >= 1)) {
+                dlg.$('#personal-error').textContent = 'Enter the space limit in GB, at least 1.';
+                return;
+            }
+            try {
+                await usersSend('POST', '/hub', { personal_folders: { pool_id: dlg.$('#personal-pool').value, limit_gb: limit } }, 'The folder was not made.');
+                dlg.close();
+                usersNotify(`${username} has a personal folder now.`, 'success');
+                loadUsers();
+            } catch (problem) {
+                dlg.$('#personal-error').textContent = problem.message;
+            }
+        });
+        return;
+    }
+
+    const quota = Number(folder.quota_bytes) || 0;
+    const used = folder.used_bytes != null ? Number(folder.used_bytes) : null;
+    const pct = quota && used != null ? Math.min(100, Math.round((used / quota) * 100)) : 0;
+    const currentGb = quota ? Math.round(quota / 1e9) : '';
+    const dlg = openDialog({
+        title: 'Personal folder',
+        size: 'narrow',
+        form: true,
+        body: `
+            <p class="user-modal-text">Only ${name} can open this folder.</p>
+            ${quota && used != null ? `<div class="folder-usage">${usersEscapeHtml(usersGb(used))} of ${usersEscapeHtml(usersGb(quota))} used</div>
+                <div class="folder-bar"><span style="width: ${pct}%"></span></div>` : ''}
+            ${limitFieldsHtml(currentGb)}
+            <div class="user-modal-error" id="personal-error" role="alert"></div>`,
+        actions: `
+            <button type="button" class="btn-secondary" data-close>Cancel</button>
+            <button type="submit" class="btn-primary" id="personal-save">Save</button>`,
+    });
+    const readLimit = bindLimit(dlg);
+    dlg.form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const limit = readLimit();
+        if (limit !== null && !(limit >= 1)) {
+            dlg.$('#personal-error').textContent = 'Enter the space limit in GB, at least 1.';
+            return;
+        }
+        try {
+            await usersSend('PUT', '/storage/shares/quota', { share_id: folder.id, limit_gb: limit }, 'The limit was not changed.');
+            dlg.close();
+            usersNotify(limit ? `${username} can now keep up to ${limit} GB.` : `${username}'s folder has no limit now.`, 'success');
+            loadUsers();
+        } catch (problem) {
+            dlg.$('#personal-error').textContent = problem.message;
+        }
+    });
+}
+
+// ── Add a person ─────────────────────────────────────────────────────────────
+
+async function showCreateUserModal() {
+    let pools = usersState.pools;
+    if (!pools.length) {
+        const data = await usersGet('/storage/pools');
+        pools = ((data && data.pools) || []).filter((p) => p.is_managed !== false && !p.is_system_pool && p.mount_point && p.mount_point !== '/');
+    }
+    if (!usersState.shares.length) {
+        const data = await usersGet('/storage/shares');
+        usersState.shares = (data && data.shares) || [];
+    }
+    if (!usersState.hub) {
+        const hub = await usersGet('/hub');
+        usersState.hub = hub && Array.isArray(hub.apps) ? hub : null;
+    }
+    const shares = usersState.shares
+        .filter((share) => share.protocol !== 'nfs' && !share.personal_for && !share.guest_access)
+        .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const hubApps = hubAppsList();
+
+    const dlg = openDialog({
+        title: 'Add person',
+        form: true,
+        body: `
+            <div class="modal-row">
+                <label class="personal-field">Name
+                    <input type="text" id="create-user-name-input" class="user-modal-input" placeholder="e.g. alex" autocomplete="off" autocapitalize="none" spellcheck="false" />
+                    <span id="create-user-name-error" class="user-modal-error" role="alert"></span></label>
+                <label class="personal-field">Password
+                    <input type="password" id="create-user-pass-input" class="user-modal-input" placeholder="At least 8 characters" autocomplete="new-password" />
+                    <span id="create-user-pass-error" class="user-modal-error" role="alert"></span></label>
+            </div>
+            ${shares.length ? `
+            <section class="access-group">
+                <h3>Which folders can they open?</h3>
+                ${shares.map((share) => `
+                <div class="access-row"><label><span>${usersEscapeHtml(share.name)}</span>
+                    <input type="checkbox" data-share-new="${usersEscapeHtml(share.id)}"></label></div>`).join('')}
+            </section>` : ''}
+            ${hubApps.length ? `
+            <label class="personal-toggle"><input type="checkbox" id="hub-on" checked> They can sign in to the Hub</label>` : ''}
+            ${pools.length ? `
+            <label class="personal-toggle"><input type="checkbox" id="personal-on" checked> Give them a folder of their own</label>
+            <details class="personal-opts" id="personal-opts">
+                <summary>Folder settings</summary>
+                <div class="modal-row">
+                    ${pools.length > 1 ? `<label class="personal-field">Where<select id="personal-pool" class="user-modal-input">${pools.map((p) => `<option value="${usersEscapeHtml(p.id)}">${usersEscapeHtml(p.name || p.id)}</option>`).join('')}</select></label>` : ''}
+                    ${limitFieldsHtml('')}
+                </div>
+            </details>
+            <div id="personal-error" class="user-modal-error" role="alert"></div>` : ''}`,
+        actions: `
+            <button type="button" class="btn-secondary" data-close>Cancel</button>
+            <button type="submit" id="confirm-create-btn" class="btn-primary">Add person</button>`,
+    });
+    const nameInput = dlg.$('#create-user-name-input');
+    const passInput = dlg.$('#create-user-pass-input');
+    const confirmBtn = dlg.$('#confirm-create-btn');
+    const personalOn = dlg.$('#personal-on');
+    const readLimit = pools.length ? bindLimit(dlg) : () => null;
+    personalOn?.addEventListener('change', () => { dlg.$('#personal-opts').hidden = !personalOn.checked; });
+    nameInput?.focus();
+
+    dlg.form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const username = String(nameInput.value || '').trim();
+        const password = String(passInput.value || '');
+        const setError = (id, text) => { const el = dlg.$(id); if (el) el.textContent = text || ''; };
+        setError('#create-user-name-error', '');
+        setError('#create-user-pass-error', '');
+        setError('#personal-error', '');
+
+        if (!username) return setError('#create-user-name-error', 'Enter a name.');
+        if (!USERNAME_PATTERN.test(username)) return setError('#create-user-name-error', 'Lowercase letters and numbers, starting with a letter.');
+        if (password.length < 8) return setError('#create-user-pass-error', 'Use at least 8 characters.');
+        let personal = null;
+        if (personalOn && personalOn.checked) {
+            const limit = readLimit();
+            if (limit !== null && !(limit >= 1)) return setError('#personal-error', 'Enter the space limit in GB, at least 1.');
+            personal = { pool_id: dlg.$('#personal-pool')?.value || pools[0].id, limit_gb: limit };
+        }
+        const folderIds = dlg.$$('input[data-share-new]:checked').map((box) => box.dataset.shareNew);
+        const hubOn = dlg.$('#hub-on') ? dlg.$('#hub-on').checked : null;
+
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = 'Adding…';
+        const created = await createUser(username, password, personal, { folderIds, hubOn });
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = 'Add person';
+        if (created) dlg.close();
+        return undefined;
+    });
+}
+
+async function createUser(username, password, personal = null, access = null) {
     const response = await usersApi('/users', {
         method: 'POST',
         json: personal ? { username, password, personal_folder: personal } : { username, password }
@@ -313,84 +603,110 @@ async function createUser(username, password, personal = null) {
 
     if (!response) return false;
     if (!response.ok) {
-        usersNotify(usersApiError(response, result, 'The user could not be added.', 'Only the admin can add users.'), 'error');
+        usersNotify(usersApiError(response, result, 'The person could not be added.', 'Only the admin can add people.'), 'error');
         return false;
     }
 
-    usersNotify(result?.message || 'User added.', 'success');
+    usersNotify(`${username} was added.`, 'success');
     if (result?.warning) usersNotify(result.warning, 'warning');
+    if (access) {
+        try {
+            await applyNewPersonAccess(username, access);
+        } catch (problem) {
+            usersNotify(`${username} was added, but ${problem.message} Use “What they can open” to finish.`, 'warning');
+        }
+    }
     await loadUsers();
     return true;
 }
 
-async function deleteUser(username, row, access = []) {
-    const loses = access.length ? ` They lose access to ${access.map((a) => a.name).join(', ')}.` : '';
-    const ok = await usersConfirm(`Remove ${username}?\n\n${username} can no longer open shared folders.${loses} Files in the shares are not deleted.`, { confirmLabel: `Remove ${username}`, danger: true });
+// The folders ticked and the Hub choice of the "Add person" dialog.
+async function applyNewPersonAccess(username, { folderIds = [], hubOn = null }) {
+    const [sharesData, hub] = await Promise.all([usersGet('/storage/shares'), usersGet('/hub')]);
+    const shares = (sharesData && sharesData.shares) || [];
+    for (const id of folderIds) {
+        const share = shares.find((s) => String(s.id) === String(id));
+        if (!share) continue;
+        const perms = { ...(share.smb_permissions || {}), [username]: share.read_only ? 'read' : 'write' };
+        await usersSend('PUT', '/storage/shares/permissions',
+            { share_id: share.id, smb_permissions: perms, guest_access: !!share.guest_access },
+            `access to ${share.name} was not set.`);
+    }
+    if (hubOn === null || !hub || !Array.isArray(hub.apps)) return;
+    const everyone = (hub.people || []).slice();
+    if (!everyone.includes(username)) everyone.push(username);
+    const changes = {};
+    hub.apps.filter((app) => app.enabled && !app.feature).forEach((app) => {
+        const current = app.people == null ? everyone.slice() : app.people.slice();
+        if (hubOn === current.includes(username)) return;
+        const next = hubOn ? [...current, username] : current.filter((p) => p !== username);
+        if (!next.length) return;
+        changes[app.id] = { people: everyone.every((p) => next.includes(p)) ? null : next.sort() };
+    });
+    if (Object.keys(changes).length) await usersSend('POST', '/hub', { apps: changes }, 'the Hub choice was not saved.');
+}
+
+// ── Remove ───────────────────────────────────────────────────────────────────
+
+async function deleteUser(username, row) {
+    const own = personalFolderOf(username);
+    const files = own
+        ? `Their folder “${own.name}” and all files stay on the NAS. Delete that folder under Storage if you no longer need it.`
+        : 'Files in the shared folders stay.';
+    const ok = await usersConfirm(`Remove ${username}?\n\n${username} can no longer sign in or open any folders. ${files}`,
+        { confirmLabel: `Remove ${username}`, danger: true });
     if (!ok) return;
 
     setUserRowBusy(row, true);
-    const response = await usersApi('/users', {
-        method: 'DELETE',
-        json: { username }
-    });
+    const response = await usersApi('/users', { method: 'DELETE', json: { username } });
     const result = await usersReadJson(response);
     setUserRowBusy(row, false);
 
     if (!response) return;
     if (!response.ok) {
-        usersNotify(usersApiError(response, result, 'The user could not be removed.', 'Only the admin can remove users.'), 'error');
+        usersNotify(usersApiError(response, result, 'The person could not be removed.', 'Only the admin can remove people.'), 'error');
         return;
     }
 
-    usersNotify(result?.message || 'User removed.', 'success');
+    usersNotify(result?.message || `${username} was removed.`, 'success');
     await loadUsers();
 }
 
+// ── Password ─────────────────────────────────────────────────────────────────
+
 function showPasswordResetModal(username, row) {
     const dlg = openDialog({
-        title: 'Change password',
+        title: `New password for ${usersEscapeHtml(username)}`,
         size: 'narrow',
         form: true,
         body: `
-            <p class="user-modal-text">New password for <strong>${usersEscapeHtml(username)}</strong>. Their devices ask for it the next time they open a shared folder.</p>
             <label class="personal-field">New password
                 <input type="password" id="reset-pass-input" class="user-modal-input" placeholder="At least 8 characters" autocomplete="new-password" /></label>
-            <div id="reset-pass-error" class="user-modal-error" style="display:none;"></div>`,
+            <div id="reset-pass-error" class="user-modal-error" role="alert"></div>`,
         actions: `
-            <button type="button" id="cancel-reset-btn" class="btn-secondary" data-close>Cancel</button>
+            <button type="button" class="btn-secondary" data-close>Cancel</button>
             <button type="submit" id="confirm-reset-btn" class="btn-primary">Change password</button>`,
     });
-    const panel = dlg.dialog;
-    dlg.form.addEventListener('submit', (event) => event.preventDefault());
+    const passwordInput = dlg.$('#reset-pass-input');
+    const passError = dlg.$('#reset-pass-error');
+    const confirmBtn = dlg.$('#confirm-reset-btn');
+    passwordInput?.focus();
 
-    const cancelBtn = panel.querySelector('#cancel-reset-btn');
-    const confirmBtn = panel.querySelector('#confirm-reset-btn');
-    const closeXBtn = panel.querySelector('#close-reset-pass-x');
-    const passwordInput = panel.querySelector('#reset-pass-input');
-    const passError = panel.querySelector('#reset-pass-error');
-
-
-    if (confirmBtn) {
-        confirmBtn.addEventListener('click', async () => {
-            const newPassword = String(passwordInput?.value || '');
-            if (newPassword.length < 8) {
-                passError.textContent = 'Use at least 8 characters.';
-                passError.style.display = 'block';
-                return;
-            }
-            passError.textContent = '';
-            passError.style.display = 'none';
-
-            confirmBtn.disabled = true;
-            if (!confirmBtn.dataset.defaultLabel) confirmBtn.dataset.defaultLabel = confirmBtn.textContent || 'Change password';
-            confirmBtn.textContent = 'Saving…';
-            const updated = await updateUserPassword(username, newPassword, row);
-            confirmBtn.disabled = false;
-            confirmBtn.textContent = confirmBtn.dataset.defaultLabel;
-
-            if (updated) dlg.close();
-        });
-    }
+    dlg.form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const newPassword = String(passwordInput.value || '');
+        if (newPassword.length < 8) {
+            passError.textContent = 'Use at least 8 characters.';
+            return;
+        }
+        passError.textContent = '';
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = 'Saving…';
+        const updated = await updateUserPassword(username, newPassword, row);
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = 'Change password';
+        if (updated) dlg.close();
+    });
 }
 
 async function updateUserPassword(username, password, row) {
@@ -408,7 +724,7 @@ async function updateUserPassword(username, password, row) {
         return false;
     }
 
-    usersNotify(`Password for ${username} changed. It works for the shared folders and the Hub.`, 'success');
+    usersNotify(`Password for ${username} changed.`, 'success');
     loadUsers();
     return true;
 }

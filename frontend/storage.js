@@ -1,6 +1,9 @@
 // AlvaOS Storage Management Logic
 // API_BASE is defined in app.js
 
+// Users have their own page now; old links (storage.html#users) go there.
+if (location.hash === '#users') location.replace('users.html');
+
 const IGNORED_DETECTED_POOLS_KEY = 'alvaos_ignored_detected_pools';
 let storageDisksCache = [];
 
@@ -174,10 +177,14 @@ async function importDetectedPool(poolId, poolName) {
 
 // Tab switching. The tab is kept in the URL (#disks), so a link or a reload
 // lands on the same tab. Pools come first: that is where the data lives.
-const STORAGE_TABS = ['pools', 'disks', 'shares', 'users'];
+const STORAGE_TABS = ['pools', 'disks', 'shares'];
 
 // #pool=<id> opens one pool's detail view inside the Pools tab.
 function showStorageTab(tabName) {
+    if (tabName === 'users') {
+        location.replace('users.html');
+        return;
+    }
     const poolId = String(tabName || '').startsWith('pool=') ? decodeURIComponent(tabName.slice(5)) : '';
     const name = poolId ? 'pools' : (STORAGE_TABS.includes(tabName) ? tabName : 'pools');
     const hash = poolId ? `pool=${encodeURIComponent(poolId)}` : name;
@@ -193,8 +200,6 @@ function showStorageTab(tabName) {
         loadPools();
     } else if (name === 'shares') {
         loadShares();
-    } else if (name === 'users' && typeof loadUsers === 'function') {
-        loadUsers();
     }
 }
 
@@ -287,19 +292,11 @@ function selfTestText(disk) {
     return '';
 }
 
-// The short line under a disk: what kind, how warm, last test.
-function diskMeta(disk, { full = false } = {}) {
-    const parts = [];
-    const transport = String(disk.transport || '').toLowerCase();
-    if (transport && transport !== 'unknown') parts.push(transport === 'nvme' ? 'NVMe' : transport.toUpperCase());
-    if (disk.temp !== null && disk.temp !== undefined && disk.temp !== '') parts.push(`${disk.temp} °C`);
-    const test = selfTestText(disk);
-    if (test) parts.push(test);
-    if (full) {
-        const tail = diskSerialTail(disk);
-        if (tail) parts.push(`S/N ${tail}`);
-    }
-    return parts.join(' · ');
+// A small dot for a disk's health: green healthy, red failing, grey unknown.
+// Temperature, connection and self-tests are in "Health details".
+function diskHealthDot(disk) {
+    const state = disk.smart_status === 'healthy' ? ['ok', 'Healthy'] : disk.smart_status === 'failed' ? ['bad', 'Failing'] : ['', 'Health unknown'];
+    return `<span class="health-dot ${state[0]}" role="img" aria-label="${state[1]}" title="${state[1]}"></span>`;
 }
 
 function diskHealthPill(disk) {
@@ -339,9 +336,8 @@ function renderDiskRow(disk) {
     return `
         <div class="disk-row" data-disk="${escapeHtml(disk.name)}" data-role="${escapeHtml(usage.role || '')}" title="${escapeHtml(`${disk.path || `/dev/${disk.name}`}${disk.serial && disk.serial !== 'N/A' ? ` · S/N ${disk.serial}` : ''}`)}">
             <div class="disk-row-icon">${window.alvaIcon ? window.alvaIcon(icon, '', 'aria-hidden="true"') : ''}</div>
-            <div class="disk-row-name">${escapeHtml(diskTitle(disk))}</div>
-            ${diskHealthPill(disk)}
-            <div class="disk-row-meta">${escapeHtml(diskMeta(disk))}</div>
+            <div class="disk-row-name">${diskHealthDot(disk)}${escapeHtml(diskTitle(disk))}</div>
+            ${disk.smart_status === 'failed' ? diskHealthPill(disk) : ''}
             <div class="disk-row-usage${quiet ? ' muted' : ''}">${escapeHtml(usage.summary || '')}</div>
             <div class="disk-row-actions">${diskActions(disk)}</div>
         </div>
@@ -362,16 +358,16 @@ function displayDisks(disks, notice) {
     const groups = [
         {
             title: 'Available',
-            hint: 'Not part of a pool yet. Empty disks can be added right away; disks with old data need to be erased first.',
             disks: storageDisksCache.filter((d) => ['empty', 'has_data', 'other_pool'].includes(role(d)))
         },
         {
             title: 'In use',
-            disks: storageDisksCache.filter((d) => ['pool', 'system'].includes(role(d)))
+            // The system disk last: it is not one you work with.
+            disks: storageDisksCache.filter((d) => role(d) === 'pool').concat(storageDisksCache.filter((d) => role(d) === 'system'))
         },
         {
             title: 'Used outside AlvaOS',
-            hint: 'Mounted by something other than AlvaOS. They are left alone.',
+            hint: 'Something else uses them, so AlvaOS leaves them alone.',
             disks: storageDisksCache.filter((d) => role(d) === 'in_use' || !role(d))
         }
     ];
@@ -384,7 +380,7 @@ function displayDisks(disks, notice) {
             ${g.hint ? `<p class="disk-group-hint">${escapeHtml(g.hint)}</p>` : ''}
             ${g.disks.map(renderDiskRow).join('')}
         </section>
-    `).join('') + (noneFree ? '<p class="disk-group-hint">All disks are in use. Connect another disk to add space.</p>' : '');
+    `).join('') + (noneFree ? '<p class="disk-group-hint">Connect another disk to add space.</p>' : '');
 }
 
 function createPoolWithDisk(diskName) {
@@ -583,7 +579,7 @@ function diskChoiceHtml(disk, className, checked) {
     return `
         <label class="choice">
             <input type="checkbox" value="${escapeHtml(disk.path)}" class="${className}" ${checked ? 'checked' : ''}>
-            <div><strong>${escapeHtml(diskTitle(disk))}</strong><span>${escapeHtml(diskMeta(disk, { full: true }))}</span></div>
+            <div class="disk-choice">${diskHealthDot(disk)}<strong>${escapeHtml(diskTitle(disk))}</strong></div>
         </label>
     `;
 }
@@ -633,6 +629,36 @@ function layoutCardHtml(layoutId, sizes, checked, { showRaid = false } = {}) {
         </label>`;
 }
 
+// A disk as a tile to tick: its number, size and kind. Model and health are in the title.
+function diskTileHtml(disk, checked) {
+    const kind = diskKind(disk) === 'ssd' ? 'SSD' : diskKind(disk) === 'hdd' ? 'Hard disk' : '';
+    const number = diskNumber(disk);
+    return `
+        <label class="disk-tile" title="${escapeHtml(diskTitle(disk))}">
+            <input type="checkbox" value="${escapeHtml(disk.path)}" class="disk-checkbox" ${checked ? 'checked' : ''}>
+            <span class="disk-tile-main">${diskHealthDot(disk)}<strong>${escapeHtml(number ? `Disk ${number}` : diskModel(disk))}</strong></span>
+            <span class="disk-tile-size">${escapeHtml(sizeText(disk.size_bytes))}</span>
+            <span class="disk-tile-kind">${escapeHtml([kind, number ? diskModel(disk) : ''].filter(Boolean).join(' · '))}</span>
+        </label>`;
+}
+
+// The one recommended choice, in plain words. RAID names stay under Advanced.
+function layoutSummaryHtml(layoutId, sizes) {
+    const info = POOL_LAYOUTS[layoutId];
+    const usable = sizeText(layoutUsableBytes(layoutId, sizes));
+    let title;
+    let text;
+    if (info.fails === 0) {
+        title = 'No protection';
+        text = `If a disk fails, the files on it are lost. Keep a backup. You can use ${usable}.${sizes.length === 1 ? ' Add a second disk later to protect your files.' : ''}`;
+    } else {
+        title = 'Protected';
+        text = `${info.copies ? `Every file is kept on ${info.copies} disks.` : info.experimental ? 'Protection comes from extra parity data.' : info.help} ${info.fails === 1 ? 'One disk can' : `Up to ${info.fails} disks can`} fail and nothing is lost. You can use ${usable}.`;
+    }
+    const warn = info.experimental ? `<div class="layout-warn">${escapeHtml(info.help)}</div>` : '';
+    return `<strong>${escapeHtml(title)}</strong><p>${escapeHtml(text)}</p>${warn}`;
+}
+
 function nextPoolName() {
     const taken = new Set(storagePoolsCache.map((p) => String(p.name || '').toLowerCase()));
     if (!taken.has('data')) return 'data';
@@ -664,27 +690,29 @@ async function showCreatePoolDialog(preselect = []) {
         title: 'Create pool',
         size: 'wide',
         body: `
-            <label class="form-field">
-                <span class="field-label">Name</span>
-                <input type="text" id="pool-name-input" value="${escapeHtml(nextPoolName())}" autocomplete="off" autocapitalize="none" spellcheck="false">
-                <div class="field-hint">Lowercase letters, numbers, - and _ (for example data).</div>
-                <div id="pool-name-error" class="field-error" style="display: none;"></div>
-            </label>
             <div class="form-field">
-                <span class="field-label">Disks</span>
-                <div id="disk-selection" class="disk-pick">
-                    ${availableDisks.map((disk) => diskChoiceHtml(disk, 'disk-checkbox', preselected.has(disk.path))).join('')}
+                <span class="field-label">Which disks should it use?</span>
+                <div id="disk-selection" class="disk-tiles">
+                    ${availableDisks.map((disk) => diskTileHtml(disk, preselected.has(disk.path))).join('')}
                 </div>
                 <div class="field-hint">
-                    <span id="selected-count"></span>
-                    Only empty disks are listed${found.withData ? `; ${plural(found.withData, 'disk')} with old data can be erased on the Disks tab` : ''}.
+                    ${found.withData ? `${plural(found.withData, 'disk')} with old data ${found.withData === 1 ? 'is' : 'are'} on the Disks tab.` : ''}
                 </div>
                 <div id="mixed-warning" class="layout-warn" hidden>You picked hard disks and SSDs together. A pool is only as fast as its slowest disk, so they work best in separate pools.</div>
             </div>
-            <div class="form-field">
-                <span class="field-label">What matters most?</span>
-                <div id="layout-area"></div>
-            </div>
+            <div id="layout-area" class="protect-box"></div>
+            <details class="layout-more" id="pool-advanced">
+                <summary>Advanced</summary>
+                <label class="form-field">
+                    <span class="field-label">Name</span>
+                    <input type="text" id="pool-name-input" value="${escapeHtml(nextPoolName())}" autocomplete="off" autocapitalize="none" spellcheck="false">
+                    <div id="pool-name-error" class="field-error" style="display: none;"></div>
+                </label>
+                <div class="form-field">
+                    <span class="field-label">Protection</span>
+                    <div id="layout-adv"></div>
+                </div>
+            </details>
             <div id="pool-create-hint" class="field-hint" style="text-align: right;"></div>`,
         actions: `
             <button type="button" class="btn-secondary" data-close>Cancel</button>
@@ -697,7 +725,8 @@ async function showCreatePoolDialog(preselect = []) {
     const createBtn = wizard.querySelector('#create-pool-confirm-btn');
     const hint = wizard.querySelector('#pool-create-hint');
     const checkboxes = wizard.querySelectorAll('.disk-checkbox');
-    const selectedCount = wizard.querySelector('#selected-count');
+    const layoutAdv = wizard.querySelector('#layout-adv');
+    const advanced = wizard.querySelector('#pool-advanced');
     const layoutArea = wizard.querySelector('#layout-area');
     const mixedWarning = wizard.querySelector('#mixed-warning');
     let layout = 'raid1';
@@ -710,7 +739,8 @@ async function showCreatePoolDialog(preselect = []) {
         const sizes = disks.map((d) => Number(d.size_bytes) || 0);
         const n = disks.length;
         if (!n) {
-            layoutArea.innerHTML = '<p class="field-hint" style="margin: 0;">Choose the disks first. You then see how much space each choice gives.</p>';
+            layoutArea.innerHTML = '<p class="field-hint" style="margin: 0;">Choose at least one disk.</p>';
+            layoutAdv.innerHTML = '';
             return;
         }
         const main = POOL_LAYOUTS_MAIN.filter((id) => n >= POOL_LAYOUTS[id].min);
@@ -718,16 +748,14 @@ async function showCreatePoolDialog(preselect = []) {
         const allowed = [...main, ...more];
         // Until you pick one yourself, the safe choice follows the number of disks.
         if (!layoutChosen || !allowed.includes(layout)) layout = n >= 2 ? 'raid1' : 'single';
-        const note = n === 1 ? '<p class="field-hint">With one disk there is no protection yet. Add a second disk later, or choose another disk now to mirror your files.</p>' : '';
-        layoutArea.innerHTML = `
-            <div class="layout-cards">${main.map((id) => layoutCardHtml(id, sizes, id === layout)).join('')}</div>
-            ${note}
+        layoutArea.innerHTML = layoutSummaryHtml(layout, sizes);
+        layoutAdv.innerHTML = `
+            <div class="layout-cards">${main.map((id) => layoutCardHtml(id, sizes, id === layout, { showRaid: true })).join('')}</div>
             ${more.length ? `<details class="layout-more" ${more.includes(layout) ? 'open' : ''}>
                 <summary>More layouts</summary>
                 <div class="layout-cards">${more.map((id) => layoutCardHtml(id, sizes, id === layout, { showRaid: true })).join('')}</div>
-            </details>` : ''}
-            ${POOL_LAYOUTS[layout].experimental ? `<div class="layout-warn">${escapeHtml(POOL_LAYOUTS[layout].help)}</div>` : ''}`;
-        layoutArea.querySelectorAll('input[name="pool-layout"]').forEach((input) => input.addEventListener('change', () => {
+            </details>` : ''}`;
+        layoutAdv.querySelectorAll('input[name="pool-layout"]').forEach((input) => input.addEventListener('change', () => {
             layout = input.value;
             layoutChosen = true;
             renderLayouts();
@@ -747,10 +775,12 @@ async function showCreatePoolDialog(preselect = []) {
         } else if (!poolNamePattern.test(poolName)) {
             poolNameError.textContent = 'Use only lowercase letters, numbers, - and _.';
             poolNameError.style.display = 'block';
+            advanced.open = true;
             reason = 'Fix the name.';
         } else if (storagePoolsCache.some((p) => String(p.name || '').toLowerCase() === poolName)) {
             poolNameError.textContent = `A pool called ${poolName} already exists.`;
             poolNameError.style.display = 'block';
+            advanced.open = true;
             reason = 'Choose another name.';
         }
         if (!count) reason = 'Choose at least one disk.';
@@ -762,7 +792,6 @@ async function showCreatePoolDialog(preselect = []) {
 
     const onDisksChanged = () => {
         const disks = selectedDisks();
-        selectedCount.textContent = disks.length ? `${plural(disks.length, 'disk')} selected.` : '';
         const kinds = new Set(disks.map(diskKind).filter(Boolean));
         mixedWarning.hidden = kinds.size < 2;
         renderLayouts();

@@ -48,13 +48,13 @@ function shareAccessText(share) {
     const editors = Object.keys(perms).filter((u) => perms[u] === 'write' && !share.read_only).sort();
     const readers = Object.keys(perms).filter((u) => perms[u] === 'read' || (perms[u] === 'write' && share.read_only)).sort();
     if (share.guest_access && !share.read_only) {
-        return { text: 'Anyone on your network can open and change it, without a password.', tone: 'warn', icon: 'globe' };
+        return { text: 'Anyone on your network can change it.', tone: 'warn', icon: 'globe' };
     }
     const parts = [];
     if (share.guest_access) parts.push('Anyone on your network can read it');
     if (editors.length) parts.push(`${joinNames(editors)} can edit`);
     if (readers.length) parts.push(`${joinNames(readers)} can read`);
-    if (!parts.length) return { text: 'Nobody can open it yet. Choose who has access.', tone: 'warn', nobody: true };
+    if (!parts.length) return { text: 'Nobody can open it yet.', tone: 'warn', nobody: true };
     return { text: `${parts.join(' · ')}.`, tone: '' };
 }
 
@@ -130,7 +130,13 @@ function displayShares(shares) {
             </div>`;
         return;
     }
-    container.innerHTML = shares.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))).map(renderShareCard).join('');
+    // Personal folders belong to one user each: listed after the shared ones,
+    // and managed on the Users page.
+    const sorted = shares.slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const shared = sorted.filter((s) => !s.personal_for);
+    const personal = sorted.filter((s) => s.personal_for);
+    container.innerHTML = shared.map(renderShareCard).join('')
+        + (personal.length ? `<h2 class="section-heading shares-subhead">Personal folders</h2>${personal.map(renderShareCard).join('')}` : '');
 }
 
 // "12 GB of 50 GB" with a bar, for shares with a space limit.
@@ -159,13 +165,11 @@ function renderShareCard(share) {
             <div class="pool-head">
                 <span class="disk-row-icon" style="grid-row: auto;">${icon('folder-open')}</span>
                 <span class="pool-name">${escapeHtml(share.name)}</span>
-                ${share.personal_for ? '<span class="tag" style="margin-left: auto;">Personal</span>' : ''}
-                ${share.protocol === 'nfs' ? `<span class="tag" ${share.personal_for ? '' : 'style="margin-left: auto;"'}>NFS (Linux)</span>` : ''}
+                ${share.protocol === 'nfs' ? '<span class="tag" style="margin-left: auto;">NFS (Linux)</span>' : ''}
             </div>
             ${shareLocation(share).toLowerCase() === String(share.name).toLowerCase() ? '' : `<div class="share-where">${escapeHtml(shareLocation(share))}</div>`}
             <div class="pool-line ${access.tone}">${icon(access.tone ? (access.icon || 'triangle-alert') : 'users')}<span>${escapeHtml(access.text)}</span></div>
             ${shareLimitHtml(share)}
-            ${addressBox(shareAddress(share))}
             <div class="pool-actions">
                 ${access.nobody ? `<button type="button" class="btn-primary" onclick="showShareAccessDialog('${id}')">Choose who can open it</button>` : ''}
                 <button type="button" class="${access.nobody ? 'btn-secondary' : 'btn-secondary'}" onclick="showConnectionInfo('${id}')">How to connect</button>
@@ -184,11 +188,11 @@ function accessEditorHtml(share) {
         <div class="choice-list" style="margin-top: 6px;">
             <label class="choice">
                 <input type="radio" name="share-who" value="people" ${guest ? '' : 'checked'}>
-                <div><strong>Only users I choose</strong><span>They sign in with their name and password.</span></div>
+                <div><strong>Only people I choose</strong><span>They sign in with a password.</span></div>
             </label>
             <label class="choice">
                 <input type="radio" name="share-who" value="everyone" ${guest ? 'checked' : ''}>
-                <div><strong>Everyone on my network</strong><span>No password. Fine for media at home, not for private files.</span></div>
+                <div><strong>Everyone on my network</strong><span>No password. For media, not private files.</span></div>
             </label>
         </div>
         <div data-who="people" style="margin-top: 10px;">
@@ -204,14 +208,14 @@ function accessEditorHtml(share) {
                             <option value="write" ${role === 'write' ? 'selected' : ''}>Can edit</option>
                         </select>
                     </div>`;
-                }).join('') || '<div class="field-hint">There are no users yet. Add the first one here.</div>'}
+                }).join('') || '<div class="field-hint">Nobody has been added yet.</div>'}
             </div>
             <details class="modal-details" style="margin-top: 8px;" ${shareUsersCache.length ? '' : 'open'}>
-                <summary style="cursor: pointer; color: var(--text-secondary); font-size: 0.85rem;">Add a user</summary>
+                <summary style="cursor: pointer; color: var(--text-secondary); font-size: 0.85rem;">Add a person</summary>
                 <div class="modal-disclosure-panel" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 8px;">
                     <input type="text" data-new-user placeholder="Name, e.g. anna" autocomplete="off">
                     <input type="password" data-new-pass placeholder="Password (8+ characters)" autocomplete="new-password">
-                    <button type="button" class="btn-secondary" data-add-person>Add user</button>
+                    <button type="button" class="btn-secondary" data-add-person>Add person</button>
                 </div>
                 <div class="field-error" data-person-error></div>
             </details>
@@ -219,7 +223,7 @@ function accessEditorHtml(share) {
         <div data-who="everyone" style="margin-top: 10px;">
             <label style="display: flex; gap: 8px; align-items: center; cursor: pointer;">
                 <input type="checkbox" data-everyone-readonly style="width: auto; accent-color: var(--accent-primary);" ${readOnly ? 'checked' : ''}>
-                <span>Only allow reading, nobody can change or delete files</span>
+                <span>Read only: nobody can change files</span>
             </label>
         </div>`;
 }
@@ -252,7 +256,7 @@ function bindAccessEditor(root) {
         const result = await usersReadJson(response);
         addBtn.disabled = false;
         if (!response || !response.ok) {
-            error.textContent = usersApiError(response, result, 'The user could not be added.');
+            error.textContent = usersApiError(response, result, 'The person could not be added.');
             return;
         }
         const username = name.value.trim();
@@ -338,14 +342,6 @@ async function showCreateShareDialog() {
         <div class="form-field">
             <label class="field-label" for="share-name">Name</label>
             <input type="text" id="share-name" placeholder="e.g. Media" autocomplete="off" maxlength="63">
-            <div class="field-hint">Shown on your computers. Letters, numbers, "-" and "_".</div>
-        </div>
-        <div class="form-field">
-            <label class="field-label" for="share-pool">Folder</label>
-            <select id="share-pool" ${pools.length === 1 ? 'hidden' : ''}>
-                ${pools.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}${p.free_bytes ? ` · ${escapeHtml(sizeText(p.free_bytes))} free` : ''}</option>`).join('')}
-            </select>
-            <select id="share-folder" style="margin-top: 6px;"></select>
         </div>
         <div class="form-field">
             <span class="field-label">Who can open it</span>
@@ -354,7 +350,12 @@ async function showCreateShareDialog() {
         <details class="form-field modal-details">
             <summary style="cursor: pointer; color: var(--text-secondary); font-size: 0.85rem;">More options</summary>
             <div class="modal-disclosure-panel" style="margin-top: 10px;">
-                <label class="field-label" for="share-protocol">Who will open it</label>
+                <label class="field-label" for="share-pool">Where it is kept</label>
+                <select id="share-pool" ${pools.length === 1 ? 'hidden' : ''}>
+                    ${pools.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}${p.free_bytes ? ` · ${escapeHtml(sizeText(p.free_bytes))} free` : ''}</option>`).join('')}
+                </select>
+                <select id="share-folder" style="margin-top: 6px;"></select>
+                <label class="field-label" for="share-protocol" style="margin-top: 12px;">Open it from</label>
                 <select id="share-protocol">
                     <option value="smb" selected>Windows, Mac, Linux and phones (recommended)</option>
                     <option value="nfs">Linux and Unix computers only (NFS)</option>
@@ -422,7 +423,7 @@ async function showCreateShareDialog() {
         } else {
             Object.assign(body, readAccess());
             if (!body.guest_access && !Object.keys(body.smb_permissions).length) {
-                modal.error.textContent = 'Give at least one user access, or allow everyone on your network.';
+                modal.error.textContent = 'Choose who can open it: at least one person, or everyone on your network.';
                 return;
             }
         }
@@ -457,7 +458,7 @@ async function showShareAccessDialog(shareId) {
         modal.error.textContent = '';
         const access = readAccess();
         if (!access.guest_access && !Object.keys(access.smb_permissions).length) {
-            modal.error.textContent = 'Give at least one user access, or allow everyone on your network.';
+            modal.error.textContent = 'Choose who can open it: at least one person, or everyone on your network.';
             return;
         }
         modal.ok.disabled = true;
@@ -478,11 +479,10 @@ function showShareLimitDialog(shareId) {
     if (!share) return;
     const currentGb = share.quota_bytes ? Math.round(share.quota_bytes / 1e9) : '';
     const modal = shareModal(`Space limit for “${share.name}”`, `
-        <p style="color: var(--text-secondary); margin-top: 0;">How much this folder may hold. When it is full, saving new files there fails until something is deleted; nothing is lost.</p>
+        <p style="color: var(--text-secondary); margin-top: 0;">When the folder is full, saving new files fails. Nothing is lost.</p>
         <label class="choice"><input type="radio" name="limit-kind" value="none" ${currentGb ? '' : 'checked'}><div><strong>No limit</strong><span>It can use all free space in the pool.</span></div></label>
         <label class="choice"><input type="radio" name="limit-kind" value="gb" ${currentGb ? 'checked' : ''}><div><strong>Up to</strong>
-            <span><input type="number" id="limit-gb" min="1" step="1" value="${escapeHtml(String(currentGb || 100))}" style="width: 110px;"> GB</span></div></label>
-        <p class="field-hint" style="margin-top: 10px;">The first limit on a pool turns limits on, which can make a pool with many restore points a little slower.</p>`, 'Save limit');
+            <span><input type="number" id="limit-gb" min="1" step="1" value="${escapeHtml(String(currentGb || 100))}" style="width: 110px;"> GB</span></div></label>`, 'Save limit');
     const gbInput = modal.overlay.querySelector('#limit-gb');
     gbInput.addEventListener('focus', () => { modal.overlay.querySelector('input[value="gb"]').checked = true; });
     modal.ok.onclick = async () => {
@@ -535,7 +535,7 @@ function showConnectionInfo(shareId) {
     if (!share) return;
     const host = nasHost();
     const name = share.name;
-    const signIn = share.guest_access ? 'No password needed.' : 'Sign in with your name and password from the Users tab.';
+    const signIn = share.guest_access ? 'No password needed.' : 'Sign in with your name and password from Users.';
     const body = share.protocol === 'nfs' ? [
         connectSection('terminal', 'Linux', 'Mount it once:', `sudo mount -t nfs ${host}:${share.path} /mnt/${name}`),
         connectSection('terminal', 'Linux, at every boot', 'Add this line to /etc/fstab:', `${host}:${share.path} /mnt/${name} nfs defaults,_netdev 0 0`),

@@ -26,10 +26,10 @@
     function render(state) {
         $('link-enabled').checked = !!state.enabled;
         $('link-enabled').disabled = !state.available;
-        const summary = !state.available ? 'Remote access is not running on this NAS. Restart the NAS or reinstall the update.'
-            : !state.enabled ? 'Off. Phones and buddies can only reach this NAS at home.'
+        const summary = !state.available ? 'Not running. Restart the NAS.'
+            : !state.enabled ? 'Off: only at home.'
                 : !state.running ? 'Starting…'
-                    : state.online ? 'The AlvaOS app and buddies can reach this NAS from anywhere.' : 'Looking for a way out to the internet…';
+                    : state.online ? 'On: reachable from anywhere.' : 'Looking for the internet…';
         $('link-summary').textContent = summary;
         const input = $('link-relay');
         if (input && document.activeElement !== input && !input.dataset.dirty) input.value = state.own_relay || '';
@@ -42,14 +42,12 @@
         const buddies = state.peers.filter((p) => p.kind === 'buddy');
         const row = (p) => `<div class="set-row"><div class="set-text"><div class="set-label">${esc(p.name || 'Unnamed')}${p.user ? ` <span class="set-desc">(${esc(p.user)})</span>` : ''}</div>
             <div class="set-desc">${p.connected ? 'Connected now' : `Last seen ${esc(ago(p.last_seen))}`}</div></div><div class="set-value"><span class="set-status" data-tone="${p.connected ? 'on' : 'off'}"><span class="set-status-dot" aria-hidden="true"></span><span class="set-status-text">${p.connected ? 'Connected' : 'Away'}</span></span></div><div class="set-action"></div></div>`;
+        if ($('link-node')) $('link-node').textContent = state.node_id ? `Link address: ${state.node_id.slice(0, 8)}…${state.node_id.slice(-4)}` : '';
         setBody(`
-            <div class="set-row"><div class="set-text"><div class="set-label">Link address</div>
-                <div class="set-desc">The app and your buddies find this NAS by it. You rarely need it.</div></div>
-                <div class="set-value mono-text" title="${esc(state.node_id)}">${esc(state.node_id.slice(0, 8))}…${esc(state.node_id.slice(-4))}</div><div class="set-action"></div></div>
             <h3 class="set-group-title">Phones</h3>
-            ${phones.length ? phones.map(row).join('') + '<p class="set-desc"><a href="files.html">Manage devices in the Hub ›</a></p>' : '<p class="set-desc">No phone is paired yet. Show the QR code in the Hub (Devices).</p>'}
+            ${phones.length ? phones.map(row).join('') + '<p class="set-desc"><a href="files.html">Manage devices in the Hub ›</a></p>' : '<p class="set-desc">None yet. Pair one in the <a href="files.html">Hub</a>.</p>'}
             <h3 class="set-group-title">Buddies</h3>
-            ${buddies.length ? buddies.map(row).join('') : '<p class="set-desc">No buddy NAS is paired. Pair one under Backup › At a friend\'s.</p>'}`);
+            ${buddies.length ? buddies.map(row).join('') : '<p class="set-desc">None yet. Pair one in <a href="backup.html">Backup</a>.</p>'}`);
     }
 
     // Drawn again only when something changed, so the page does not flicker every few seconds.

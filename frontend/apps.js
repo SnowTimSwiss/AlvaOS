@@ -1122,8 +1122,10 @@ async function deployComposeApp() {
     }
 }
 
-// Show installation wizard instead of prompt
-// ── Install: where files go, and ports ──────────────────────────────────────
+// ── Install dialog ──────────────────────────────────────────────────────────
+// Simple by default: the app in one sentence, then only what the person has to decide (a password the
+// app asks for, which pool when there is more than one). Ports, folders and every other app setting are
+// filled in for them and wait under one folded "Advanced".
 
 // Folders with the person's own files (media, photos, downloads) are worth
 // pointing at a shared folder; settings, caches and databases are not.
@@ -1150,14 +1152,90 @@ function suggestShare(volume, shares) {
     return '';
 }
 
-function renderInstallFolders(app, pools, shares) {
+// A password a person reads off the screen and types once: four groups of four, no look-alike letters.
+function friendlyPassword() {
+    return generateSecret(16).match(/.{4}/g).join('-');
+}
+
+// "WEBUI_SECRET_KEY" -> "Webui secret key", for catalog entries without a label.
+function humanizeEnvKey(key) {
+    const words = String(key || '').toLowerCase().split(/[_\s]+/).filter(Boolean).join(' ');
+    return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function firstSentence(text) {
+    const value = String(text || '').trim();
+    const match = value.match(/^.*?[.!?](\s|$)/);
+    return (match ? match[0] : value).trim();
+}
+
+// How each app setting is handled: asked, filled by the NAS, or generated and kept under Advanced.
+function planEnvEntry(entry, appName, nasTimezone) {
+    const key = String(entry?.key || '').trim();
+    const required = entry?.required === true;
+    const secret = entry?.secret === true || (entry?.secret !== false && /(password|token|secret|key|^pass$)/i.test(key));
+    const label = String(entry?.label || '').trim() || humanizeEnvKey(key);
+    const plan = { key, required, secret, label, description: String(entry?.description || ''), value: String(entry?.default ?? '') };
+    if (key === 'TZ') {
+        plan.value = nasTimezone || plan.value;
+        plan.where = 'advanced';
+    } else if (required && secret && entry?.generate === true) {
+        // A database password nobody types by hand: made here, kept with the app.
+        plan.value = generateSecret();
+        plan.where = 'advanced';
+    } else if (required && secret) {
+        // A password the person signs in with: suggested, shown, and shown again when the app is ready.
+        plan.value = friendlyPassword();
+        plan.label = String(entry?.label || '').trim() || `Admin password for ${appName}`;
+        plan.where = 'ask';
+    } else if (required && !plan.value) {
+        plan.where = 'ask';
+    } else {
+        plan.where = 'advanced';
+    }
+    // Required fields never start with a placeholder such as CHANGEME.
+    if (required && /^changeme$/i.test(plan.value)) plan.value = '';
+    return plan;
+}
+
+function askFieldHtml(plan, idx) {
+    const id = `install-env-${idx}`;
+    const attrs = `id="${id}" data-env-key="${escapeHtml(plan.key)}" data-env-required="${plan.required}" data-env-label="${escapeHtml(plan.label)}"`;
+    if (plan.secret) {
+        return `
+            <div class="install-field">
+                <label for="${id}">${escapeHtml(plan.label)}</label>
+                <div class="install-field-row">
+                    <input ${attrs} data-env-show-after="true" type="text" class="secret-shown" autocomplete="off" spellcheck="false" value="${escapeHtml(plan.value)}">
+                    <button type="button" class="btn-secondary" data-generate-for="${id}">New one</button>
+                </div>
+            </div>`;
+    }
+    return `
+        <div class="install-field">
+            <label for="${id}">${escapeHtml(plan.label)}</label>
+            ${plan.description && plan.description !== plan.label ? `<p class="install-hint">${escapeHtml(firstSentence(plan.description))}</p>` : ''}
+            <div class="install-field-row"><input ${attrs} type="text" value="${escapeHtml(plan.value)}"></div>
+        </div>`;
+}
+
+function advancedEnvHtml(plan, idx) {
+    const id = `install-env-${idx}`;
+    return `
+        <div class="install-env" title="${escapeHtml(plan.description)}">
+            <label for="${id}">${escapeHtml(plan.label)}<small>${escapeHtml(plan.key)}</small></label>
+            <input id="${id}" data-env-key="${escapeHtml(plan.key)}" data-env-required="${plan.required}" data-env-label="${escapeHtml(plan.label)}"
+                type="${plan.secret ? 'password' : 'text'}" autocomplete="off" value="${escapeHtml(plan.value)}">
+        </div>`;
+}
+
+function renderInstallFolders(app, poolSelect, pools, shares) {
     const box = document.getElementById('install-folders');
-    if (!box) return;
+    const where = document.getElementById('install-where');
+    if (!box || !where) return;
     const volumes = Array.isArray(app?.config_schema?.volumes) ? app.config_schema.volumes : [];
     const yours = volumes.filter(isYourFilesVolume);
-    const appData = volumes.filter((v) => !isYourFilesVolume(v));
-    const poolSelect = document.getElementById('install-pool-select');
-    const poolName = () => (pools.find((p) => p.mount_point === poolSelect.value) || {}).name || 'the pool';
+    const poolName = () => (pools.find((p) => p.mount_point === poolSelect.value) || {}).name || '';
     const appId = app.id || '';
 
     const shareOptions = (selected) => [
@@ -1165,21 +1243,16 @@ function renderInstallFolders(app, pools, shares) {
         ...shares.map((sh) => `<option value="${escapeHtml(sh.path)}"${sh.path === selected ? ' selected' : ''}>Shared folder "${escapeHtml(sh.name)}"</option>`),
     ].join('');
 
-    const render = () => {
-        box.innerHTML = [
-            ...yours.map((v, i) => `
-                <div class="install-folder">
-                    <label for="install-folder-${i}">${escapeHtml(v.description || v.container_path)}</label>
-                    <select id="install-folder-${i}" data-container-path="${escapeHtml(v.container_path)}">${shareOptions(suggestShare(v, shares))}</select>
-                    ${shares.length ? '' : '<p class="install-hint">Tip: share a folder in Storage first, then the app and your computers can use the same files.</p>'}
-                </div>`),
-            appData.length
-                ? `<p class="install-hint">${escapeHtml(appData.map((v) => v.description || v.container_path).join(', '))}: kept by the app in ${escapeHtml(poolName())} › apps › ${escapeHtml(appId)}.</p>`
-                : '',
-        ].join('');
+    const renderWhere = () => {
+        where.textContent = poolName() ? `Its files are kept in ${poolName()} › apps › ${appId}.` : '';
     };
-    poolSelect.onchange = render;
-    render();
+    box.innerHTML = yours.map((v, i) => `
+        <div class="install-folder">
+            <label for="install-folder-${i}">${escapeHtml(v.description || v.container_path)}</label>
+            <select id="install-folder-${i}" data-container-path="${escapeHtml(v.container_path)}">${shareOptions(suggestShare(v, shares))}</select>
+        </div>`).join('');
+    poolSelect.onchange = renderWhere;
+    renderWhere();
 }
 
 function nextFreePort(port, used) {
@@ -1188,31 +1261,23 @@ function nextFreePort(port, used) {
     return candidate;
 }
 
+// Ports already taken by another app move to the next free one by themselves.
 function renderInstallPorts(app) {
-    const details = document.getElementById('install-ports');
     const fields = document.getElementById('install-port-fields');
-    if (!details || !fields) return;
+    if (!fields) return;
     const ports = Array.isArray(app?.config_schema?.ports) ? app.config_schema.ports : [];
-    if (!ports.length) {
-        details.hidden = true;
-        return;
-    }
     const used = portsInUse();
-    let clash = false;
     fields.innerHTML = ports.map((p, i) => {
         const taken = used[p.external];
-        if (taken) clash = true;
         const value = taken ? nextFreePort(p.external, used) : p.external;
         return `
             <div class="install-port">
-                <span>${escapeHtml(p.description || 'Port')}
-                    <small class="${taken ? 'warn' : ''}">${taken ? `${p.external} is used by ${escapeHtml(taken)}, so ${escapeHtml(value)} is suggested.` : `Inside the app: ${escapeHtml(p.internal)}/${escapeHtml(p.protocol || 'tcp')}`}</small></span>
+                <label for="install-port-${i}">${escapeHtml(p.description || 'Port')}
+                    <small class="${taken ? 'warn' : ''}">${taken ? `${escapeHtml(p.external)} is used by ${escapeHtml(taken)}` : `Port ${escapeHtml(p.internal)}/${escapeHtml(p.protocol || 'tcp')} inside the app`}</small></label>
                 <input id="install-port-${i}" type="number" min="1" max="65535" value="${escapeHtml(value)}"
-                    data-internal="${escapeHtml(p.internal)}" data-default="${escapeHtml(p.external)}" aria-label="${escapeHtml(p.description || 'Port')}">
+                    data-internal="${escapeHtml(p.internal)}" data-default="${escapeHtml(p.external)}">
             </div>`;
     }).join('');
-    details.hidden = false;
-    details.open = clash;
 }
 
 function collectInstallChoices() {
@@ -1230,261 +1295,202 @@ function collectInstallChoices() {
     return { volumeMappings, portMappings, badPort };
 }
 
-// "What it uses": the technical facts of an app, kept out of the store cards.
-function renderInstallUses(app, box) {
-    if (!box) return;
-    const schema = app?.config_schema || {};
-    const ports = Array.isArray(schema.ports) ? schema.ports : [];
-    const volumes = Array.isArray(schema.volumes) ? schema.volumes : [];
-    const web = ports.find((p) => /web|ui/i.test(p.description || '')) || ports[0];
-    const lines = [];
-    if (web) lines.push(`Opens on port ${escapeHtml(web.external)}`);
-    if (ports.length > 1) lines.push(`${ports.length - 1} more port${ports.length > 2 ? 's' : ''}`);
-    if (volumes.length) lines.push(`${volumes.length} folder${volumes.length === 1 ? '' : 's'} on your storage`);
-    if (app.gpu) lines.push('Can use your graphics card');
-    if (!lines.length) return;
-    box.innerHTML = `<strong>What it uses</strong><ul>${lines.map((l) => `<li>${l}</li>`).join('')}</ul>`;
-    box.hidden = false;
+async function nasTimezone() {
+    try {
+        const res = await apiFetch(`${API_BASE}/system/time`, { headers: { 'Authorization': authToken } });
+        if (res.ok) {
+            const tz = (await res.json()).timezone;
+            if (tz) return tz;
+        }
+    } catch (_e) { /* the browser's zone below */ }
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_e) { return ''; }
+}
+
+// What the person needs after the install: the password they chose, once more, to keep.
+let installShowAfter = [];
+
+function setInstallView(view) {
+    document.getElementById('install-form').hidden = view !== 'form';
+    document.getElementById('install-progress-container').style.display = view === 'progress' ? 'block' : 'none';
+    document.getElementById('install-done').hidden = view !== 'done';
 }
 
 async function showInstallWizard(appId) {
     const modal = document.getElementById('install-modal');
-    const poolSelect = document.getElementById('install-pool-select');
-    const envFieldsGroup = document.getElementById('install-env-fields-group');
+    const ask = document.getElementById('install-ask');
+    const advanced = document.getElementById('install-advanced');
     const envFields = document.getElementById('install-env-fields');
+    const nopool = document.getElementById('install-nopool');
     const confirmBtn = document.getElementById('confirm-install-btn');
     const closeBtns = document.querySelectorAll('.close-modal-btn');
-
-    // Reset modal
-    modal.style.display = 'flex';
-    poolSelect.innerHTML = '<option value="">Loading pools…</option>';
-    const usesBox = document.getElementById('install-uses');
-    if (usesBox) { usesBox.hidden = true; usesBox.innerHTML = ''; }
     const titleEl = document.getElementById('install-modal-title');
-    if (titleEl) titleEl.textContent = 'Install app';
-    if (envFields) envFields.innerHTML = '';
-    if (envFieldsGroup) envFieldsGroup.style.display = 'none';
-    const envNote = document.getElementById('install-env-note');
-    if (envNote) envNote.style.display = 'none';
-    // A new dialog starts clean: no progress or log left from an earlier install.
+
+    // Reset: a new dialog starts clean, with no progress or log left from an earlier install.
     installPollGeneration += 1;
-    const progressBox = document.getElementById('install-progress-container');
-    if (progressBox) progressBox.style.display = 'none';
+    installShowAfter = [];
+    modal.style.display = 'flex';
+    titleEl.textContent = 'Install app';
+    document.getElementById('install-pool-select')?.remove();
+    document.getElementById('install-app-desc').textContent = '';
+    document.getElementById('install-app-icon').innerHTML = '';
+    ask.innerHTML = '';
+    envFields.innerHTML = '';
+    document.getElementById('install-folders').innerHTML = '';
+    document.getElementById('install-port-fields').innerHTML = '';
+    document.getElementById('install-where').textContent = '';
+    advanced.hidden = true;
+    advanced.open = false;
+    nopool.hidden = true;
+    setInstallView('form');
     const progressStatus = document.getElementById('install-progress-status');
-    if (progressStatus) { progressStatus.textContent = ''; progressStatus.style.color = ''; }
-    const progressBar = document.getElementById('install-progress-bar');
-    if (progressBar) progressBar.style.width = '0%';
+    progressStatus.textContent = '';
+    progressStatus.style.color = '';
+    { const b = document.getElementById('install-progress-bar'); b.classList.remove('indeterminate'); b.style.width = '0%'; }
+    document.getElementById('install-progress-percent').textContent = '';
+    closeBtns.forEach((btn) => { if (btn.classList.contains('btn-quiet')) { btn.textContent = 'Cancel'; btn.hidden = false; } });
+    confirmBtn.hidden = false;
     confirmBtn.disabled = true;
     confirmBtn.textContent = 'Install';
 
     const closeInstallModal = () => { modal.style.display = 'none'; };
-    closeBtns.forEach(btn => {
-        btn.onclick = closeInstallModal;
-    });
+    closeBtns.forEach((btn) => { btn.onclick = closeInstallModal; });
     if (!modal.dataset.dismissAttached) {
         modal.dataset.dismissAttached = 'true';
         attachModalDismiss(modal, closeInstallModal);
     }
 
     try {
-        const appRes = await apiFetch(`${API_BASE}/apps/available/${appId}`, {
-            headers: { 'Authorization': authToken }
-        });
+        const [appRes, poolsRes, sharesRes, timezone] = await Promise.all([
+            apiFetch(`${API_BASE}/apps/available/${appId}`, { headers: { 'Authorization': authToken } }),
+            apiFetch(`${API_BASE}/storage/pools`, { headers: { 'Authorization': authToken } }),
+            apiFetch(`${API_BASE}/storage/shares`, { headers: { 'Authorization': authToken } }).catch(() => null),
+            nasTimezone(),
+        ]);
         if (!appRes.ok) throw new Error('The app details could not be loaded.');
-        const app = await appRes.json();
-
-        // Populate info
-        document.getElementById('install-app-name').textContent = app.name || appId;
-        document.getElementById('install-modal-title').textContent = `Install ${app.name || appId}`;
-        confirmBtn.textContent = `Install ${app.name || appId}`;
-        // Only a real number is worth showing ("latest" and "stable" say nothing).
-        const versionEl = document.getElementById('install-app-version');
-        const versionNumber = /^v?\d/i.test(String(app.version || '')) ? `Version ${String(app.version).replace(/^v/i, '')}` : '';
-        versionEl.textContent = versionNumber;
-        versionEl.style.display = versionNumber ? '' : 'none';
-        renderInstallUses(app, usesBox);
-        document.getElementById('install-app-desc').textContent = app.description || '';
-        document.getElementById('install-app-icon').innerHTML = getAppIcon({ ...app, id: appId });
-
-        const environmentSchema = Array.isArray(app?.config_schema?.environment)
-            ? app.config_schema.environment
-            : [];
-        if (envFields && envFieldsGroup && environmentSchema.length > 0) {
-            envFieldsGroup.style.display = 'block';
-            envFields.innerHTML = environmentSchema.map((entry, idx) => {
-                const key = String(entry?.key || '').trim();
-                if (!key) return '';
-                const description = String(entry?.description || '');
-                const isRequired = entry?.required === true;
-                const isSecretField = entry?.secret === true
-                    || (entry?.secret !== false && /(password|token|secret|key)/i.test(key));
-                // Required fields start empty on purpose: a prefilled placeholder
-                // is exactly how apps used to ship with a known password.
-                let defaultValue = isRequired ? '' : String(entry?.default ?? '');
-                // The time zone of the person installing beats UTC.
-                if (key === 'TZ' && (!defaultValue || defaultValue === 'UTC')) {
-                    try { defaultValue = Intl.DateTimeFormat().resolvedOptions().timeZone || defaultValue; } catch (_e) { /* keep */ }
-                }
-                const canGenerate = entry?.generate === true;
-
-                return `
-                    <div class="setting-group" style="margin-bottom: 0;">
-                        <label class="setting-label" for="install-env-${idx}">
-                            ${escapeHtml(key)}${isRequired ? ' <span style="color: var(--accent-primary);">*</span>' : ''}
-                        </label>
-                        ${description ? `<p style="font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 6px;">${escapeHtml(description)}</p>` : ''}
-                        <div style="display: flex; gap: 8px;">
-                            <input
-                                id="install-env-${idx}"
-                                data-env-key="${escapeHtml(key)}"
-                                data-env-required="${isRequired ? 'true' : 'false'}"
-                                type="${isSecretField ? 'password' : 'text'}"
-                                value="${escapeHtml(defaultValue)}"
-                                ${isRequired ? 'required aria-required="true"' : ''}
-                                placeholder="${escapeHtml(isRequired ? 'Required' : (defaultValue || key))}"
-                                style="flex: 1; padding: 10px;">
-                            ${canGenerate ? `<button type="button" class="btn-secondary"
-                                data-generate-for="install-env-${idx}"
-                                style="white-space: nowrap; padding: 10px 12px;">Generate</button>` : ''}
-                        </div>
-                    </div>
-                `;
-            }).join('');
-
-            // "Generate" fills a strong random value, so the common case is one
-            // click rather than the user inventing a password for a database
-            // they will never log into by hand.
-            envFields.querySelectorAll('[data-generate-for]').forEach((btn) => {
-                btn.addEventListener('click', () => {
-                    const target = document.getElementById(btn.getAttribute('data-generate-for'));
-                    if (!target) return;
-                    target.value = generateSecret();
-                    target.type = 'text';
-                    target.dispatchEvent(new Event('input', { bubbles: true }));
-                });
-            });
-
-            // Pre-generate where we can, so a careful default is already in place.
-            envFields.querySelectorAll('[data-generate-for]').forEach((btn) => {
-                const target = document.getElementById(btn.getAttribute('data-generate-for'));
-                if (target && !target.value) target.value = generateSecret();
-            });
-
-            // Easy by default: if nothing is left for the person to type, the
-            // settings stay folded away behind "Advanced".
-            const stillEmpty = Array.from(envFields.querySelectorAll('[data-env-required="true"]')).filter((el) => !el.value);
-            const generated = envFields.querySelectorAll('[data-generate-for]').length;
-            envFieldsGroup.open = stillEmpty.length > 0;
-            const note = document.getElementById('install-env-note');
-            if (note) note.style.display = generated && !stillEmpty.length ? 'block' : 'none';
-        }
-
-        const poolsRes = await apiFetch(`${API_BASE}/storage/pools`, {
-            headers: { 'Authorization': authToken }
-        });
         if (!poolsRes.ok) throw new Error('The storage pools could not be loaded.');
-        const poolsData = await poolsRes.json();
-        const pools = poolsData.pools || [];
-
-        const usable = pools.filter((p) => p.mount_point && p.mount_point !== '/' && p.is_managed !== false);
-        if (usable.length === 0) {
-            poolSelect.innerHTML = '<option value="">No storage yet: create a pool in Storage first</option>';
-        } else {
-            poolSelect.innerHTML = usable.map(p => `
-                <option value="${escapeHtml(p.mount_point)}">${escapeHtml(p.name)}${p.free_bytes ? ` (${escapeHtml(window.alvaosFormatBytes(p.free_bytes))} free)` : ''}</option>
-            `).join('');
-            confirmBtn.disabled = false;
-        }
-
+        const app = await appRes.json();
+        const appName = app.name || appId;
+        const pools = (await poolsRes.json()).pools || [];
         let shares = [];
         try {
-            const sharesRes = await apiFetch(`${API_BASE}/storage/shares`, { headers: { 'Authorization': authToken } });
-            if (sharesRes.ok) shares = ((await sharesRes.json()).shares || []).filter((sh) => sh && sh.path);
-        } catch (_e) {
-            shares = [];
+            if (sharesRes && sharesRes.ok) shares = ((await sharesRes.json()).shares || []).filter((sh) => sh && sh.path);
+        } catch (_e) { shares = []; }
+
+        titleEl.textContent = `Install ${appName}`;
+        confirmBtn.textContent = `Install ${appName}`;
+        document.getElementById('install-app-desc').textContent = firstSentence(app.description);
+        document.getElementById('install-app-icon').innerHTML = getAppIcon({ ...app, id: appId });
+
+        // Where its files go: the only pool by itself; a choice only when there is one to make.
+        const usable = pools.filter((p) => p.mount_point && p.mount_point !== '/' && p.is_managed !== false)
+            .sort((a, b) => (Number(b.free_bytes) || 0) - (Number(a.free_bytes) || 0));
+        const poolOptions = usable.map((p) => `<option value="${escapeHtml(p.mount_point)}">${escapeHtml(p.name)}${p.free_bytes ? ` (${escapeHtml(window.alvaosFormatBytes(p.free_bytes))} free)` : ''}</option>`).join('');
+        const askParts = [];
+        if (usable.length > 1) {
+            askParts.push(`
+                <div class="install-field">
+                    <label for="install-pool-select">Keep its files on</label>
+                    <select id="install-pool-select">${poolOptions}</select>
+                </div>`);
         }
-        renderInstallFolders({ ...app, id: appId }, usable, shares);
+
+        const schema = Array.isArray(app?.config_schema?.environment) ? app.config_schema.environment : [];
+        const plans = schema.map((entry) => planEnvEntry(entry, appName, timezone)).filter((p) => p.key);
+        plans.forEach((plan, idx) => {
+            if (plan.where === 'ask') askParts.push(askFieldHtml(plan, idx));
+        });
+        envFields.innerHTML = plans.map((plan, idx) => (plan.where === 'advanced' ? advancedEnvHtml(plan, idx) : '')).join('');
+        ask.innerHTML = askParts.join('');
+        ask.querySelectorAll('[data-generate-for]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const target = document.getElementById(btn.getAttribute('data-generate-for'));
+                if (target) { target.value = friendlyPassword(); target.focus(); }
+            });
+        });
+
+        // With one pool the select is not shown, but it still says which one.
+        let poolSelect = document.getElementById('install-pool-select');
+        if (!poolSelect) {
+            poolSelect = document.createElement('select');
+            poolSelect.id = 'install-pool-select';
+            poolSelect.hidden = true;
+            poolSelect.innerHTML = poolOptions;
+            document.getElementById('install-form').appendChild(poolSelect);
+        }
+
+        if (!usable.length) {
+            // Nothing to install onto yet: the way there is the only action.
+            nopool.hidden = false;
+            ask.hidden = true;
+            confirmBtn.hidden = true;
+            return;
+        }
+        ask.hidden = false;
+        renderInstallFolders({ ...app, id: appId }, poolSelect, usable, shares);
         renderInstallPorts(app);
+        advanced.hidden = false;
+        confirmBtn.disabled = false;
 
         confirmBtn.onclick = async () => {
-            const poolPath = poolSelect.value;
             const environmentVars = {};
-            const missingFields = [];
-            document.querySelectorAll('#install-env-fields [data-env-key]').forEach((inputEl) => {
+            const missing = [];
+            document.querySelectorAll('#install-modal [data-env-key]').forEach((inputEl) => {
                 const key = inputEl.getAttribute('data-env-key');
-                if (!key) return;
                 const value = (inputEl.value || '').trim();
-                const required = inputEl.getAttribute('data-env-required') === 'true';
-                if (required && (!value || value.toUpperCase() === 'CHANGEME')) {
-                    missingFields.push({ key, el: inputEl });
+                inputEl.style.borderColor = '';
+                if (inputEl.getAttribute('data-env-required') === 'true' && (!value || value.toUpperCase() === 'CHANGEME')) {
+                    missing.push(inputEl);
                     return;
                 }
-                if (value !== '') {
-                    environmentVars[key] = inputEl.value;
-                }
+                if (value !== '') environmentVars[key] = inputEl.value;
             });
-
-            if (missingFields.length > 0) {
-                if (envFieldsGroup) envFieldsGroup.open = true;
-                missingFields.forEach(({ el }) => { el.style.borderColor = 'var(--accent-warning)'; });
-                missingFields[0].el.focus();
-                showNotification(
-                    `Still needed: ${missingFields.map(f => f.key).join(', ')}. ` +
-                    'Use Generate if you do not have a value in mind.',
-                    'warning'
-                );
-                return;
-            }
-
-            if (!poolPath) {
-                showNotification('Choose where the app keeps its files.', 'error');
+            if (missing.length) {
+                if (missing.some((el) => advanced.contains(el))) advanced.open = true;
+                missing.forEach((el) => { el.style.borderColor = 'var(--accent-warning)'; });
+                missing[0].focus();
+                showNotification(`Still needed: ${missing.map((el) => el.dataset.envLabel).join(', ')}.`, 'warning');
                 return;
             }
             const choices = collectInstallChoices();
             if (choices.badPort) {
-                document.getElementById('install-ports').open = true;
+                advanced.open = true;
                 showNotification('Ports are numbers from 1 to 65535.', 'warning');
                 return;
             }
+            installShowAfter = [...document.querySelectorAll('#install-ask [data-env-show-after]')]
+                .map((el) => ({ label: el.dataset.envLabel, value: el.value }));
 
             confirmBtn.disabled = true;
             confirmBtn.textContent = 'Starting…';
-
             try {
                 const installRes = await apiFetch(`${API_BASE}/apps/install`, {
                     method: 'POST',
-                    headers: {
-                        'Authorization': authToken,
-                        'Content-Type': 'application/json'
-                    },
+                    headers: { 'Authorization': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         app_id: appId,
-                        pool_path: poolPath,
+                        pool_path: poolSelect.value,
                         volume_mappings: Object.keys(choices.volumeMappings).length ? choices.volumeMappings : undefined,
                         port_mappings: Object.keys(choices.portMappings).length ? choices.portMappings : undefined,
-                        environment_vars: Object.keys(environmentVars).length ? environmentVars : undefined
-                    })
+                        environment_vars: Object.keys(environmentVars).length ? environmentVars : undefined,
+                    }),
                 });
-
                 if (!installRes.ok) {
-                    const errorData = await installRes.json();
+                    const errorData = await installRes.json().catch(() => ({}));
                     throw new Error(errorData.error || 'The installation did not start.');
                 }
-
-                // Show progress container
-                document.getElementById('install-progress-container').style.display = 'block';
+                setInstallView('progress');
+                progressStatus.textContent = 'Installing…';
                 document.getElementById('install-log-content').textContent = '';
-
-                pollInstallStatus(appId);
-
+                confirmBtn.hidden = true;
+                closeBtns.forEach((btn) => { if (btn.classList.contains('btn-quiet')) btn.textContent = 'Close'; });
+                pollInstallStatus(appId, appName);
             } catch (error) {
                 console.error('Install error:', error);
-                showNotification(`The app could not be installed: ${error.message}`, 'error');
+                showNotification(`${appName} could not be installed: ${error.message}`, 'error');
                 confirmBtn.disabled = false;
-                confirmBtn.textContent = `Install ${app.name || appId}`;
+                confirmBtn.textContent = `Install ${appName}`;
             }
         };
-
     } catch (err) {
         showNotification(err.message, 'error');
         modal.style.display = 'none';
@@ -1611,7 +1617,7 @@ function gpuBlock(app, escId, jsId) {
     let sub;
     if (g.on && g.card) sub = `Uses the ${escapeHtml(g.card)}.`;
     else if (g.card) sub = `Can use the ${escapeHtml(g.card)}: video converts faster, AI models run faster.`;
-    else sub = `${escapeHtml(g.why_not || 'No graphics card is ready.')} <a href="/system.html#graphics">Settings › Power &amp; hardware</a>`;
+    else sub = `${escapeHtml(g.why_not || 'No graphics card is ready.')} <a href="apps.html#graphics" onclick="if (window.alvaosGpu) { event.preventDefault(); window.alvaosGpu.open(); }">Set up the graphics card</a>`;
     // With more than one card that fits (say the processor's and a dedicated one): which one this app uses.
     const choose = (g.choices || []).length > 1 ? `
         <label class="app-gpu-pick">Use
@@ -2223,7 +2229,7 @@ document.addEventListener('click', closeAllInspectorMenus);
 
 let installPollGeneration = 0;
 
-async function pollInstallStatus(appId) {
+async function pollInstallStatus(appId, appName = appId) {
     // A newer install (or a reopened dialog) ends this poll loop.
     const generation = ++installPollGeneration;
     const statusEl = document.getElementById('install-progress-status');
@@ -2232,6 +2238,7 @@ async function pollInstallStatus(appId) {
     const logEl = document.getElementById('install-log-content');
     const logContainer = document.getElementById('install-log-container');
     const confirmBtn = document.getElementById('confirm-install-btn');
+    const modal = document.getElementById('install-modal');
 
     const poll = async () => {
         if (generation !== installPollGeneration) return;
@@ -2254,7 +2261,8 @@ async function pollInstallStatus(appId) {
             const progress = Number.isFinite(Number(data.progress)) ? Math.max(0, Math.min(100, Number(data.progress))) : null;
             statusEl.textContent = data.message || 'Installing…';
             percentEl.textContent = progress === null ? '' : `${Math.round(progress)}%`;
-            barEl.style.width = `${progress ?? 5}%`;
+            barEl.classList.toggle('indeterminate', progress === null);
+            barEl.style.width = progress === null ? '' : `${progress}%`;
 
             if (data.logs && data.logs.length > 0) {
                 logEl.textContent = data.logs.join('\n');
@@ -2262,22 +2270,53 @@ async function pollInstallStatus(appId) {
             }
 
             if (data.status === 'success') {
-                showNotification('The app is installed.', 'success');
-                confirmBtn.textContent = 'Done';
-                setTimeout(async () => {
-                    document.getElementById('install-modal').style.display = 'none';
-                    await loadInstalledWorkspace(true);
-                    document.getElementById('install-progress-container').style.display = 'none';
-                }, 2000);
+                loadInstalledWorkspace(true);
+                const keep = installShowAfter;
+                installShowAfter = [];
+                if (keep.length && modal.style.display !== 'none') {
+                    // The password they sign in with, once more, before the dialog goes.
+                    const done = document.getElementById('install-done');
+                    done.innerHTML = `
+                        <p><strong>${escapeHtml(appName)} is ready.</strong></p>
+                        ${keep.map((k, i) => `
+                            <div class="install-field">
+                                <label for="install-done-${i}">${escapeHtml(k.label)}</label>
+                                <div class="install-field-row">
+                                    <input id="install-done-${i}" type="text" class="secret-shown" readonly value="${escapeHtml(k.value)}">
+                                    <button type="button" class="btn-secondary" data-copy="install-done-${i}">Copy</button>
+                                </div>
+                            </div>`).join('')}
+                        <p class="install-hint">Save it in your password manager: you sign in to ${escapeHtml(appName)} with it.</p>`;
+                    done.querySelectorAll('[data-copy]').forEach((btn) => btn.addEventListener('click', async () => {
+                        const input = document.getElementById(btn.dataset.copy);
+                        try { await navigator.clipboard.writeText(input.value); btn.textContent = 'Copied'; } catch (_e) { input.select(); }
+                    }));
+                    setInstallView('done');
+                    confirmBtn.hidden = false;
+                    confirmBtn.disabled = false;
+                    confirmBtn.textContent = 'Done';
+                    confirmBtn.onclick = () => { modal.style.display = 'none'; };
+                    document.querySelectorAll('#install-modal .close-modal-btn.btn-quiet').forEach((btn) => { btn.hidden = true; });
+                    showNotification(`${appName} is installed.`, 'success');
+                    return;
+                }
+                showNotification(`${appName} is installed.`, 'success');
+                statusEl.textContent = `${appName} is ready.`;
+                setTimeout(() => { if (generation === installPollGeneration) modal.style.display = 'none'; }, 1500);
                 return;
             }
 
             if (data.status === 'error') {
-                showNotification(`The app could not be installed: ${data.message}`, 'error');
+                showNotification(`${appName} could not be installed: ${data.message}`, 'error');
+                statusEl.textContent = 'The installation did not finish.';
+                barEl.classList.remove('indeterminate');
+                statusEl.style.color = 'var(--accent-danger)';
+                const details = document.querySelector('#install-modal .install-log-details');
+                if (details) details.open = true;
+                // Same choices, once more: the install button's handler reads the (hidden) form again.
+                confirmBtn.hidden = false;
                 confirmBtn.disabled = false;
                 confirmBtn.textContent = 'Try again';
-                statusEl.textContent = 'The installation did not finish';
-                statusEl.style.color = 'var(--accent-danger)';
                 return;
             }
 

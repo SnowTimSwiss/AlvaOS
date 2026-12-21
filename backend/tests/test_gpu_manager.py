@@ -12,7 +12,12 @@ from fakes import FakeSystem
 
 PCI_IDS = """# test database
 10de  NVIDIA Corporation
+\t1280  GK208B [GeForce GT 710]
+\t1c82  GP107 [GeForce GTX 1050 Ti]
+\t1f82  TU117 [GeForce GTX 1650]
 \t2484  GA104 [GeForce RTX 3070]
+\t2504  GA106 [GeForce RTX 3060 Lite Hash Rate]
+\t1380  GM107 [GeForce GTX 750 Ti]
 \t\t1043 87b8  a subsystem line
 1002  Advanced Micro Devices, Inc. [AMD/ATI]
 \t73bf  Navi 21 [Radeon RX 6800/6800 XT / 6900 XT]
@@ -174,3 +179,93 @@ def test_only_nvidias_signed_source_may_be_added():
             check(bad.encode())
     key = open(os.path.join(os.path.dirname(__file__), "..", "..", "keys", "nvidia-container-toolkit.asc")).read()
     assert key.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----")
+
+
+REAL_LOG = """The following NEW packages will be installed:
+  glx-alternative-nvidia nvidia-legacy-check nvidia-support
+*** The following unsupported devices are present in the machine:
+*** 01:00.0 10de:128b GK208B [GeForce GT 710]
+*** Aborting nvidia driver installation.
+dpkg: error processing archive /var/cache/apt/archives/nvidia-legacy-check_550.163.01-2_amd64.deb (--unpack):
+ new nvidia-legacy-check package pre-installation script subprocess returned error exit status 1
+E: Sub-process /usr/bin/dpkg returned an error code (1)"""
+
+
+def old_card_machine(tmp_path, device="0x1280"):
+    sys_root = tmp_path / "sys"
+    card(sys_root, "0000:01:00.0", "0x10de", device, driver="nouveau", render=True)
+    ids = tmp_path / "pci.ids"
+    ids.write_text(PCI_IDS)
+    return sys_root, (str(ids),)
+
+
+def test_old_nvidia_cards_are_legacy_newer_ones_are_not(tmp_path):
+    for device, legacy in (("0x1280", True), ("0x1f82", False), ("0x2504", False), ("0x1380", False), ("0x1c82", False)):
+        sys_root, ids = old_card_machine(tmp_path / device, device)
+        [c] = gm.detect(str(sys_root), ids)
+        assert c["legacy"] is legacy, c["model"]
+
+
+def test_a_legacy_card_is_unsupported_and_gets_no_install(tmp_path):
+    sys_root, ids = old_card_machine(tmp_path)
+    ran = []
+    gpu = gm.GpuManager(lambda *a, **k: ran.append(a), installed=lambda pkgs: dict.fromkeys(pkgs, False),
+                        sys_root=str(sys_root), pci_ids=ids)
+    [c] = gpu.status()["cards"]
+    assert c["state"] == "unsupported" and c["advice"] == gm.UNSUPPORTED_ADVICE and c["missing"] == []
+    assert gpu.install("nvidia") == (False, gm.UNSUPPORTED_ADVICE)
+    assert not ran
+    card(sys_root, "0000:00:02.0", "0x8086", "0x4680", driver="i915", render=True)
+    cards = {c["vendor"]: c for c in gpu.status()["cards"]}
+    assert cards["nvidia"]["advice"] == gm.UNSUPPORTED_ADVICE + " Your Intel graphics can convert video instead."
+
+
+def test_nvidia_legacy_check_abort_is_not_a_dkms_failure():
+    assert gm._apt_problem(REAL_LOG) == gm.UNSUPPORTED_ADVICE
+    assert "DKMS" not in gm._apt_problem("dpkg: error\nE: bad return status for foo")
+    assert "DKMS" in gm._apt_problem("Error! Bad return status for module build (dkms)")
+
+
+def test_failed_legacy_check_purges_the_leftovers_allowed_by_the_helper(tmp_path):
+    sys_root, ids = machine(tmp_path)
+    ran = []
+
+    def run(cmd, timeout=30, extra_env=None, input=None):
+        ran.append(cmd)
+        if cmd[1:3] == ["-y", "install"]:
+            return subprocess.CompletedProcess(cmd, 100, "", REAL_LOG), None
+        return subprocess.CompletedProcess(cmd, 0, "", ""), None
+
+    left = {"nvidia-legacy-check": "unpacked", "nvidia-support": "half-installed", "openssh-server": "installed"}
+    gpu = gm.GpuManager(run, installed=lambda pkgs: dict.fromkeys(pkgs, False), sys_root=str(sys_root),
+                        restart_flag=str(tmp_path / "r"), pci_ids=ids, available=lambda p: True,
+                        states=lambda pkgs: {p: left.get(p, "not-installed") for p in pkgs})
+    assert gpu.install("nvidia")[0]
+    for _ in range(100):
+        if not gpu.status()["job"]["running"]:
+            break
+        time.sleep(0.02)
+    assert gpu.status()["job"]["error"] == gm.UNSUPPORTED_ADVICE
+    purge = [c for c in ran if "purge" in c]
+    assert [c[1:] for c in purge] == [["-y", "purge", "nvidia-legacy-check", "nvidia-support"]]
+    assert priv_policy.validate(purge[0], FakeSystem()).argv == purge[0]
+    assert ran[-1][1:] == ["--configure", "-a"]
+
+
+def test_repair_purges_a_half_installed_legacy_check(tmp_path):
+    ran = []
+
+    def run(cmd, timeout=30, extra_env=None, input=None):
+        ran.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", ""), None
+
+    gpu = gm.GpuManager(run, sys_root=str(tmp_path), pci_ids=(),
+                        states=lambda pkgs: {p: "half-installed" if p == "nvidia-legacy-check" else "not-installed"
+                                             for p in pkgs})
+    assert gpu.repair()[0]
+    for _ in range(100):
+        if not gpu.status()["job"]["running"]:
+            break
+        time.sleep(0.02)
+    assert ran[0][1:] == ["-y", "purge", "nvidia-legacy-check"]
+    assert ran[-1][1:] == ["--configure", "-a"]

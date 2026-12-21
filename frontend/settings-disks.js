@@ -1,16 +1,15 @@
-// Settings › Power & hardware: let hard disks sleep. SSDs and the system disk are not
+// Settings › Power: let hard disks sleep. SSDs and the system disk are not
 // affected; the line under the setting says how many disks it applies to.
 (function () {
     const select = document.getElementById('disk-sleep-select');
     const desc = document.getElementById('disk-sleep-desc');
     if (!select) return;
-    const BASE = 'Saves power and noise when nobody uses the NAS. The first access after a sleep takes a few seconds.';
 
     function describe(disks) {
         const n = Array.isArray(disks) ? disks.length : 0;
         desc.textContent = n
-            ? `${BASE} Applies to ${n} hard disk${n === 1 ? '' : 's'}; SSDs and the system disk are left alone.`
-            : `${BASE} This NAS has no hard disks it applies to (SSDs do not need it).`;
+            ? `Quieter and saves power. For ${n} hard disk${n === 1 ? '' : 's'}.`
+            : 'This NAS has no hard disks that need it.';
     }
 
     async function call(options) {

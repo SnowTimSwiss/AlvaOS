@@ -25,9 +25,11 @@ are marked **(only on a real machine)**.
 
 1. Boot the ISO. The installer starts by itself on the first console.
 2. Choose the system disk. It must not offer to install onto a disk that
-   already has data without a clear warning.
-3. After the reboot the console shows the address, like
-   `http://192.168.1.50:8080`.
+   already has data without a clear warning. The progress bar keeps moving
+   and names what it does (downloading, installing).
+3. The last screen says what to open (`http://alvaos.local:8080`). After the
+   reboot the console shows the address, like `http://192.168.1.50:8080`,
+   and `alvaos.local:8080` works too. **(only on a real machine)**
 
 Expected: no errors on the console; the address opens the setup page.
 
@@ -36,16 +38,16 @@ Expected: no errors on the console; the address opens the setup page.
 1. Welcome › Continue.
 2. Name and password: a name like `alva-test`, a password of 8+ characters
    (Caps Lock on: a warning shows).
-3. Disks: disks 2 and 3 are offered (not the system disk), with kind, the end
-   of the serial and health. Both are ticked; "Mirrored" is chosen. A disk
-   with old data has "Erase…": it needs ERASE typed. Continue.
+3. Disks: disks 2 and 3 are offered (not the system disk). Both are ticked;
+   "Safe" (a copy on two disks) is chosen. A disk with old data says so.
+   Continue.
    - Also try once with no free disk: "Look again" must look again, not
      complain about devices.
-4. Shared folder: keep "Files", add a person (e.g. `anna`), keep restore
-   points on. Continue.
-5. Almost done: name, storage (each disk "will be erased") and folder are
-   listed. "Erase 2 disks and finish" stays grey until "I understand…" is
-   ticked. Nothing on the disks changed before this button.
+4. "A shared folder?" › Yes: keep "Files", "Just me", your name (e.g.
+   `anna`), keep the daily restore point on. Continue. Also try "Not now".
+5. Almost done: name, storage and folder are listed. "Erase 2 disks and
+   finish" stays grey until "I understand…" is ticked. Nothing on the disks
+   changed before this button.
 6. Done: the addresses by name and by IP, Windows and Mac paths with Copy.
 
 Expected: the dashboard shows "Getting started" with the steps done ticked,
@@ -122,8 +124,8 @@ storage healthy, one shared folder.
 
 ## 5. People and space limits
 
-1. Storage › People › add `ben` with a personal folder on the pool and a
-   limit of 1 GB.
+1. Users (its own page) › Add person `ben` with a personal folder on the
+   pool and a limit of 1 GB.
 2. As `ben`, copy more than 1 GB in: it stops at the limit; the dashboard
    warns at 90 %. **(only on a real machine: needs Btrfs quotas)**
 3. Storage › Shared folders › give "Files" a limit, then remove it again.
@@ -132,20 +134,22 @@ storage healthy, one shared folder.
 
 ## 6. Backup
 
-1. Backup › turn on automatic restore points (every hour).
-2. "Back up now"; then change a file and restore the old version, also a
-   whole folder.
+1. Backup › Your files › Settings: back up automatically, every hour.
+2. "Back up now"; then change a file and "Restore…": what, from when, how
+   ("Get single files back"). Also "Put the whole folder back".
 3. **Backup disk (only on a real machine):** plug in disk 4 / a USB disk.
-   Backup › Backup disk offers it: "Erase and use as backup disk", type
-   ERASE; the first copy starts by itself. The card shows "Copying…" and then the time of
-   the last copy. "Safely remove" › the card says "Safe to unplug"; unplug
-   it; plug it in again: after at most 10 minutes it copies again.
-   Restore points › the copies are listed ("On the backup disk"); "Get
-   files" works while it is connected. Unplugged, Storage shows it as
+   Backup › Your files › Settings › USB backup disk › Set up offers it:
+   erase and use it; the first copy starts by itself. The card shows the
+   copy and then its time. "Manage" › "Safely remove": "Safe to unplug";
+   unplug it; plug it in again: after at most 10 minutes it copies again.
+   "Restore…" lists the copies (marked "USB"); single files can be got back
+   while it is connected. Unplugged, Storage shows it as
    "Backup disk · Not connected" and no alarm goes off.
 4. Buddy Backup with a second AlvaOS (a second VM) if you have one, both
    with AlvaOS Link on and **no router setting on either side**: on the
-   first, Backup › Buddy › make a pairing token; on the second paste it.
+   first, Backup › At a friend's › Pair a buddy › "I send a code"; on the
+   second, "I got a code". A short wizard asks what to send, when and how
+   much space; the same is under "Settings" on the buddy afterwards.
    Both list each other (status "Connected", then the time last seen).
    Start a backup: it runs through Link (a direct connection when
    possible; slower through a relay). A buddy paired before the update says
@@ -179,7 +183,8 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
 
 ## 8. Apps
 
-1. Apps › install one (e.g. Jellyfin), open it, restart it, update it.
+1. Apps › install one (e.g. Jellyfin): the dialog asks only what is needed
+   and the top bar shows the progress. Open it, restart it, update it.
 2. Uninstall it; its data folder stays unless you choose otherwise.
 
 ## 8b. Virtual machines (a computer with VT-x/AMD-V, on, in the BIOS)
@@ -217,7 +222,7 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
    - A USB stick ticked: it shows up in the machine, not on the NAS.
    - A second graphics card (not the one with the NAS's screen, IOMMU on in
      the BIOS): the machine shows it in Device Manager; after stopping,
-     Settings › Graphics shows it back on its own driver.
+     Apps › Graphics card shows it back on its own driver.
    - Priority low: a big copy to the NAS stays fast while the machine works.
 
 ## 9. HTTPS
@@ -253,9 +258,9 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
    anna" › a card with "Do it" appears; nothing happens before "Do it".
 4. Links in answers (like "Storage › Shared folders") open the right page.
 
-## 10b. Terminal (Settings › Terminal)
+## 10b. Terminal (Settings › Command line)
 
-1. Open terminal: a prompt as `alvaos`. `ls /mnt/alvaos`, `df -h`, a long
+1. "Open terminal": a prompt as `alvaos`. `ls /mnt/alvaos`, `df -h`, a long
    `top` (q to quit), resize the window: the terminal follows.
    `sudo -i` is refused (no root shell).
 2. Over HTTPS (9443 for the page): the terminal opens on 9446 once the
@@ -265,6 +270,10 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
 4. Assistant: ask "why is my NAS slow?" and "is Samba running?": the answer
    shows "Ran: `ps …`" / "Ran: `systemctl status … smbd`". At the "ask"
    level, ask it to restart Samba: it proposes, and runs only after the click.
+5. **(only on a real machine)** "Open as administrator": asks the admin
+   password (and the 2FA code); a wrong one is refused. `id` says root.
+   Leave it 10 minutes: it closes. Sign out elsewhere: it closes within
+   seconds.
 
 ## 11. Notifications, disks, power
 
@@ -297,10 +306,15 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
 
 ## 12. Graphics card (only with a real card)
 
-1. Settings › Graphics lists the card with its model and driver.
-2. Intel/AMD: "Install firmware and video drivers"; afterwards the state is
-   "Ready" (after a restart if the card had no driver before).
-3. NVIDIA: "Install NVIDIA driver" (a few minutes), then "Restart now";
+1. Apps › "Graphics card" (top right) lists the card with its model;
+   "Details" shows the driver. An old link to Settings graphics opens it too.
+   An NVIDIA card of the Kepler generation or older is reported as not
+   supported and offers no install.
+2. Intel/AMD: "Install video drivers"; the top bar shows the progress;
+   afterwards the state is "Ready" (after a restart if the card had no
+   driver before).
+3. NVIDIA: install the driver (a few minutes, progress in the top bar),
+   then "Restart now";
    after the restart the driver reads "nvidia" and the state is "Ready".
    With Secure Boot on, the NAS asks for the MOK key on its screen once.
 4. NVIDIA on an older kernel than the newest offered (install the ISO,
@@ -314,17 +328,26 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
    (`intel_gpu_top` / `radeontop` / `nvidia-smi` on the NAS show load).
    Turn it off again: Jellyfin still starts. Ollama with an NVIDIA or AMD
    card: `ollama ps` in the app's terminal shows "GPU". NVIDIA: if
-   NVIDIA's driver was installed before this version, Settings › Graphics
+   NVIDIA's driver was installed before this version, Apps › Graphics card
    offers "Install what apps need" (the container toolkit) first.
+
+## 12zzn. UX pass 2 (2026-12-21)
+
+1. A first-time user, on a 1366×768 laptop: every dialog fits without scrolling; dashboard, setup and Settings read without small-print hunting.
+2. Users is in the side bar on every page; Storage has only Pools, Disks and Shares.
+3. Storage › Create pool: only the disks are asked; name and protection are under "Advanced". Add share: name and who; the rest under "More options".
+4. Start an app install, an update and "Check data now": the top bar shows each with its progress, also after a reload and on another page; a finished or failed one says so. **(real update and driver progress: only on a real machine)**
+5. Settings › change the password with 2FA on: the code is asked; other devices are signed out; `su` in the terminal and SMB take the new password.
+6. Hub: turn the Hub off for a person and sign in as them: the page says why. If a sign-in loop ever shows, write down the message.
 
 ## 12zzm. Design refresh for 1.0-rc1 (2026-12-19)
 
 1. Every page, light and dark, on a computer and a phone: one big title, no UPPERCASE labels, cards without hard borders, at most one blue button per view (dialogs aside). Tabs scroll sideways on a phone.
 2. Sizes: Dashboard, Storage, Backup, Apps and VMs show the same size for the same disk ("4 TB", not "3.6 TB" on one page and "4 TB" on another). A share with a limit of 100 GB shows 100 GB.
 3. Dashboard: "X TB free of Y TB"; "Updated just now" changes to "1 minute ago"; with an update waiting the top says "Everything is fine" and the Updates card says the version.
-4. Settings: old links work (system.html#network opens General, #link Remote access, #graphics Power & hardware). On a computer the sections are a list on the left.
+4. Settings: old links work (system.html#network opens General, #link Remote access, #graphics goes to Apps). On a computer the sections are a list on the left.
 5. Storage › Create pool with an HDD and an SSD free: neither mix is ticked for you; ticking both shows a warning. "Replace" shows only on a failing disk.
-6. Backup › Your files: restore points by day; "Get files back" opens the browser; "⋯" › Delete restore point asks with a red button. At a friend's without a buddy: one card with "Pair a buddy".
+6. Backup › Your files: "Restore…" asks what, from when and how; "Delete this restore point" is there and asks first. At a friend's without a buddy: one card with "Pair a buddy".
 7. Apps › App store: Popular, chips, Install opens the dialog (Escape closes it). Installed: a card opens the detail; "Update all apps" on the Updates page with two apps that have updates.
 8. Sign-in: wrong password says so; with Caps Lock on a warning shows.
 
@@ -397,7 +420,7 @@ Not run anywhere yet: the installer changes (`read -ra` for the disk and pool li
 
 ## 12zz. Release preparation: the Hub's new look, calendar, ZIP files
 
-1. Hub page (admin): the Files, Photos, Calendar, Contacts and Chat rows have "Everyone | Only some people"; with "Only some people" the people show as chips, switch one off and sign in as that person: the app is gone. "Manage people" leads to Storage › Users.
+1. Hub page (admin): the Files, Photos, Calendar, Contacts and Chat rows have "Everyone | Only some people"; with "Only some people" the people show as chips, switch one off and sign in as that person: the app is gone. "Manage people" leads to Users.
 2. Calendar (month): drag over three days on empty cells: the card says the three days; save, the bar covers them. Grab the right end of the bar and drag two days further: the bar grows. Drag its middle by one day: it moves by one day, not to the day under the grab. The same in the week's all-day row.
 3. Calendar (week): drag the bottom edge of a timed event into the next day's column: the label says "Fri 14:00" and the event ends there.
 4. Files: select three items, right click, "Download all as one ZIP": one ZIP with just those. A ZIP in a folder: "Unpack here" makes a new folder (never overwrites; "Name 2" when taken). "How big is it?" on a folder says size, files and folders.
@@ -519,7 +542,7 @@ Not run anywhere yet: the installer changes (`read -ra` for the disk and pool li
 3. Open the AVI: "This video cannot be played in the browser as it is". Press
    "Make a copy that plays here": "Converting… 35%" and then it plays. Close
    and open it again: it plays at once (the copy is kept).
-4. On a NAS without ffmpeg (`which ffmpeg` in Settings › Terminal) the AVI
+4. On a NAS without ffmpeg (`which ffmpeg` in Settings › Command line) the AVI
    says so and offers Download; MP4/WebM/MOV/MKV still play.
 5. The HEIC/TIFF opens as a picture (HEIC needs `libheif-examples`; the
    installer brings it).

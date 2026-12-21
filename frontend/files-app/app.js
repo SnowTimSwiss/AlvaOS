@@ -111,7 +111,7 @@
         }
         const res = await fetch(`/api/${path}`, opts);
         const data = await res.json().catch(() => ({}));
-        if (res.status === 401 && data.signed_out) { showSignin(); throw new Error('Please sign in.'); }
+        if (res.status === 401 && data.signed_out) { showSignin(); const out = new Error('Please sign in.'); out.data = data; throw out; }
         if (!res.ok) { const err = new Error(data.error || 'That did not work.'); err.data = data; throw err; }
         return data;
     }
@@ -150,7 +150,7 @@
 
     // ── Sign in ────────────────────────────────────────────────────────────
     let reportedOut = false;
-    function showSignin() {
+    function showSignin(message) {
         // In the AlvaOS app a ended session means: the app's own connect screen, not the Hub's sign-in.
         if (/AlvaOSApp\//.test(navigator.userAgent) && window.AlvaApp && typeof window.AlvaApp.signedOut === 'function') {
             if (!reportedOut) { reportedOut = true; window.AlvaApp.signedOut(); }
@@ -158,6 +158,7 @@
         }
         $('app').hidden = true;
         $('signin').hidden = false;
+        if (message) $('signin-error').textContent = message;
         $('in-user').focus();
     }
 
@@ -170,7 +171,7 @@
             await api('login', { method: 'POST', json: { username: $('in-user').value.trim(), password: $('in-pass').value, code: $('in-code').value.trim() } });
             $('in-pass').value = '';
             $('in-code').value = '';
-            await start();
+            await start(true);
         } catch (err) {
             if (err.data?.needs_code) {
                 $('field-code').hidden = false;
@@ -2849,7 +2850,7 @@
     // ── Start ──────────────────────────────────────────────────────────────
     let started = false;
     let pendingApp = '';      // asked by the AlvaOS app before the Hub had started
-    async function start() {
+    async function start(afterSignin = false) {
         // Opened by the AlvaOS app on a computer: a code that works once signs this browser in.
         const handoff = new URLSearchParams(location.search).get('handoff');
         if (handoff) {
@@ -2858,8 +2859,16 @@
         }
         try {
             me = await api('me');
-        } catch (_e) {
-            showSignin();
+        } catch (err) {
+            // Not signed in yet is normal on opening the page; anything else, or a sign-in that was
+            // just accepted and is not kept, is told to the person.
+            if (!afterSignin && err.data?.signed_out) { showSignin(); return; }
+            const text = err.data?.app_off
+                ? 'The Hub is turned off for you on this NAS. Ask the person who looks after it to turn it on.'
+                : err.data?.signed_out
+                    ? 'You were signed in, but this browser did not keep the sign-in. Allow cookies for this address and try again.'
+                    : `The Hub could not open: ${err.message}`;
+            showSignin(text);
             return;
         }
         $('signin').hidden = true;

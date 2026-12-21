@@ -41,7 +41,7 @@
 
     function passwordDialog() {
         const dlg = openDialog({
-            title: 'Change the admin password',
+            title: 'Change password',
             form: true,
             bodyClass: 'pw-form',
             body: `
@@ -53,8 +53,10 @@
                 <label class="pw-field">Type the new one again
                     <input type="password" id="pw-repeat" autocomplete="new-password" required>
                     <small id="pw-repeat-hint">&nbsp;</small></label>
+                <label class="pw-field" id="pw-code-field" hidden>Code from your authenticator app
+                    <input type="text" id="pw-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>
                 <div class="pw-error" id="pw-error" role="alert"></div>
-                <p class="pw-note">Other browsers and apps are signed out and have to sign in with the new password. This browser stays signed in.</p>`,
+                <p class="pw-note">Other devices are signed out. This one stays signed in.</p>`,
             actions: `
                 <button type="button" class="btn-secondary" data-close>Cancel</button>
                 <button type="submit" class="btn-primary" id="pw-save" disabled>Change password</button>`,
@@ -77,8 +79,13 @@
             overlay.querySelector('#pw-repeat-hint').innerHTML = repeat.value
                 ? (same ? 'Matches.' : 'Not the same yet.')
                 : '&nbsp;';
-            save.disabled = !(current.value && longEnough && same);
+            const codeNeeded = !overlay.querySelector('#pw-code-field').hidden && !overlay.querySelector('#pw-code').value.trim();
+            save.disabled = !(current.value && longEnough && same) || codeNeeded;
         };
+        const showCode = () => { overlay.querySelector('#pw-code-field').hidden = false; validate(); };
+        overlay.querySelector('#pw-code').addEventListener('input', validate);
+        // With two-step sign-in the code is asked for right away.
+        fetch(`${API_BASE}/auth/2fa/status`).then((r) => r.json()).then((d) => { if (d && d.enabled) showCode(); }).catch(() => {});
         [current, next, repeat].forEach((input) => input.addEventListener('input', validate));
 
         overlay.querySelector('form').addEventListener('submit', async (event) => {
@@ -91,10 +98,10 @@
                 const res = await fetch(`${API_BASE}/auth/password`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ current_password: current.value, new_password: next.value }),
+                    body: JSON.stringify({ current_password: current.value, new_password: next.value, code: overlay.querySelector('#pw-code').value.trim() }),
                 });
                 const data = await res.json().catch(() => ({}));
-                if (!res.ok) throw new Error(data.error || 'The password was not changed.');
+                if (!res.ok) throw Object.assign(new Error(data.error || 'The password was not changed.'), { needsCode: !!data.require_2fa });
                 close();
                 const others = Number(data.signed_out) || 0;
                 window.showToast(others
@@ -103,6 +110,7 @@
                 document.dispatchEvent(new CustomEvent('alvaos-sessions-changed'));
             } catch (e) {
                 error.textContent = e.message;
+                if (e.needsCode) { showCode(); overlay.querySelector('#pw-code').focus(); }
                 save.textContent = 'Change password';
                 validate();
                 current.focus();

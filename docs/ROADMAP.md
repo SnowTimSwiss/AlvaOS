@@ -22,6 +22,13 @@ Current version: **v1.0.0-rc1** (release candidate: design refresh, first look b
 - [x] First setup with a review screen: nothing is erased before "I understand…"
 - [x] Preview server with made-up data to check the pages without a NAS
 - [~] A run of the new first setup on real disks
+- [x] UX pass 2 after the first test on real hardware: calmer pages, simpler setup and dialogs, a Users page, graphics cards under Apps, task progress in the top bar, restore as "what, from when"
+- [~] Faster installer with honest progress: needs a run on real hardware
+- [~] Terminal as administrator: needs a run on a real NAS
+- [~] Progress of a real update and driver install in the top bar
+- [ ] Find the cause of the Hub sign-in loop (the page now says what went wrong)
+- [ ] Passkeys
+- [ ] Later: a GRUB menu with the AlvaOS name and a rollback entry
 - [ ] Reset the admin password (console or installer), then "Forgot the password?" on the sign-in page
 - [ ] A health overview before the disks step (system, virtualization), like HexOS
 
@@ -53,6 +60,7 @@ Current version: **v1.0.0-rc1** (release candidate: design refresh, first look b
 - [ ] File sync and notifications in the Android app
 - [ ] iPhone app (on AlvaOS Link)
 - [~] Desktop app: 0.8.1 is there (docs/DESKTOP.md), the plan below
+- [ ] Later: desktop clients in Rust + egui
 
 #### Desktop app (Windows, Linux): the plan
 

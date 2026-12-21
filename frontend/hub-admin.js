@@ -46,7 +46,7 @@
         const waiting = state.people_without_password || [];
         $('fl-note').hidden = !(state.enabled && waiting.length);
         $('fl-note').innerHTML = waiting.length
-            ? `${esc(waiting.join(', '))} ${waiting.length === 1 ? 'needs' : 'need'} their password set once more before signing in to the Hub (passwords from before the Hub are not stored in a form it can check): <a href="storage.html#users">Storage › Users</a>.`
+            ? `${esc(waiting.join(', '))} ${waiting.length === 1 ? 'needs' : 'need'} their password set once more before signing in to the Hub (passwords from before the Hub are not stored in a form it can check): <a href="users.html">Users</a>.`
             : '';
         watchStart();
     }
@@ -200,7 +200,7 @@
         });
     }
 
-    // Who the Hub's people are, and the way to the place where they are made (Storage › Users).
+    // Who the Hub's people are, and the way to the place where they are made (Users).
     function renderPeople() {
         const bar = $('hub-people-bar');
         if (!bar) return;
@@ -208,9 +208,9 @@
         bar.innerHTML = people.length
             ? `<span><strong>${people.length === 1 ? '1 person' : `${people.length} people`}</strong> can sign in:</span>
                <div class="hub-people chips">${people.map((p) => `<span class="chip"><span class="chip-av" aria-hidden="true">${esc(p.charAt(0).toUpperCase())}</span>${esc(p)}</span>`).join('')}</div>
-               <a class="btn-secondary" href="storage.html#users">Manage people</a>`
+               <a class="btn-secondary" href="users.html">Manage people</a>`
             : `<span>Nobody can sign in to the Hub yet. Everyone has their own name and password.</span>
-               <a class="btn-primary" href="storage.html#users" style="margin-left:auto;text-decoration:none">Add a person</a>`;
+               <a class="btn-primary" href="users.html" style="margin-left:auto;text-decoration:none">Add a person</a>`;
     }
 
     // Office: AlvaOS installs the editor (EuroOffice) by itself when it is turned on; the row says how far it is.
@@ -388,7 +388,7 @@
         const pools = state.pools || [];
         if (!missing.length) {
             return row('personal', 'users', 'Personal folders', 'Everyone who keeps things in the Hub has one.',
-                '<p class="hub-st-note">New people get one when you add them in Storage › Users.</p>');
+                '<p class="hub-st-note">New people get one when you add them on the Users page.</p>');
         }
         const body = pools.length ? `
             <div class="hub-form">

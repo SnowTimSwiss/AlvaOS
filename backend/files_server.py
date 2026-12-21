@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """AlvaOS Files: the shared folders as an app of their own, on port 8090.
 
-Everyone from Storage › Users signs in with their share password and sees
+Everyone from Users signs in with their share password and sees
 exactly the shares they can open over the network, with the same rights:
 every file operation runs through `alvaos-priv --as <person>`, so Linux
 itself checks them. The AlvaOS admin signs in as "admin" with the admin
@@ -142,14 +142,20 @@ def _password_tag(user: str, role: str) -> str | None:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:24]
 
 
-def _new_session(user: str, role: str, device: dict[str, Any] | None = None) -> str:
+def _new_session(user: str, role: str, device: dict[str, Any] | None = None) -> str:  # '' when none can be made
     """A browser session, or with `device` the session of a phone with the
     AlvaOS app (listed under Devices in the Hub, and removable there)."""
     token = secrets.token_urlsafe(32)
     days = DEVICE_DAYS if device else SESSION_DAYS
+    tag = _password_tag(user, role)
+    if tag is None:                      # the file is being written right now: once more
+        time.sleep(0.2)
+        tag = _password_tag(user, role)
+    if not tag:
+        return ''                        # a session with no fingerprint would end at its first request
     with _lock:
         sessions = _load_sessions()
-        session: dict[str, Any] = {'user': user, 'role': role, 'tag': _password_tag(user, role) or '',
+        session: dict[str, Any] = {'user': user, 'role': role, 'tag': tag,
                                    'expires_at': (_now() + timedelta(days=days)).isoformat()}
         if device:
             session['device'] = device
@@ -364,7 +370,7 @@ def check_login(username: str, password: str, code: str) -> tuple[tuple[str, str
         return None, 'That name or password is not right.', False
     if not user.get('files_auth'):
         return None, ('Your account is not ready for AlvaOS Files yet. Ask whoever runs this NAS to set your '
-                      'password once more (Storage › Users).'), False
+                      'password once more (Users).'), False
     ok, _ = verify_password(password, user['files_auth'])
     if not ok:
         return None, 'That name or password is not right.', False
@@ -384,7 +390,14 @@ def login():
         return jsonify({'error': error, 'needs_code': needs_code}), 401
     _attempts.pop(request.remote_addr or '', None)
     device = _device_from(data.get('device'))
-    token = _new_session(*who, device=device)
+    try:
+        token = _new_session(*who, device=device)
+    except (OSError, ValueError) as err:
+        # Never a sign-in that looks fine and is gone at the next request.
+        return jsonify({'error': f'The NAS could not save your sign-in ({err.__class__.__name__}). '
+                                 'Ask the person who looks after it to check the folder /var/lib/alvaos.'}), 500
+    if not token:
+        return jsonify({'error': 'The NAS could not read the account list just now. Try again in a moment.'}), 503
     # The app keeps the session itself; a browser only gets the cookie.
     response = jsonify({'success': True, 'user': who[0], **({'token': token} if device else {})})
     response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite='Strict',

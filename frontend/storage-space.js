@@ -56,21 +56,19 @@ function renderPoolSpace(poolId) {
     const accounted = folders.reduce((s, f) => s + f.bytes, 0) + appsTotal + snaps.exclusive_bytes;
     // Scale to the pool; fall back to the biggest row when the pool size is unknown.
     const max = usage.totalBytes || Math.max(1, ...folders.map((f) => f.bytes), appsTotal, snaps.exclusive_bytes);
-    const rows = folders.slice(0, 6).map((f) => spaceRow(f.name, f.bytes, max, 'folder'));
-    const restFolders = folders.slice(6);
+    const rows = folders.slice(0, 4).map((f) => spaceRow(f.name, f.bytes, max, 'folder'));
+    const restFolders = folders.slice(4);
     if (restFolders.length) {
         rows.push(spaceRow(`${restFolders.length} more folder${restFolders.length === 1 ? '' : 's'}`, restFolders.reduce((s, f) => s + f.bytes, 0), max, 'folder'));
     }
     if (apps.length) {
-        rows.push(spaceRow(`Apps (${apps.length})`, appsTotal, max, 'app',
-            `<div class="space-sub">${apps.slice(0, 4).map((a) => `${escapeHtml(a.name)} ${escapeHtml(sizeText(a.bytes))}`).join(' · ')}</div>`));
+        rows.push(spaceRow(`Apps (${apps.length})`, appsTotal, max, 'app'));
     }
     if (snaps.count) {
         const biggest = (snaps.items || []).filter((s) => s.exclusive_bytes > 0).slice(0, 5);
         rows.push(spaceRow(`Restore points (${snaps.count})`, snaps.exclusive_bytes, max, 'snap', `
-            <div class="space-sub">Only what changed since is kept, so they take less than a copy would.</div>
-            ${biggest.length ? `<details class="space-more"><summary>Free up space by deleting restore points</summary>
-                <p class="space-sub">Deleting one frees about the size shown. Your current files are not touched.</p>
+            ${biggest.length ? `<details class="space-more"><summary>Free up space</summary>
+                <p class="space-sub">Deleting a restore point frees about the size shown. Your files stay.</p>
                 ${biggest.map((s) => `
                     <div class="space-snap">
                         <span><strong>${escapeHtml(String(s.source_path || '').split('/').pop() || 'Folder')}</strong> · ${escapeHtml(new Date(s.created_at || '').toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span>
@@ -82,8 +80,7 @@ function renderPoolSpace(poolId) {
     // What is left over (system files, metadata, copies) so the rows add up to "used".
     const other = (usage.usedBytes || 0) - accounted;
     if (usage.usedBytes && other > 0 && rows.length) {
-        rows.push(spaceRow('Other', other, max, 'other',
-            '<div class="space-sub">System files and everything that is not in a folder above.</div>'));
+        rows.push(spaceRow('Other', other, max, 'other'));
     }
     if (!rows.length) rows.push(`<div class="pool-line">${icon('circle-check')}<span>This pool is empty.</span></div>`);
     return `${head}${rows.join('')}

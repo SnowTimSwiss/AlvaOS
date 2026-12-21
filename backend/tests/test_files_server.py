@@ -864,3 +864,40 @@ def test_search_inside_documents_runs_its_own_helper_command_as_the_person(clien
     assert client.calls[-1] == (["files-search-text", "/mnt/alvaos/main/Family", "boiler"], "anna")
     client.get("/api/search?share=Family&q=boiler")
     assert client.calls[-1][0][0] == "files-search"
+
+
+# ── Sign in → /api/me for a normal person (Hub on or off, with or without folders) ──
+
+def test_a_person_without_folders_gets_through_login_to_me(client):
+    assert sign_in(client, "anna", "anna-pass").status_code == 200
+    me = client.get("/api/me")
+    assert me.status_code == 200 and me.get_json()["user"] == "anna"
+    json.dump({}, open(fs.SHARES_FILE, "w"))
+    assert client.get("/api/me").get_json()["shares"] == []
+
+
+def test_me_still_answers_when_the_hub_is_off_and_names_the_reason_elsewhere(client, tmp_path, monkeypatch):
+    import hub_apps
+    monkeypatch.setattr(hub_apps, "SETTINGS_FILE", str(tmp_path / "hub.json"))
+    hub_apps.save({"apps": {a["id"]: {"enabled": False} for a in hub_apps.APPS}}, ["anna", "ben"])
+    assert sign_in(client, "anna", "anna-pass").status_code == 200
+    me = client.get("/api/me")
+    assert me.status_code == 200 and me.get_json()["hub"]["apps"] == []
+    refused = client.get("/api/list?share=Family")
+    assert refused.status_code == 403 and refused.get_json()["app_off"] is True
+
+
+def test_a_login_that_cannot_be_kept_is_an_error_not_a_silent_session(client, monkeypatch):
+    def broken(sessions):
+        raise PermissionError("denied")
+    monkeypatch.setattr(fs, "_save_sessions", broken)
+    res = sign_in(client, "anna", "anna-pass")
+    assert res.status_code == 500 and "/var/lib/alvaos" in res.get_json()["error"]
+    assert "Set-Cookie" not in res.headers
+
+
+def test_a_login_with_an_unreadable_account_file_is_refused_not_dead_on_arrival(client, monkeypatch):
+    monkeypatch.setattr(fs, "_password_tag", lambda user, role: None)
+    monkeypatch.setattr(fs.time, "sleep", lambda s: None)
+    res = sign_in(client, "anna", "anna-pass")
+    assert res.status_code == 503 and "Set-Cookie" not in res.headers

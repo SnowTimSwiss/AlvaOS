@@ -66,8 +66,8 @@ def _disk(name: str, model: str, size_bytes: int, size: str, serial: str, transp
 def disks(setup: bool = False) -> dict[str, Any]:
     in_pool = {"role": "pool", "pool_id": "tank", "pool_name": "tank", "can_add_to_pool": False, "can_erase": False,
                "summary": "Part of the pool tank"}
-    free = {"role": "free", "can_add_to_pool": True, "can_erase": False, "summary": "Empty"}
-    system = {"role": "system", "can_add_to_pool": False, "can_erase": False, "summary": "AlvaOS system disk"}
+    free = {"role": "empty", "can_add_to_pool": True, "can_erase": False, "summary": "Empty and ready for a pool."}
+    system = {"role": "system", "can_add_to_pool": False, "can_erase": False, "summary": "Runs AlvaOS. It cannot be erased or added to a pool."}
     return {"success": True, "disks": [
         _disk("nvme0n1", "Samsung SSD 980 250GB", 250 * 10**9, "233 GB", "S64DNX0R812345A", "nvme", 38, system),
         _disk("sda", "WDC WD40EFPX-68C6CN0", 4 * 10**12, "3.6 TB", "WD-WX12D4512345", "sata", 34, free if setup else in_pool),
@@ -80,7 +80,7 @@ def _setup_extra_disks() -> list[dict[str, Any]]:
     """A fresh NAS in the wizard also has an old disk that reports errors and a
     USB disk with files from another computer on it."""
     tired = _disk("sdd", "ST2000DM008-2FR102", 2 * 10**12, "1.8 TB", "ZFL0A7Q3", "sata", 41,
-                  {"role": "free", "can_add_to_pool": True, "can_erase": False, "summary": "Empty"})
+                  {"role": "empty", "can_add_to_pool": True, "can_erase": False, "summary": "Empty and ready for a pool."})
     tired["smart_status"] = "failed"
     tired["self_test"]["problem"] = {"severity": "critical", "text": "The disk reports that it is failing. Replace it soon."}
     usb = _disk("sde", "WD Elements 25A3", 2 * 10**12, "1.8 TB", "WX52A81CJ7PN", "usb", 30,
@@ -118,7 +118,19 @@ def pools(setup: bool = False) -> dict[str, Any]:
         "devices": ["/dev/sda", "/dev/sdb"], "members": members,
         "total_bytes": POOL_TOTAL, "used_bytes": POOL_USED, "free_bytes": POOL_TOTAL - POOL_USED,
         "used_percent": 38, "total_size": "3.6 TB", "used_size": "1.4 TB", "free_size": "2.2 TB",
-    }]}
+    }, _system_pool()]}
+
+
+def _system_pool() -> dict[str, Any]:
+    """The disk AlvaOS runs from, as the backend lists it (named System, space read at /)."""
+    total, used = 250 * 10**9, 21 * 10**9
+    return {"id": "system", "name": "System", "uuid": "1b2c3d4e-0000-4a53-b0c8-3d7e5f1a2b91", "raid_level": "single",
+            "metadata_profile": "dup", "status": "healthy", "mounted": True, "mount_point": "/",
+            "is_managed": False, "is_system_pool": True, "is_backup_disk": False, "missing_count": 0, "unprotected": {},
+            "devices": ["/dev/nvme0n1p2"], "members": [
+                {"devid": 1, "path": "/dev/nvme0n1p2", "size": "232 GB", "used": "21 GB", "size_bytes": total, "missing": False}],
+            "total_bytes": total, "used_bytes": used, "free_bytes": total - used, "used_percent": 8,
+            "total_size": "233 GB", "used_size": "20 GB", "free_size": "213 GB"}
 
 
 def pool_activity() -> dict[str, Any]:
@@ -164,6 +176,7 @@ def shares() -> dict[str, Any]:
         share(2, "Photos", {"anna": "write", "ben": "read"}, quota=600 * GIB, used=412 * GIB),
         share(3, "Media", {}, guest=True),
         share(4, "Backups", {"admin": "write"}),
+        {**share(5, "anna", {"anna": "write"}, quota=200 * 10**9, used=48 * 10**9), "personal_for": "anna"},
     ]}
 
 
@@ -413,9 +426,13 @@ def gpu() -> dict[str, Any]:
                        "advice": "Ready. Jellyfin and Immich can use this card for video and photo work."}]}
 
 
-def gpu_stats() -> dict[str, Any]:
-    return {"cards": [{"name": "Intel UHD Graphics (N100)", "ready": True, "integrated": True, "usage": round(_rng.uniform(1, 9), 1),
-                       "vram_total": None, "vram_used": None, "freq_mhz": 450, "temp_c": None, "power_w": None}]}
+def gpu_stats(setup: bool = False) -> dict[str, Any]:
+    cards = [{"name": "Intel UHD Graphics (N100)", "vendor": "intel", "ready": True, "integrated": True, "usage": round(_rng.uniform(1, 9), 1),
+              "vram_total": None, "vram_used": None, "freq_mhz": 450, "temp_c": None, "power_w": None}]
+    if True:  # a card that still needs its driver
+        cards.append({"name": "NVIDIA GK208B [GeForce GT 710]", "vendor": "nvidia", "ready": False, "integrated": False, "usage": None,
+                      "vram_total": None, "vram_used": None, "freq_mhz": None, "temp_c": None, "power_w": None})
+    return {"cards": cards}
 
 
 def link() -> dict[str, Any]:
@@ -464,6 +481,16 @@ def ai_settings() -> dict[str, Any]:
         "ollama-cloud": {"label": "Ollama Cloud", "base_url": "https://ollama.com/v1", "needs_key": True, "model": "gpt-oss:20b"},
         "openai": {"label": "OpenAI", "base_url": "https://api.openai.com/v1", "needs_key": True, "model": "gpt-4o-mini"},
         "other": {"label": "Another OpenAI-compatible service", "base_url": "", "needs_key": False, "model": ""}}}
+
+
+def ai_settings_ready() -> dict[str, Any]:
+    """The assistant set up: one service on the home network, turned on."""
+    data = ai_settings()
+    data.update(enabled=True, model="llama3.1", assistant={"connection": "home-ollama"}, search={"enabled": True},
+                connections=[{"id": "home-ollama", "name": "Ollama at home", "provider": "ollama-local",
+                              "base_url": "http://192.168.1.60:11434/v1", "models": ["llama3.1", "qwen2.5"],
+                              "key_set": False, "thinking": {}}])
+    return data
 
 
 def sessions() -> dict[str, Any]:
@@ -535,3 +562,85 @@ def icon_svg(name: str) -> str:
     letter = (name[:1] or "?").upper()
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="{color}"/>'
             f'<text x="32" y="43" font-family="sans-serif" font-size="32" font-weight="700" fill="#fff" text-anchor="middle">{letter}</text></svg>')
+
+
+# ── Setup wizard scenarios (preview_server.py --setup, open setup.html?scenario=...) ──
+# oldpool: two disks still hold storage from an earlier install; two: only two
+# empty disks; fail: creating storage fails with a raw backend error.
+
+SETUP_OLD_POOL_ID = "8d2e6f10-4b7a-4c1e-9a55-0f3b2c7d9e41"
+
+
+def setup_scenario_disks(data: dict[str, Any], scenario: str) -> dict[str, Any]:
+    disks_ = data.get("disks", [])
+    if scenario == "two":
+        data["disks"] = [d for d in disks_ if d["name"] in ("nvme0n1", "sda", "sdb")]
+    elif scenario == "oldpool":
+        old = {"role": "other_pool", "pool_id": SETUP_OLD_POOL_ID, "pool_name": "mainpool", "can_add_to_pool": False,
+               "can_erase": True, "summary": 'Holds the Btrfs pool "mainpool". Import it to keep the data, '
+                                            'or erase the disk to reuse it.'}
+        data["disks"] = [dict(d, usage=dict(old)) if d["name"] in ("sda", "sdb") else d
+                         for d in disks_ if d["name"] in ("nvme0n1", "sda", "sdb", "sdc")]
+    return data
+
+
+def setup_scenario_pools(scenario: str, imported: bool) -> dict[str, Any]:
+    if scenario != "oldpool":
+        return {"success": True, "pools": []}
+    total = 3 * 10**12
+    return {"success": True, "pools": [{
+        "id": SETUP_OLD_POOL_ID, "name": "mainpool", "uuid": SETUP_OLD_POOL_ID, "raid_level": "raid1",
+        "status": "healthy", "mounted": imported, "mount_point": "/mnt/alvaos/mainpool" if imported else "",
+        "is_managed": imported, "is_system_pool": False, "is_backup_disk": False,
+        "devices": ["/dev/sda", "/dev/sdb"], "total_bytes": total, "used_bytes": int(total * 0.4),
+        "free_bytes": int(total * 0.6),
+    }, _system_pool()]}
+
+
+SETUP_FAIL_ERROR = ("Failed to create mount point: Command failed (1): sudo -n /opt/alvaos/bin/alvaos-priv -- "
+                    "/usr/bin/mkdir -p /mnt/alvaos/main: mkdir: cannot create directory '/mnt/alvaos': Read-only file system")
+
+
+# ── Running tasks in the top bar (GET /api/v1/jobs; preview_server.py --jobs) ──
+# One task runs to the end in about 40 s after the server starts, so the toast
+# and the finished state can be seen too.
+
+JOBS_SINCE = time.time()
+
+
+def jobs(demo: bool) -> dict[str, Any]:
+    if not demo:
+        return {"jobs": []}
+    elapsed = time.time() - JOBS_SINCE
+    started = iso(-timedelta(seconds=elapsed))
+    app_progress = min(100, int(elapsed * 2.5))
+    app = {"id": "job-jellyfin", "kind": "app", "title": "Updating Jellyfin", "link": "apps.html",
+           "started_at": started, "updated_at": iso(), "error": "", "done_text": "Jellyfin is updated."}
+    if app_progress < 100:
+        app.update(state="running", progress=app_progress, finished_at="",
+                   step="Downloading" if app_progress < 60 else "Starting")
+    else:
+        app.update(state="done", progress=100, step="", finished_at=iso(-timedelta(seconds=elapsed - 40)))
+    return {"jobs": [
+        {"id": "job-gpu", "kind": "gpu", "title": "Installing the NVIDIA driver", "state": "running",
+         "progress": None, "step": "Downloading and installing. This takes a few minutes.",
+         "link": "apps.html#graphics", "done_text": "", "error": "", "started_at": iso(-timedelta(minutes=3)),
+         "updated_at": iso(), "finished_at": ""},
+        app,
+        {"id": "job-scrub", "kind": "scrub", "title": "Checking the data on tank", "state": "done", "progress": 100,
+         "step": "", "link": "storage.html", "done_text": "The data check is done. Everything is fine.", "error": "",
+         "started_at": iso(-timedelta(minutes=50)), "updated_at": iso(-timedelta(minutes=12)),
+         "finished_at": iso(-timedelta(minutes=12))},
+        {"id": "job-immich", "kind": "app", "title": "Installing Immich", "state": "failed", "progress": 30,
+         "step": "", "link": "apps.html", "done_text": "",
+         "error": "Failed to create containers. The Apps page has the details.",
+         "started_at": iso(-timedelta(minutes=20)), "updated_at": iso(-timedelta(minutes=19)),
+         "finished_at": iso(-timedelta(minutes=19))},
+    ]}
+
+
+def updating_job() -> dict[str, Any]:
+    """An AlvaOS update that is running and knows no percent."""
+    return {"id": "job-update", "kind": "update", "title": "Updating AlvaOS", "state": "running", "progress": None,
+            "step": "Installing", "link": "updates.html", "done_text": "AlvaOS is up to date.", "error": "",
+            "started_at": iso(-timedelta(minutes=1)), "updated_at": iso(), "finished_at": ""}

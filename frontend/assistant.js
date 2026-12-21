@@ -3,7 +3,17 @@
 // suggests changes, which run only when the person presses "Do it".
 (function () {
     const HISTORY_KEY = 'alvaos_ai_history';
-    const SUGGESTIONS = ['How is my NAS doing?', 'Are my backups working?', 'How full are my disks?', 'Why did something fail?'];
+    const SUGGESTIONS = ['How is my NAS doing?', 'Are my backups working?', 'How full are my disks?'];
+    // The friendly empty state; the rest of the panel is styled in styles.css.
+    const STYLE = `
+        .ai-hello { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 28px 8px 8px; }
+        .ai-hello-icon { width: 52px; height: 52px; border-radius: 16px; display: inline-flex; align-items: center; justify-content: center;
+            background: var(--accent-primary-soft, rgba(59,130,246,.14)); color: var(--accent-primary); }
+        .ai-hello-icon svg { width: 26px; height: 26px; }
+        .ai-hello h3 { margin: 4px 0 0; font-size: 1.15rem; color: var(--text-primary); }
+        .ai-hello p { margin: 0; font-size: 0.92rem; color: var(--text-secondary); }
+        .ai-hello .ai-suggestions { flex-direction: column; align-items: stretch; width: 100%; max-width: 300px; margin-top: 10px; }
+        .ai-hello .ai-chip { justify-content: center; padding: 9px 14px; font-size: 0.92rem; cursor: pointer; }`;
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     let history = [];
     let panel = null;
@@ -21,7 +31,7 @@
     }
 
     // Pages the assistant may link to (ai_assistant.PAGES); other links stay text.
-    const PAGES = ['index.html', 'storage.html', 'files.html', 'apps.html', 'backup.html', 'updates.html', 'system.html', 'vms.html'];
+    const PAGES = ['index.html', 'storage.html', 'users.html', 'files.html', 'apps.html', 'backup.html', 'updates.html', 'system.html', 'vms.html'];
     const pageLink = (_m, label, href) => {
         const [file, anchor = ''] = href.split('#');
         if (!PAGES.includes(file) || !/^[a-z=-]{0,20}$/.test(anchor)) return label;
@@ -63,10 +73,12 @@
     function render() {
         const list = panel.querySelector('.ai-messages');
         if (!history.length) {
+            const bot = window.alvaIcon ? window.alvaIcon('bot', '', 'aria-hidden="true"') : '';
             list.innerHTML = `
-                <div class="ai-welcome">
-                    <p>Ask about this NAS in your own words. The assistant looks at the real state of your disks,
-                    backups, apps and updates. It changes nothing on its own${level === 'ask' ? '; when it suggests something, you decide' : ''}.</p>
+                <div class="ai-welcome ai-hello">
+                    <span class="ai-hello-icon">${bot}</span>
+                    <h3>Hi! What would you like to know?</h3>
+                    <p>${level === 'ask' ? 'I look at your NAS and suggest fixes. You decide.' : 'I look at your NAS and explain. I change nothing.'}</p>
                     <div class="ai-suggestions">${SUGGESTIONS.map((s) => `<button type="button" class="ai-chip">${esc(s)}</button>`).join('')}</div>
                 </div>`;
             list.querySelectorAll('.ai-chip').forEach((b) => b.addEventListener('click', () => ask(b.textContent)));
@@ -216,6 +228,12 @@
         button.innerHTML = window.alvaIcon ? window.alvaIcon('bot', 'notif-bell-icon', 'aria-hidden="true"') : 'AI';
         actions.prepend(button);
 
+        if (!document.getElementById('ai-hello-style')) {
+            const style = document.createElement('style');
+            style.id = 'ai-hello-style';
+            style.textContent = STYLE;
+            document.head.appendChild(style);
+        }
         panel = document.createElement('aside');
         panel.id = 'ai-panel';
         panel.className = 'ai-panel';
@@ -231,7 +249,7 @@
             </div>
             <div class="ai-messages" aria-live="polite"></div>
             <form class="ai-form">
-                <textarea rows="1" placeholder="Ask about your NAS..." aria-label="Your question" maxlength="4000"></textarea>
+                <textarea rows="1" placeholder="Ask anything about your NAS" aria-label="Your question" maxlength="4000"></textarea>
                 <button type="submit" class="btn-primary">Ask</button>
             </form>`;
         document.body.appendChild(panel);

@@ -23,8 +23,8 @@
         }
         window.setStatus(status, 'on', tls.https_only ? 'HTTPS only' : secure ? 'In use' : 'Ready');
         $('tls-desc').innerHTML = secure
-            ? 'This page is encrypted. Devices that trust this NAS open it without a warning.'
-            : `Ready at <a href="${esc(httpsUrl())}">${esc(httpsUrl())}</a>. Trust this NAS once on each device, then use that address.`;
+            ? 'This page is encrypted.'
+            : `Ready at <a href="${esc(httpsUrl())}">${esc(httpsUrl())}</a>.`;
     }
 
     const STEPS = [

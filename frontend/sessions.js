@@ -20,7 +20,7 @@
         return new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     }
 
-    const SHOWN = 6;
+    const SHOWN = 4;
     let showAll = false;
 
     async function load() {
@@ -43,7 +43,7 @@
             return `
                 <div class="session-row">
                     <span class="session-icon">${mobile ? PHONE : SCREEN}</span>
-                    <span class="session-main"><strong>${esc(s.device)}${s.current ? '<span class="session-here">This browser</span>' : ''}</strong><small>${esc(where)}${s.created_at ? ` · signed in ${esc(ago(s.created_at))}` : ''}</small></span>
+                    <span class="session-main"><strong>${esc(s.device)}${s.current ? '<span class="session-here">This browser</span>' : ''}</strong><small>${esc(where)}</small></span>
                     ${s.current ? '' : `<button type="button" class="btn-secondary" data-session="${esc(s.id)}">Sign out</button>`}
                 </div>`;
         }).join('') + (sessions.length > SHOWN

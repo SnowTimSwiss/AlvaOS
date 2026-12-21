@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 import requests
+import jobs
 from common import run_sudo_command
 from docker_manager import DockerManager
 
@@ -496,6 +497,46 @@ class AppStore:
             # but maybe keep it for a while so polling can pick up the final state.
             # For now, we keep it in memory until the next install starts.
 
+        self._report_task(app_id, status, progress, message, action)
+
+    # The tasks list in the top bar (jobs.py): the app operation in plain words.
+    TASK_TITLES = {'install': 'Installing {}', 'update': 'Updating {}', 'reconfigure': 'Changing {}',
+                   'gpu': 'Changing {}'}
+    TASK_DONE = {'install': '{} is installed.', 'update': '{} is updated.', 'reconfigure': '{} is changed.',
+                 'gpu': '{} is changed.'}
+    TASK_STEPS = (('pulling', 'Downloading'), ('extracting', 'Unpacking'), ('creating containers', 'Starting'),
+                  ('preparing storage', 'Preparing the folders'), ('docker compose', 'Setting up'),
+                  ('finalizing', 'Finishing'))
+
+    @staticmethod
+    def _task_key(app_id: str, *_args: Any, **_kw: Any) -> str:
+        return f'app:{app_id}'
+
+    def _report_task(self, app_id: str, status: str, progress: int, message: str, action: str) -> None:
+        key = f'app:{app_id}'
+        task = jobs.find(key)
+        if status in ('starting', 'installing', 'updating'):
+            if task is None:
+                name = self._app_name(app_id)
+                task = jobs.start('app', self.TASK_TITLES.get(action, 'Changing {}').format(name), key=key,
+                                  link='apps.html', done_text=self.TASK_DONE.get(action, '{} is ready.').format(name))
+            lower = str(message or '').lower()
+            step = next((text for word, text in self.TASK_STEPS if word in lower), '' if ':' in lower else message)
+            task.update(progress=progress, step=step)
+        elif task is not None and status == 'success':
+            task.finish()
+        elif task is not None and status == 'error':
+            what = str(message or 'It did not finish').split(':')[0].rstrip('. ')
+            task.finish(error=f'{what}. The Apps page has the details.')
+
+    def _app_name(self, app_id: str) -> str:
+        try:
+            details, _error = self.get_app_details(app_id)
+            name = str((details or {}).get('name') or '').strip()
+        except Exception:  # noqa: BLE001 - the id will do
+            name = ''
+        return name or app_id
+
     def get_available_apps(self) -> tuple[list[dict] | None, str | None]:
         """Get list of available apps from catalog"""
         catalog, error = self._load_catalog()
@@ -914,7 +955,7 @@ class AppStore:
 
             import threading
             thread = threading.Thread(
-                target=self._install_app_worker,
+                target=jobs.guarded(self._task_key, self._install_app_worker),
                 args=(app_id, pool_path, parent_subvolume, port_mappings, volume_mappings, environment_vars)
             )
             thread.daemon = True
@@ -982,7 +1023,7 @@ class AppStore:
 
             import threading
             thread = threading.Thread(
-                target=self._install_compose_app_worker,
+                target=jobs.guarded(self._task_key, self._install_compose_app_worker),
                 args=(
                     resolved_app_id,
                     display_name,
@@ -1241,7 +1282,7 @@ class AppStore:
 
         import threading
         thread = threading.Thread(
-            target=self._update_app_worker,
+            target=jobs.guarded(self._task_key, self._update_app_worker),
             args=(app_id, storage_path, port_mappings, volume_mappings, environment_vars)
         )
         thread.daemon = True
@@ -1332,7 +1373,7 @@ class AppStore:
 
         import threading
         thread = threading.Thread(
-            target=self._update_app_worker,
+            target=jobs.guarded(self._task_key, self._update_app_worker),
             args=(app_id, storage_path, new_ports, new_folders, environment_vars),
             kwargs={'action': 'reconfigure', 'pull': False},
         )
@@ -1387,7 +1428,7 @@ class AppStore:
 
         import threading
         thread = threading.Thread(
-            target=self._update_app_worker,
+            target=jobs.guarded(self._task_key, self._update_app_worker),
             args=(app_id, storage_path, ports, folders, environment_vars),
             kwargs={'action': 'gpu', 'pull': False, 'gpu': bool(on), 'gpu_card': card if on else None},   # compose fetches a missing image itself
         )

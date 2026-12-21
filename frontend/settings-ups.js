@@ -50,11 +50,11 @@
             action.innerHTML = '<button type="button" class="btn-secondary" id="nut-change">Change</button>';
             $('nut-change').onclick = changeDialog;
         } else if (detected.length) {
-            desc.textContent = `${detected[0].name} is connected. Set it up, and the NAS shuts down cleanly in a power cut.`;
+            desc.textContent = `${detected[0].name} is connected.`;
             action.innerHTML = '<button type="button" class="btn-primary" id="nut-setup">Set up UPS</button>';
             $('nut-setup').onclick = setUpDialog;
         } else {
-            desc.textContent = 'Connect a UPS with its USB cable. AlvaOS then shuts down cleanly in a power cut and starts again when the power is back.';
+            desc.textContent = 'Plug in a UPS by USB to shut down safely in a power cut.';
             value.innerHTML = '<span class="set-status" data-tone="off"><span class="set-status-dot" aria-hidden="true"></span><span class="set-status-text">No UPS found</span></span>';
             action.innerHTML = '<button type="button" class="btn-secondary" id="nut-look">Look again</button>';
             $('nut-look').onclick = load;

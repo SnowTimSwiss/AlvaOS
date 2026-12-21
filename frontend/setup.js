@@ -20,9 +20,9 @@
     const POOL_NAME = 'main';
     const KIND_LABEL = { hdd: 'Hard disk', ssd: 'SSD', usb: 'USB disk' };
     const RAID_TEXT = {
-        raid1: ['Mirrored', 'One disk can fail without losing anything.'],
-        raid1c3: ['Three copies', 'Two disks can fail at the same time without losing anything.'],
-        single: ['All space, no copy', 'If a disk fails, the files on it are lost.'],
+        raid1: ['Safe: a copy on two disks'],
+        raid1c3: ['Extra safe: three copies'],
+        single: ['More space: no copy'],
     };
 
     const $ = (id) => document.getElementById(id);
@@ -52,9 +52,25 @@
         return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
-    function showError(message) {
-        $('error').textContent = message || '';
-        if (message) $('error').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // One calm sentence; whatever the backend said goes behind "Show details".
+    function showError(message, details) {
+        const box = $('error');
+        box.innerHTML = '';
+        if (!message) return;
+        let text = message;
+        let raw = details || '';
+        if (!raw && looksTechnical(message)) {
+            text = 'That did not work. Try again in a moment.';
+            raw = message;
+        }
+        box.innerHTML = `<p>${esc(text)}</p>${raw ? `<details><summary>Show details</summary><pre>${esc(raw)}</pre></details>` : ''}`;
+        box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
+    // Command lines, paths and stack traces are for the details, not the sentence.
+    function looksTechnical(message) {
+        return /sudo|command failed|\/usr\/|\/bin\/|\/dev\/|\/mnt\/|errno|traceback|exception|stderr|exit (code|status)/i.test(message)
+            || String(message).length > 160;
     }
 
     async function api(path, { method = 'GET', json } = {}) {
@@ -158,9 +174,6 @@
         $('btn-next').classList.toggle('btn-danger', danger);
         $('btn-back').hidden = !back;
         $('btn-skip').hidden = !skip;
-        // For people who know their way around: once the password is set, the
-        // rest of the guided setup can be left for the dashboard.
-        $('btn-exit').hidden = !(state.accountDone && current() !== 'done');
     }
 
     function render() {
@@ -192,13 +205,13 @@
         const original = button.textContent;
         button.disabled = true;
         button.textContent = label;
-        ['btn-skip', 'btn-exit', 'btn-back'].forEach((id) => { $(id).disabled = true; });
+        ['btn-skip', 'btn-back'].forEach((id) => { $(id).disabled = true; });
         try {
             return await task();
         } finally {
             button.disabled = false;
             button.textContent = original;
-            ['btn-skip', 'btn-exit', 'btn-back'].forEach((id) => { $(id).disabled = false; });
+            ['btn-skip', 'btn-back'].forEach((id) => { $(id).disabled = false; });
         }
     }
 
@@ -208,6 +221,17 @@
         return String(raw || '').toLowerCase().replace(/[\s_.]+/g, '-').replace(/[^a-z0-9-]/g, '');
     }
 
+    // A rough guess, shown as three bars and one word. Length matters most.
+    function passwordStrength(pw) {
+        const weak = ['password', '12345678', '123456789', 'qwertyui', 'alvaos12', 'admin123'];
+        if (pw.length < 8) return { ok: false, level: 0, word: `${8 - pw.length} more character${8 - pw.length === 1 ? '' : 's'}` };
+        if (weak.includes(pw.toLowerCase()) || /^(.)\1+$/.test(pw)) return { ok: false, level: 1, word: 'Too easy to guess' };
+        const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(pw)).length;
+        if (pw.length >= 14 || (pw.length >= 11 && kinds >= 3)) return { ok: true, level: 3, word: 'Strong' };
+        if (pw.length >= 10 || kinds >= 3) return { ok: true, level: 2, word: 'Good' };
+        return { ok: true, level: 1, word: 'Okay' };
+    }
+
     function validateAccount() {
         const name = cleanName($('nas-name').value);
         const pw = $('password').value;
@@ -215,21 +239,23 @@
 
         const nameOk = NAME_RE.test(name);
         $('nas-name-hint').className = !name || nameOk ? '' : 'bad';
-        if (name && !nameOk) $('nas-name-hint').textContent = 'Use letters, numbers and "-", and do not start or end with "-".';
-        else $('nas-name-hint').innerHTML = `Letters, numbers and "-". Your computers will find it as <span id="nas-name-preview">${esc(name || '…')}</span>.`;
+        $('nas-name-hint').textContent = name && !nameOk
+            ? 'Use letters, numbers and "-", not at the start or end.'
+            : `Your computers see it as ${name || '…'}.`;
 
-        const weak = ['password', '12345678', '123456789', 'qwertyui', 'alvaos12', 'admin123'];
-        const pwOk = pw.length >= 8 && !weak.includes(pw.toLowerCase());
+        const strength = passwordStrength(pw);
         const hint = $('password-hint');
-        if (!pw) { hint.className = ''; hint.textContent = 'You sign in to AlvaOS with this. At least 8 characters; a short sentence is easy to remember and hard to guess.'; }
-        else if (!pwOk) { hint.className = 'bad'; hint.textContent = pw.length < 8 ? `${8 - pw.length} more character${8 - pw.length === 1 ? '' : 's'}.` : 'This password is too easy to guess.'; }
-        else { hint.className = 'good'; hint.textContent = `${pw.length >= 14 ? 'Strong password.' : 'Good. Longer is even better.'} Keep it somewhere safe: it cannot be reset from the sign-in page.`; }
+        const meter = $('password-meter');
+        meter.hidden = !pw;
+        meter.dataset.level = String(strength.level);
+        if (!pw) { hint.className = ''; hint.textContent = 'At least 8 characters.'; }
+        else { hint.className = strength.ok ? '' : 'bad'; hint.textContent = strength.word; }
 
         const match = pw && confirm && pw === confirm;
-        $('confirm-hint').className = confirm ? (match ? 'good' : 'bad') : '';
-        $('confirm-hint').textContent = confirm ? (match ? 'Matches.' : 'The two passwords are not the same yet.') : '';
+        $('confirm-hint').className = confirm && !match ? 'bad' : '';
+        $('confirm-hint').textContent = confirm && !match && confirm.length >= pw.length ? 'Not the same yet.' : '';
 
-        $('btn-next').disabled = !(nameOk && pwOk && match);
+        $('btn-next').disabled = !(nameOk && strength.ok && match);
     }
 
     function watchCapsLock(event) {
@@ -282,6 +308,18 @@
     }
 
     // ── Step 2: disks ───────────────────────────────────────────────────────
+    //
+    // One question at a time. Storage from before: keep it or start fresh.
+    // Otherwise: the disks as tiles (the right ones already ticked), and with
+    // two or more, how safe the files should be. Nothing is erased here; disks
+    // with old files on them are erased on "Almost done", after the tick there.
+
+    const DISK_ICON = '<svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg>';
+    const CHECK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
+    function healthy(d) { return ['ok', 'unknown'].includes(diskHealth(d).level); }
+
+    function hasFiles(d) { return !d.usage?.can_add_to_pool && Boolean(d.usage?.can_erase); }
 
     async function enterStorage() {
         // Once storage is set up there is nothing to choose here any more.
@@ -292,6 +330,9 @@
         setButtons({ next: 'Continue', nextEnabled: false, skip: true });
         const body = $('storage-body');
         body.innerHTML = '';
+        $('storage-title').textContent = 'Your disks';
+        $('storage-lead').textContent = 'Pick the disks for your files.';
+        $('storage-lead').hidden = false;
         $('storage-busy').textContent = 'Looking for disks…';
         $('storage-busy').hidden = false;
         let disks = [];
@@ -311,149 +352,104 @@
         const managed = pools.find((p) => p.is_managed && !p.is_system_pool && p.mount_point);
         if (managed) {
             state.plan = { mode: 'existing', pool: { id: managed.id, name: managed.name, mount_point: managed.mount_point } };
-            body.innerHTML = `<div class="note">Storage is already set up: <strong>${esc(managed.name)}</strong>. Nothing is changed on its disks.</div>`;
+            $('storage-lead').hidden = true;
+            body.innerHTML = `<div class="note">Storage is ready: <strong>${esc(managed.name)}</strong>. Nothing on it is changed.</div>`;
             setButtons({ next: 'Continue' });
             return;
         }
 
+        // Old AlvaOS (or other Btrfs) storage on the disks: offer to keep it.
         const old = new Map();
         disks.filter((d) => d.usage?.role === 'other_pool' && d.usage.pool_id).forEach((d) => {
-            const entry = old.get(d.usage.pool_id) || { name: d.usage.pool_name || 'storage', disks: 0 };
+            const entry = old.get(d.usage.pool_id) || { name: d.usage.pool_name || 'storage', disks: 0, bytes: 0 };
             entry.disks += 1;
+            entry.bytes += Number(d.size_bytes) || 0;
             old.set(d.usage.pool_id, entry);
         });
-        const empty = disks.filter((d) => d.usage?.can_add_to_pool);
-        // Disks with something on them from before (another system, an old pool):
-        // they can be erased here, after typing ERASE.
-        const dirty = disks.filter((d) => d.usage?.can_erase);
-        const previous = state.plan && state.plan.mode === 'new' ? new Set(state.plan.devices.map((x) => x.path)) : null;
+        old.forEach((entry, id) => {
+            // Usable size when the backend knows it; added-up disk sizes only for one disk.
+            const known = pools.find((p) => p.id === id);
+            entry.size = known && Number(known.total_bytes) ? Number(known.total_bytes) : (entry.disks === 1 ? entry.bytes : 0);
+        });
+        state.candidates = disks.filter((d) => d.usage?.can_add_to_pool || d.usage?.can_erase);
 
-        const dirtyHtml = !dirty.length ? '' : `<div class="field"><span class="label">${empty.length || old.size ? 'Disks with old data' : 'These disks still have data on them'}</span>
-                <small class="erase-hint">AlvaOS only uses a disk with something on it after you erase it.</small>
-                <div class="choice-list">${dirty.map((d) => {
-                    const health = diskHealth(d);
-                    return `
-                    <div class="choice erase-row" data-disk="${esc(d.name)}" title="${esc(d.path)}">
-                        <span><strong>${esc(diskModel(d))}</strong><small>${esc(diskLine(d))}${health.level !== 'unknown' ? ` · <span class="health ${health.level}">${health.label}</span>` : ''}</small><small>${esc(d.usage.summary || 'Has files on it')}</small></span>
-                        <span class="meta size">${formatBytes(d.size_bytes)}</span>
-                        <button type="button" class="btn-secondary erase-btn">Erase…</button>
-                    </div>`;
-                }).join('')}</div></div>`;
-
-        let html = '';
-        if (old.size) {
-            html += `<div class="field"><span class="label">Found storage from before</span><div class="choice-list">${
-                Array.from(old.entries()).map(([id, info], i) => `
-                    <label class="choice">
-                        <input type="radio" name="storage-mode" value="import:${esc(id)}" data-name="${esc(info.name)}"${(state.plan?.mode === 'import' ? state.plan.importId === id : i === 0) ? ' checked' : ''}>
-                        <span><strong>Keep your files from before</strong><small>"${esc(info.name)}" on ${info.disks === 1 ? 'one disk' : `${info.disks} disks`}. Everything on it stays as it is.</small></span>
-                        <span></span>
-                    </label>`).join('')}
-                ${empty.length ? `<label class="choice"><input type="radio" name="storage-mode" value="new"${state.plan?.mode === 'new' ? ' checked' : ''}><span><strong>Set up new storage instead</strong><small>On the empty disks below.</small></span><span></span></label>` : ''}
-            </div></div>`;
-        }
-
-        if (empty.length) {
-            // Like with like: hard disks and SSDs in one pool make the whole pool as
-            // slow as the hard disks and waste the SSD. Start with the kind that has
-            // the most space on healthy disks; the others stay free (for apps, or a
-            // pool of their own). A disk that reports problems is never ticked for you.
-            const healthy = empty.filter((d) => ['ok', 'unknown'].includes(diskHealth(d).level));
-            const room = {};
-            healthy.forEach((d) => { room[diskKind(d)] = (room[diskKind(d)] || 0) + (Number(d.size_bytes) || 0); });
-            const mainKind = Object.keys(room).sort((a, b) => room[b] - room[a])[0];
-            const kinds = new Set(empty.map(diskKind));
-            const anyBad = empty.some((d) => !['ok', 'unknown'].includes(diskHealth(d).level));
-            html += `<div class="field" id="new-storage"><span class="label">${empty.length === 1 ? 'This disk will be used' : 'Disks to use'}</span><div class="choice-list">${
-                empty.map((d) => {
-                    const health = diskHealth(d);
-                    const pick = previous ? previous.has(d.path) : (diskKind(d) === mainKind && ['ok', 'unknown'].includes(health.level));
-                    return `
-                    <label class="choice" title="${esc(d.path)}">
-                        <input type="checkbox" class="disk-pick" value="${esc(d.path)}" data-bytes="${Number(d.size_bytes) || 0}"${pick ? ' checked' : ''}>
-                        <span><strong>${esc(diskModel(d))}</strong><small>${esc(diskLine(d))} · <span class="health ${health.level}">${health.label}</span></small>${
-                            health.text ? `<small class="health-text">${esc(health.text)} Use it only for files you also have somewhere else.</small>` : ''}</span>
-                        <span class="meta size">${formatBytes(d.size_bytes)}</span>
-                    </label>`;
-                }).join('')}</div>${
-                    kinds.size > 1 ? '<small class="pick-hint">Only disks of one kind are ticked: hard disks and SSDs together are only as fast as the slowest disk. The others stay free for later.</small>' : ''}${
-                    anyBad ? '<small class="pick-hint">A disk that reports problems is not ticked.</small>' : ''}</div>
-${dirtyHtml}
-                <div class="field" id="protection-field"></div>
-                <div class="note quiet" id="erase-note"></div>`;
-        } else if (!old.size && !dirty.length) {
-            html += `<div class="empty-state">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg>
-                <strong>No free disk found</strong>
-                <p>Connect a disk and press Look again. AlvaOS never uses the disk it runs from.</p>
-            </div>`;
-        }
-        if (!empty.length) html += dirtyHtml;
-        body.innerHTML = html;
-        body.querySelectorAll('.erase-btn').forEach((btn) => btn.addEventListener('click', () => askErase(btn)));
-
-        body.querySelectorAll('input[name="storage-mode"], .disk-pick').forEach((input) => input.addEventListener('change', updateStorageChoice));
-        if (!empty.length && !old.size) {
+        if (!state.candidates.length) {
             state.plan = null;
+            $('storage-lead').hidden = true;
+            body.innerHTML = `<div class="empty-state">
+                ${DISK_ICON}
+                <strong>No free disk found</strong>
+                <p>Connect a disk, then press Look again.</p>
+            </div>`;
             setButtons({ next: 'Look again', skip: true });
             return;
         }
+
+        let html = '';
+        if (old.size) {
+            $('storage-title').textContent = 'We found your files from before';
+            $('storage-lead').hidden = true;
+            const keepChecked = (id, i) => (state.plan?.mode === 'import' ? state.plan.importId === id : (state.plan?.mode !== 'new' && i === 0));
+            html += `<div class="big-choices stack">${Array.from(old.entries()).map(([id, info], i) => `
+                <label class="big-choice">
+                    <input type="radio" name="storage-mode" value="import:${esc(id)}" data-name="${esc(info.name)}"${keepChecked(id, i) ? ' checked' : ''}>
+                    <span><strong>Keep my files from before</strong><small>${esc(info.name)}${info.size ? ` · ${formatBytes(info.size)}` : ''}</small></span>
+                </label>`).join('')}
+                <label class="big-choice">
+                    <input type="radio" name="storage-mode" value="new"${state.plan?.mode === 'new' ? ' checked' : ''}>
+                    <span><strong>Start fresh</strong><small>Erases the disks</small></span>
+                </label>
+            </div>
+            <div id="fresh-block" hidden></div>`;
+        } else {
+            html += '<div id="fresh-block"></div>';
+        }
+        body.innerHTML = html;
+        body.querySelectorAll('input[name="storage-mode"]').forEach((input) => input.addEventListener('change', updateStorageChoice));
+        renderDiskPicker(old);
         updateStorageChoice();
     }
 
-    // Erasing a disk with files on it is the one thing here that cannot be
-    // undone, so it asks like Backup does: name the disk and type ERASE.
-    function askErase(btn) {
-        const row = btn.closest('.erase-row');
-        if (row.querySelector('.erase-confirm')) return;
-        const disk = state.disks.find((d) => d.name === row.dataset.disk) || {};
-        btn.hidden = true;
-        const label = [diskModel(disk), serialTail(disk), formatBytes(disk.size_bytes)].filter(Boolean).join(', ');
-        row.insertAdjacentHTML('beforeend', `
-            <div class="erase-confirm">
-                <p>Everything on <strong>${esc(label)}</strong> is erased for good${disk.usage?.summary ? `: ${esc(disk.usage.summary)}` : ''}. It cannot be brought back.</p>
-                <label for="erase-type-${esc(row.dataset.disk)}">Type ERASE to confirm</label>
-                <input type="text" id="erase-type-${esc(row.dataset.disk)}" class="erase-type" autocomplete="off" spellcheck="false" autocapitalize="characters">
-                <div class="erase-actions">
-                    <button type="button" class="btn-quiet erase-cancel">Cancel</button>
-                    <button type="button" class="btn-primary btn-danger erase-go" disabled>Erase disk</button>
-                </div>
-            </div>`);
-        const input = row.querySelector('.erase-type');
-        const goBtn = row.querySelector('.erase-go');
-        input.addEventListener('input', () => { goBtn.disabled = input.value.trim().toUpperCase() !== 'ERASE'; });
-        input.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter') {
-                event.preventDefault();
-                event.stopPropagation();
-                if (!goBtn.disabled) goBtn.click();
-            }
-        });
-        row.querySelector('.erase-cancel').addEventListener('click', () => {
-            row.querySelector('.erase-confirm').remove();
-            btn.hidden = false;
-            btn.focus();
-        });
-        goBtn.addEventListener('click', async () => {
-            goBtn.disabled = true;
-            input.disabled = true;
-            goBtn.textContent = 'Erasing…';
-            try {
-                await api(`/storage/disks/${encodeURIComponent(row.dataset.disk)}/wipe`, { method: 'POST', json: {} });
-                enterStorage();
-            } catch (e) {
-                showError(e.message);
-                goBtn.textContent = 'Erase disk';
-                input.disabled = false;
-                goBtn.disabled = false;
-            }
-        });
-        input.focus();
+    function renderDiskPicker(old) {
+        const block = $('fresh-block');
+        const candidates = state.candidates;
+        const previous = state.plan && state.plan.mode === 'new' ? new Set(state.plan.devices.map((x) => x.path)) : null;
+        // Ticked for you: healthy empty disks, plus the disks of storage from before
+        // (only shown once "Start fresh" is chosen). Like with like: hard disks and
+        // SSDs together are as slow as the hard disks, so start with the kind that
+        // has the most room. Disks with files from elsewhere or problems are never ticked for you.
+        const preferred = candidates.filter((d) => healthy(d) && (d.usage?.can_add_to_pool || (old.size && d.usage?.role === 'other_pool')));
+        const room = {};
+        preferred.forEach((d) => { room[diskKind(d)] = (room[diskKind(d)] || 0) + (Number(d.size_bytes) || 0); });
+        const mainKind = Object.keys(room).sort((a, b) => room[b] - room[a])[0];
+        const tiles = candidates.map((d) => {
+            const health = diskHealth(d);
+            const pick = previous ? previous.has(d.path) : (preferred.includes(d) && diskKind(d) === mainKind);
+            let stateText = '';
+            if (health.level === 'bad') stateText = '<span class="health bad">Failing</span>';
+            else if (health.level === 'warn') stateText = '<span class="health warn">Reports problems</span>';
+            else if (d.usage?.role === 'other_pool') stateText = `<span>Has ${esc(d.usage.pool_name || 'old files')}</span>`;
+            else if (hasFiles(d)) stateText = '<span>Has old files</span>';
+            else if (health.level === 'ok') stateText = '<span class="health ok">Healthy</span>';
+            const tip = [diskModel(d), serialTail(d), health.text, hasFiles(d) ? d.usage.summary : ''].filter(Boolean).join(' · ');
+            return `
+                <label class="disk-tile" title="${esc(tip)}">
+                    <input type="checkbox" class="disk-pick" value="${esc(d.path)}" data-bytes="${Number(d.size_bytes) || 0}"${pick ? ' checked' : ''}>
+                    <span class="tile-check">${CHECK_ICON}</span>
+                    ${DISK_ICON}
+                    <span class="tile-size">${formatBytes(d.size_bytes)}</span>
+                    <span class="tile-model">${esc(diskModel(d))}</span>
+                    ${stateText ? `<span class="tile-state">${stateText}</span>` : ''}
+                </label>`;
+        }).join('');
+        block.innerHTML = `<div class="disk-tiles">${tiles}</div><div id="protection-field"></div>`;
+        block.querySelectorAll('.disk-pick').forEach((input) => input.addEventListener('change', updateStorageChoice));
     }
 
     function storageMode() {
         const checked = document.querySelector('input[name="storage-mode"]:checked');
-        return checked ? checked.value : 'new';
+        if (checked) return checked.value;
+        return document.querySelector('input[name="storage-mode"]') ? '' : 'new';
     }
 
     // Btrfs with c copies: limited by the total over c, and by what is left once
@@ -467,22 +463,22 @@ ${dirtyHtml}
 
     function updateStorageChoice() {
         const mode = storageMode();
-        const newBlock = $('new-storage');
+        const fresh = $('fresh-block');
+        if (!fresh) return;
         if (mode.startsWith('import:')) {
-            if (newBlock) {
-                newBlock.hidden = true;
-                $('protection-field').hidden = true;
-                $('erase-note').hidden = true;
-            }
+            fresh.hidden = true;
             const radio = document.querySelector('input[name="storage-mode"]:checked');
             state.plan = { mode: 'import', importId: mode.slice(7), importName: radio?.dataset.name || 'storage' };
             setButtons({ next: 'Continue', skip: true });
             return;
         }
-        if (!newBlock) return;
-        newBlock.hidden = false;
-        $('protection-field').hidden = false;
-        $('erase-note').hidden = false;
+        if (!mode) {
+            fresh.hidden = true;
+            state.plan = null;
+            setButtons({ next: 'Continue', nextEnabled: false, skip: true });
+            return;
+        }
+        fresh.hidden = false;
 
         const picks = Array.from(document.querySelectorAll('.disk-pick:checked'));
         const sizes = picks.map((p) => Number(p.dataset.bytes) || 0);
@@ -493,26 +489,24 @@ ${dirtyHtml}
         if (picks.length >= 2) {
             raid = previous || 'raid1';
             if (raid === 'raid1c3' && picks.length < 3) raid = 'raid1';
-            const usable = (copies) => `${formatBytes(usableBytes(sizes, copies))} usable`;
-            const option = (value, title, text, meta) => `<label class="choice"><input type="radio" name="protection" value="${value}"${raid === value ? ' checked' : ''}><span><strong>${title}</strong><small>${text}</small></span><span class="meta">${meta}</span></label>`;
-            field.innerHTML = `<span class="label">How safe should your files be?</span><div class="choice-list">
-                ${option('raid1', 'Mirrored', 'Recommended. Every file is on two disks, so one disk can fail without losing anything.', usable(2))}
-                ${picks.length >= 3 ? option('raid1c3', 'Three copies', 'Every file is on three disks, so two disks can fail at the same time.', usable(3)) : ''}
-                ${option('single', 'Use all space', 'No copy: if one disk fails, the files on it are lost.', usable(1))}
-            </div><small class="choice-hint">Need something else? Skip this step and set up storage yourself in Storage.</small>`;
+            const option = (value, title, text, copies, tag) => `<label class="big-choice"><input type="radio" name="protection" value="${value}"${raid === value ? ' checked' : ''}><span><strong>${title}${tag ? `<span class="tag">${tag}</span>` : ''}</strong><small>${text}</small></span><span class="meta">${formatBytes(usableBytes(sizes, copies))}</span></label>`;
+            field.innerHTML = `<span class="label">How safe should your files be?</span><div class="big-choices stack">
+                ${option('raid1', 'Safe', 'A copy on two disks. One disk may fail.', 2, 'Recommended')}
+                ${picks.length >= 3 ? option('raid1c3', 'Extra safe', 'Three copies. Two disks may fail.', 3) : ''}
+                ${option('single', 'More space', 'No copy. A failing disk loses files.', 1)}
+            </div>`;
             field.querySelectorAll('input').forEach((i) => i.addEventListener('change', updateStorageChoice));
-        } else if (picks.length === 1) {
-            field.innerHTML = '<div class="note">One disk keeps one copy of your files. Add a second disk later and AlvaOS can mirror it.</div>';
         } else {
             field.innerHTML = '';
         }
-        $('erase-note').textContent = picks.length
-            ? 'Nothing is erased yet. You check everything on the last screen first.'
-            : 'Tick at least one disk, or skip this step.';
 
         const devices = picks.map((p) => {
             const disk = state.disks.find((d) => d.path === p.value) || { path: p.value };
-            return { path: p.value, model: diskModel(disk), serial: serialTail(disk), kind: diskKind(disk), bytes: Number(disk.size_bytes) || 0, health: diskHealth(disk) };
+            return {
+                path: p.value, name: disk.name, model: diskModel(disk), serial: serialTail(disk), kind: diskKind(disk),
+                bytes: Number(disk.size_bytes) || 0, health: diskHealth(disk),
+                hasFiles: hasFiles(disk), filesText: hasFiles(disk) ? (disk.usage.role === 'other_pool' ? `Has ${disk.usage.pool_name || 'old files'}` : 'Has old files') : '',
+            };
         });
         state.plan = picks.length ? { mode: 'new', devices, raid, usable: usableBytes(sizes, { raid1: 2, raid1c3: 3 }[raid] || 1) } : null;
         setButtons({ next: 'Continue', nextEnabled: picks.length > 0, skip: true });
@@ -537,34 +531,48 @@ ${dirtyHtml}
             go('review');
             return;
         }
-        // Back to the disks only while nothing has been done to them.
-        setButtons({ next: 'Continue', back: !state.pool, skip: true });
         validateShare();
     }
 
+    function shareWanted() {
+        const checked = document.querySelector('input[name="share-want"]:checked');
+        return checked ? checked.value : '';
+    }
+
     function validateShare() {
+        const want = shareWanted();
+        $('share-body').hidden = want !== 'yes';
+        // Back to the disks only while nothing has been done to them.
+        const back = !state.pool;
+        if (want !== 'yes') {
+            setButtons({ next: 'Continue', nextEnabled: want === 'no', back });
+            return;
+        }
         const access = document.querySelector('input[name="share-access"]:checked').value;
         $('person-fields').hidden = access !== 'person';
         $('person-password-field').hidden = $('person-same-password').checked;
-        const shareOk = SHARE_RE.test($('share-name').value.trim());
+        const shareName = $('share-name').value.trim();
+        const shareOk = SHARE_RE.test(shareName);
         $('share-name-hint').className = shareOk ? '' : 'bad';
+        $('share-name-hint').textContent = shareOk || !shareName ? '' : 'Letters, numbers, - and _ only, no spaces.';
         let ok = shareOk;
         if (access === 'person') {
             const user = $('person-name').value.trim().toLowerCase();
             const userOk = USER_RE.test(user) && !RESERVED_USERS.includes(user);
             $('person-name-hint').className = !user || userOk ? '' : 'bad';
             $('person-name-hint').textContent = !user || userOk
-                ? 'Your computer asks for it when it opens the folder. It is also how you sign in to the Hub, for files and photos in the browser and on your phone.'
-                : (RESERVED_USERS.includes(user) ? 'This name is taken by the system. Use your own name, like alex.' : 'Start with a letter; use lowercase letters, numbers, - and _.');
-            $('same-password-hint').textContent = userOk
-                ? `You sign in to the folder as ${user}, with the same password as this page. You can change it later.`
-                : 'One password to remember. You can change it later.';
+                ? 'Your computer asks for it when it opens the folder.'
+                : (RESERVED_USERS.includes(user) ? 'This name is taken. Use your own name, like alex.' : 'Start with a letter; use lowercase letters, numbers, - and _.');
             ok = ok && userOk && (state.personCreated === user || $('person-same-password').checked || $('person-password').value.length >= 8);
         }
-        $('btn-next').disabled = !ok;
+        setButtons({ next: 'Continue', nextEnabled: ok, back });
     }
 
     function collectShare() {
+        if (shareWanted() !== 'yes') {
+            state.shareChoice = null;
+            return;
+        }
         const guest = document.querySelector('input[name="share-access"]:checked').value === 'everyone';
         const samePassword = $('person-same-password').checked;
         state.shareChoice = {
@@ -588,52 +596,52 @@ ${dirtyHtml}
         const choice = state.shareChoice;
         const parts = [];
         const change = (step, label) => `<button type="button" class="linklike" data-change="${step}">${label}</button>`;
+        const group = (title, action, inner) => `<div class="review-group"><div class="review-head"><h2>${title}</h2>${action}</div>${inner}</div>`;
 
-        parts.push(`<div class="review-group"><div class="review-head"><h2>This NAS</h2></div>
-            <p>${esc(state.hostname || cleanName($('nas-name').value))} <span class="muted">· ${esc((state.timezone || $('tz-select').value || 'UTC').replace(/_/g, ' '))}</span></p></div>`);
+        parts.push(group('This NAS', '', `<p>${esc(state.hostname || cleanName($('nas-name').value))}</p>`));
 
         if (state.pool) {
-            parts.push(`<div class="review-group"><div class="review-head"><h2>Storage</h2></div><p>Ready: ${esc(state.pool.name)}.</p></div>`);
+            parts.push(group('Storage', '', `<p>${esc(state.pool.name)} is ready.</p>`));
         } else if (plan && plan.mode === 'new') {
-            const [title, text] = RAID_TEXT[plan.raid] || RAID_TEXT.single;
-            const safe = plan.raid !== 'single';
-            parts.push(`<div class="review-group"><div class="review-head"><h2>Storage</h2>${change('storage', 'Change')}</div>
-                <p><strong>${esc(title)}</strong> · ${formatBytes(plan.usable)} usable</p>
-                <p class="${safe ? 'review-safe' : 'review-risk'}">${esc(plan.devices.length === 1 ? 'One disk, no copy: if it fails, the files on it are lost.' : text)}</p>
-                <ul class="review-disks">${plan.devices.map((d) => `<li><span>${esc(d.model)}</span><small>${esc([d.serial, formatBytes(d.bytes), 'will be erased'].filter(Boolean).join(' · '))}</small></li>`).join('')}</ul></div>`);
+            const [title] = RAID_TEXT[plan.raid] || RAID_TEXT.single;
+            parts.push(group('Storage', change('storage', 'Change'), `
+                <p><strong>${formatBytes(plan.usable)}</strong> · ${esc(plan.devices.length === 1 ? 'One disk' : title)}</p>
+                ${plan.devices.length === 1 ? '<p class="review-risk">No copy: if the disk fails, its files are lost.</p>' : ''}
+                <ul class="review-disks">${plan.devices.map((d) => `<li><span>${esc(d.model)} · ${formatBytes(d.bytes)}</span>${
+                    d.hasFiles ? `<small class="review-risk">${esc(d.filesText)}. They will be erased.</small>` : ''}</li>`).join('')}</ul>`));
         } else if (plan && plan.mode === 'import') {
-            parts.push(`<div class="review-group"><div class="review-head"><h2>Storage</h2>${change('storage', 'Change')}</div>
-                <p>Keep your files from before: <strong>${esc(plan.importName)}</strong>.</p><p class="muted">Nothing on these disks is erased.</p></div>`);
+            parts.push(group('Storage', change('storage', 'Change'), `<p>Keep <strong>${esc(plan.importName)}</strong> with your files from before.</p>`));
         } else if (plan && plan.mode === 'existing') {
-            parts.push(`<div class="review-group"><div class="review-head"><h2>Storage</h2></div><p>Already set up: <strong>${esc(plan.pool.name)}</strong>. Nothing is changed.</p></div>`);
+            parts.push(group('Storage', '', `<p>${esc(plan.pool.name)} is ready.</p>`));
         }
 
         if (state.share) {
-            parts.push(`<div class="review-group"><div class="review-head"><h2>Shared folder</h2></div><p>Ready: ${esc(state.share.name)}.</p></div>`);
+            parts.push(group('Shared folder', '', `<p>${esc(state.share.name)} is ready.</p>`));
         } else if (choice) {
-            const who = choice.guest
-                ? 'Everyone on your home network, without a password.'
-                : `Only you. You sign in as <strong>${esc(choice.user)}</strong>${choice.samePassword ? ', with the same password as this page' : ', with its own password'}.`;
-            parts.push(`<div class="review-group"><div class="review-head"><h2>Shared folder</h2>${change('share', 'Change')}</div>
-                <p><strong>${esc(choice.name)}</strong></p><p class="muted">${who}</p>
-                <p class="muted">${choice.backup ? 'A restore point every day.' : 'No restore points yet.'}</p></div>`);
+            const who = choice.guest ? 'Everyone at home' : `Just you, as ${esc(choice.user)}`;
+            parts.push(group('Shared folder', change('share', 'Change'), `
+                <p><strong>${esc(choice.name)}</strong> · ${who}</p>
+                ${choice.backup ? '<p class="muted">A restore point every day</p>' : ''}`));
         } else {
-            parts.push(`<div class="review-group"><div class="review-head"><h2>Shared folder</h2>${change('share', 'Add one')}</div><p class="muted">None for now. You can create one later in Storage.</p></div>`);
+            parts.push(group('Shared folder', change('share', 'Add one'), '<p class="muted">Not now</p>'));
         }
         $('review-body').innerHTML = parts.join('');
         $('review-body').querySelectorAll('[data-change]').forEach((b) => b.addEventListener('click', () => go(b.dataset.change)));
 
         const erase = needsErase();
-        $('review-lead').textContent = erase
-            ? 'Check that this is right. Nothing has been erased yet.'
-            : 'Check that this is right, then finish.';
+        $('review-lead').textContent = erase ? 'Check that this is right. Nothing is erased yet.' : 'Check that this is right.';
         $('erase-ack').hidden = !erase;
         $('run-list').hidden = true;
         if (erase) {
             const n = plan.devices.length;
             $('erase-ok-text').textContent = n === 1
-                ? 'I understand that everything on this disk will be erased.'
-                : `I understand that everything on these ${n} disks will be erased.`;
+                ? 'I understand that this disk will be erased.'
+                : `I understand that these ${n} disks will be erased.`;
+            const withFiles = plan.devices.filter((d) => d.hasFiles);
+            $('erase-ok-more').hidden = !withFiles.length;
+            $('erase-ok-more').textContent = withFiles.length === 1
+                ? `The files on ${withFiles[0].model} cannot be brought back.`
+                : 'The files on them cannot be brought back.';
         }
         updateReviewButton();
     }
@@ -655,12 +663,19 @@ ${dirtyHtml}
         list.innerHTML = tasks.map((t) => `<li class="${t.status || ''}"><span class="dot">${t.status === 'done' ? '✓' : (t.status === 'failed' ? '!' : '')}</span><span>${esc(t.label)}</span></li>`).join('');
     }
 
+    // A failed task becomes one calm sentence; the backend's words go to "Show details".
+    function failure(sentence, e) {
+        const error = new Error(sentence);
+        error.details = e && e.message ? e.message : '';
+        return error;
+    }
+
     async function finish() {
         const plan = state.plan;
         const choice = state.shareChoice;
         const tasks = [];
         if (!state.pool && plan) {
-            if (plan.mode === 'new') tasks.push({ label: plan.devices.length === 1 ? 'Erasing the disk and setting up storage' : `Erasing ${plan.devices.length} disks and setting up storage`, run: createPool });
+            if (plan.mode === 'new') tasks.push({ label: plan.devices.length === 1 ? 'Setting up the disk' : `Setting up ${plan.devices.length} disks`, run: createPool });
             if (plan.mode === 'import') tasks.push({ label: `Connecting ${plan.importName}`, run: importPool });
             if (plan.mode === 'existing') state.pool = { ...plan.pool, how: 'existing' };
         }
@@ -687,25 +702,49 @@ ${dirtyHtml}
 
     async function createPool() {
         const plan = state.plan;
-        const devices = plan.devices.map((d) => d.path);
-        const raid = devices.length >= 2 ? plan.raid : 'single';
-        const result = await api('/storage/pools', { method: 'POST', json: { name: POOL_NAME, devices, raid_level: raid } });
-        state.pool = { id: result.pool_id, name: POOL_NAME, mount_point: result.mount_point || `/mnt/alvaos/${POOL_NAME}`, how: 'created', raid, disks: devices.length };
+        state.wiped = state.wiped || new Set();
+        let erasedFiles = false;
+        try {
+            // Disks with files from before are emptied first (the tick on this page
+            // said so); the pool itself only takes empty disks.
+            for (const d of plan.devices.filter((x) => x.hasFiles && !state.wiped.has(x.path))) {
+                await api(`/storage/disks/${encodeURIComponent(d.name || d.path.replace('/dev/', ''))}/wipe`, { method: 'POST', json: {} });
+                state.wiped.add(d.path);
+                erasedFiles = true;
+            }
+            const devices = plan.devices.map((d) => d.path);
+            const raid = devices.length >= 2 ? plan.raid : 'single';
+            const result = await api('/storage/pools', { method: 'POST', json: { name: POOL_NAME, devices, raid_level: raid } });
+            state.pool = { id: result.pool_id, name: POOL_NAME, mount_point: result.mount_point || `/mnt/alvaos/${POOL_NAME}`, how: 'created', raid, disks: devices.length };
+        } catch (e) {
+            let sentence = 'Storage could not be set up.';
+            if (!erasedFiles && !state.wiped.size && e.status && e.status < 500) sentence += ' Nothing was erased.';
+            else if (!plan.devices.some((d) => d.hasFiles)) sentence += ' No files were lost.';
+            throw failure(sentence, e);
+        }
     }
 
     async function importPool() {
         const id = state.plan.importId;
-        await api('/storage/pools/import', { method: 'POST', json: { pool_id: id } });
+        try {
+            await api('/storage/pools/import', { method: 'POST', json: { pool_id: id } });
+        } catch (e) {
+            throw failure('Your storage from before could not be connected. Nothing was erased.', e);
+        }
         const pools = (await api('/storage/pools').catch(() => ({}))).pools || [];
         const pool = pools.find((p) => p.id === id) || pools.find((p) => p.is_managed && !p.is_system_pool);
-        if (!pool) throw new Error('The storage was connected but could not be read yet. Continue in Storage.');
+        if (!pool) throw new Error('Your storage was connected but cannot be read yet. Open Storage on the dashboard in a minute.');
         state.pool = { id: pool.id, name: pool.name, mount_point: pool.mount_point, how: 'imported' };
     }
 
     async function createShare() {
         const c = state.shareChoice;
         if (!c.guest && state.personCreated !== c.user) {
-            await api('/users', { method: 'POST', json: { username: c.user, password: c.password } });
+            try {
+                await api('/users', { method: 'POST', json: { username: c.user, password: c.password } });
+            } catch (e) {
+                throw failure(`The name ${c.user} could not be set up. Try another name, or skip the folder for now.`, e);
+            }
             state.personCreated = c.user;
         }
         await api('/storage/shares', {
@@ -719,7 +758,7 @@ ${dirtyHtml}
                 guest_access: c.guest,
                 smb_permissions: c.guest ? {} : { [c.user]: 'write' },
             },
-        });
+        }).catch((e) => { throw failure('The shared folder could not be created. Your storage is ready; try again.', e); });
         state.share = { name: c.name, guest: c.guest, person: c.user };
     }
 
@@ -746,7 +785,7 @@ ${dirtyHtml}
     }
 
     function addressRow(who, text) {
-        return `<div class="address"><span><span class="who">${esc(who)}</span><code>${esc(text)}</code></span><button type="button" class="btn-secondary copy" data-copy="${esc(text)}">Copy</button></div>`;
+        return `<div class="address"><span>${who ? `<span class="who">${esc(who)}</span>` : ''}<code>${esc(text)}</code></span><button type="button" class="btn-secondary copy" data-copy="${esc(text)}">Copy</button></div>`;
     }
 
     async function enterDone() {
@@ -754,54 +793,46 @@ ${dirtyHtml}
         const host = state.hostname || 'your-nas';
         const items = [];
         items.push(state.nameFailed
-            ? ['warn', 'Password set', `The name could not be changed yet; it is still ${esc(host)}. <a href="/system.html#network">Try again in Settings</a>.`]
-            : ['ok', 'Name and password set', `This NAS is called ${esc(host)}.`]);
+            ? ['warn', 'Password set', `The name is still ${esc(host)}. <a href="/system.html#network">Change it in Settings</a>.`]
+            : ['ok', `Name: ${esc(host)}`, '']);
         if (state.pool) {
-            const how = { created: 'Storage set up', imported: 'Storage from before connected', existing: 'Storage ready' }[state.pool.how];
             const detail = state.pool.how === 'created'
-                ? ({
-                    raid1: `Mirrored on ${state.pool.disks} disks: one can fail without losing files.`,
-                    raid1c3: `Three copies on ${state.pool.disks} disks: two can fail without losing files.`,
-                }[state.pool.raid] || `On ${state.pool.disks === 1 ? 'one disk' : `${state.pool.disks} disks`}, without a copy.`)
-                : `${state.pool.name}. Your files on it are as they were.`;
-            items.push(['ok', how, esc(detail)]);
+                ? ({ raid1: 'With a copy on two disks', raid1c3: 'With three copies' }[state.pool.raid] || 'No copy')
+                : (state.pool.how === 'imported' ? 'Your files from before' : '');
+            items.push(['ok', 'Storage ready', esc(detail)]);
         } else {
-            items.push(['later', 'Storage: later', 'The dashboard reminds you. Open Storage when your disks are connected.']);
+            items.push(['later', 'Storage: later', 'The dashboard reminds you.']);
         }
         if (state.share) {
-            items.push(['ok', `Shared folder ${esc(state.share.name)}`, state.share.guest
-                ? 'Everyone on your home network can open it.'
-                : esc(`Sign in as ${state.share.person}${state.shareChoice?.samePassword ? ' with the same password as this page' : ' with the folder password'}.`)]);
-            if (state.backup) items.push(['ok', 'Daily restore points', 'Kept for a month, then one a week and one a month, back to a year.']);
-            else items.push(['later', 'Restore points: later', 'Turn them on in Backup.']);
+            items.push(['ok', `Shared folder ${esc(state.share.name)}`, state.share.guest ? 'Everyone at home' : esc(`Sign in as ${state.share.person}`)]);
+            items.push(state.backup ? ['ok', 'Daily restore points', ''] : ['later', 'Restore points: later', 'Turn them on in Backup.']);
         } else if (state.pool) {
             items.push(['later', 'Shared folder: later', 'Create one in Storage.']);
         }
         $('done-list').innerHTML = items.map(([kind, title, detail]) => `
-            <li><span class="mark${kind === 'ok' ? '' : ` ${kind}`}">${kind === 'ok' ? '✓' : (kind === 'warn' ? '!' : '–')}</span><span><strong>${title}</strong><small>${detail}</small></span></li>`).join('');
+            <li><span class="mark${kind === 'ok' ? '' : ` ${kind}`}">${kind === 'ok' ? '✓' : (kind === 'warn' ? '!' : '–')}</span><span><strong>${title}</strong>${detail ? `<small>${detail}</small>` : ''}</span></li>`).join('');
 
         const renderAddresses = () => {
-            const web = [addressRow('By name', webAddress(`${host}.local`))];
-            if (state.ip && state.ip !== '127.0.0.1') web.push(addressRow('By address, if the name does not work', webAddress(state.ip)));
-            let html = `<div class="done-block"><span class="label">Open AlvaOS from other devices at home</span>${web.join('')}<small>Bookmark it. This is where you sign in with the admin password.</small></div>`;
+            // The address in this browser works for sure; a name may not resolve everywhere.
+            const here = window.location.hostname;
+            const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(here);
+            const web = local ? (state.ip ? webAddress(state.ip) : webAddress(`${host}.local`)) : window.location.origin;
+            let html = `<div class="done-block"><span class="label">Open AlvaOS on your other devices</span>${addressRow('', web)}</div>`;
             if (state.share) {
                 const share = state.share.name;
-                html += `<div class="done-block"><span class="label">Open ${esc(share)} from your computers</span>
-                    ${addressRow('Windows: File Explorer, address bar', `\\\\${host}\\${share}`)}
-                    ${addressRow('Mac: Finder › Go › Connect to Server', `smb://${host}.local/${share}`)}
-                    <small>Phones: in the Files app, connect to a server and use the Mac address.</small></div>`;
+                html += `<div class="done-block"><span class="label">Open ${esc(share)} on a computer</span>
+                    ${addressRow('Windows', `\\\\${host}\\${share}`)}
+                    ${addressRow('Mac', `smb://${host}.local/${share}`)}</div>`;
             }
             $('done-addresses').innerHTML = html;
             $('done-addresses').querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.dataset.copy, b)));
         };
         renderAddresses();
         if (!state.ip) {
-            const local = window.location.hostname;
-            if (/^\d+\.\d+\.\d+\.\d+$/.test(local) && local !== '127.0.0.1') state.ip = local;
             try {
                 const net = await api('/system/network');
                 if (net && net.ip_address) state.ip = net.ip_address;
-            } catch (_e) { /* the name alone is enough */ }
+            } catch (_e) { /* the address in the browser is enough */ }
             if (current() === 'done') renderAddresses();
         }
     }
@@ -827,6 +858,11 @@ ${dirtyHtml}
             }
             if (step === 'share') {
                 collectShare();
+                // Storage that is already set up and no folder: nothing left to check.
+                if (!state.shareChoice && state.plan && state.plan.mode === 'existing') {
+                    state.pool = { ...state.plan.pool, how: 'existing' };
+                    return go('done');
+                }
                 return go('review');
             }
             if (step === 'review') {
@@ -835,22 +871,19 @@ ${dirtyHtml}
             }
             if (step === 'done') window.location.href = '/';
         } catch (e) {
-            showError(e.message);
+            showError(e.message, e.details);
             if (step === 'account' && e.status === 409) {
                 // Setup was already finished (another browser): go and sign in.
                 window.location.href = '/login.html';
             }
             if (step === 'review') {
                 // Whatever is still to do can be tried again from here.
+                $('review-lead').textContent = 'You can try again.';
                 $('erase-ack').hidden = !needsErase();
                 updateReviewButton();
             }
         }
         return undefined;
-    });
-
-    $('btn-exit').addEventListener('click', () => {
-        window.location.href = '/';
     });
 
     $('btn-back').addEventListener('click', () => {
@@ -865,14 +898,6 @@ ${dirtyHtml}
         if (current() === 'storage') {
             state.plan = null;
             go('done');
-        } else if (current() === 'share') {
-            state.shareChoice = null;
-            if (state.plan && state.plan.mode === 'existing') {
-                state.pool = { ...state.plan.pool, how: 'existing' };
-                go('done');
-            } else {
-                go('review');
-            }
         }
     });
 
@@ -887,10 +912,10 @@ ${dirtyHtml}
         validateAccount();
     });
     ['share-name', 'person-name', 'person-password'].forEach((id) => $(id).addEventListener('input', validateShare));
-    document.querySelectorAll('input[name="share-access"], #person-same-password').forEach((el) => el.addEventListener('change', validateShare));
+    document.querySelectorAll('input[name="share-want"], input[name="share-access"], #person-same-password').forEach((el) => el.addEventListener('change', validateShare));
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' && event.target.tagName === 'INPUT' && event.target.type !== 'checkbox' && event.target.type !== 'radio'
-            && !event.target.classList.contains('erase-type') && !$('btn-next').disabled && !$('btn-next').hidden) {
+            && !$('btn-next').disabled && !$('btn-next').hidden) {
             event.preventDefault();
             $('btn-next').click();
         }

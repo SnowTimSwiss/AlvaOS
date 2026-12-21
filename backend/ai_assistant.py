@@ -1107,14 +1107,14 @@ def calls_in_text(content: Any) -> list[dict[str, Any]]:
 
 # The pages the assistant can point to; links to anything else are not shown.
 PAGES = {
-    'index.html': 'Dashboard', 'storage.html': 'Storage', 'files.html': 'Hub', 'apps.html': 'Apps',
+    'index.html': 'Dashboard', 'storage.html': 'Storage', 'users.html': 'Users', 'files.html': 'Hub', 'apps.html': 'Apps',
     'backup.html': 'Backup', 'updates.html': 'Updates', 'system.html': 'Settings', 'vms.html': 'Virtual machines',
 }
 LINK_PROMPT = (
     ' When the person should do something by hand, link the page like [Backup](backup.html). Pages: '
     'index.html (Dashboard), storage.html#pools, storage.html#disks, storage.html#shares (shared folders), '
-    'storage.html#users (people), files.html (AlvaOS Hub: Files, Photos, Calendar, Chat), apps.html, vms.html (virtual machines), backup.html, updates.html, system.html#network, '
-    'system.html#link (away from home: phones and buddies reaching the NAS from outside), system.html#graphics (graphics cards and drivers), '
+    'users.html (people: add users, what they can open, passwords), files.html (AlvaOS Hub: Files, Photos, Calendar, Chat), apps.html, vms.html (virtual machines), backup.html, updates.html, system.html#network, '
+    'system.html#link (away from home: phones and buddies reaching the NAS from outside), apps.html#graphics (graphics cards and drivers), '
     'system.html#security, system.html#alerts, system.html#power, system.html#assistant, system.html#logs, '
     'system.html#terminal (a command line on the NAS).'
 )

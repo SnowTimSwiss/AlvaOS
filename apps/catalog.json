@@ -63,11 +63,13 @@
       "environment": [
         {
           "key": "NEXTCLOUD_TRUSTED_DOMAINS",
+          "label": "Addresses Nextcloud answers on",
           "default": "localhost 127.0.0.1",
           "description": "Space-separated trusted hostnames or host:port entries"
         },
         {
           "key": "MYSQL_PASSWORD",
+          "label": "Database password",
           "default": "",
           "description": "Database password — change before first use",
           "required": true,
@@ -76,6 +78,7 @@
         },
         {
           "key": "MYSQL_ROOT_PASSWORD",
+          "label": "Database admin password",
           "description": "Database root password",
           "default": "",
           "required": true,
@@ -149,6 +152,7 @@
       "environment": [
         {
           "key": "TZ",
+          "label": "Time zone",
           "default": "UTC",
           "description": "Timezone (e.g. Europe/Berlin, America/New_York)"
         }
@@ -220,6 +224,7 @@
       "environment": [
         {
           "key": "WEBPASSWORD",
+          "label": "Admin password for Pi-hole",
           "default": "",
           "description": "Admin password for the Pi-hole web interface",
           "required": true,
@@ -227,6 +232,7 @@
         },
         {
           "key": "TZ",
+          "label": "Time zone",
           "default": "UTC",
           "description": "Timezone (e.g. Europe/Berlin, America/New_York)"
         }
@@ -276,6 +282,7 @@
       "environment": [
         {
           "key": "WEBSOCKET_ENABLED",
+          "label": "Live updates in open browsers",
           "default": "true",
           "description": "Enable WebSocket notifications"
         }
@@ -364,6 +371,7 @@
       "environment": [
         {
           "key": "DB_PASSWORD",
+          "label": "Database password",
           "default": "",
           "description": "Database password — change before first use",
           "required": true,
@@ -372,11 +380,13 @@
         },
         {
           "key": "TZ",
+          "label": "Time zone",
           "default": "UTC",
           "description": "Timezone (e.g. Europe/Berlin, America/New_York)"
         },
         {
           "key": "POSTGRES_PASSWORD",
+          "label": "Database password (database side)",
           "description": "Database password",
           "default": "",
           "required": true,
@@ -440,6 +450,7 @@
       "environment": [
         {
           "key": "PASS",
+          "label": "Password for Transmission",
           "default": "",
           "description": "Password for the Transmission web interface",
           "required": true,
@@ -482,6 +493,7 @@
       "environment": [
         {
           "key": "TUNNEL_TOKEN",
+          "label": "Cloudflare tunnel token",
           "default": "",
           "description": "Cloudflare tunnel token from Zero Trust dashboard"
         }
@@ -531,6 +543,7 @@
       "environment": [
         {
           "key": "TZ",
+          "label": "Time zone",
           "default": "UTC",
           "description": "Timezone (e.g. Europe/Berlin, America/New_York)"
         }
@@ -593,11 +606,13 @@
       "environment": [
         {
           "key": "OLLAMA_ORIGINS",
+          "label": "Websites allowed to use Ollama",
           "default": "*",
           "description": "Allowed CORS origins for browser-based clients"
         },
         {
           "key": "OLLAMA_KEEP_ALIVE",
+          "label": "Keep a model loaded for",
           "default": "5m",
           "description": "How long models stay loaded in memory"
         }
@@ -660,6 +675,7 @@
       "environment": [
         {
           "key": "JWT_SECRET",
+          "label": "Signing secret",
           "default": "",
           "description": "Secret used to sign login tokens",
           "required": true,
@@ -668,6 +684,7 @@
         },
         {
           "key": "EXAMPLE_ENABLED",
+          "label": "Show the example page",
           "default": "false",
           "description": "Enable the built-in example/test page"
         }
@@ -731,8 +748,9 @@
       "environment": [
         {
           "key": "WG_HOST",
+          "label": "Address of your home from the internet",
           "default": "",
-          "description": "Public hostname or IP clients use to reach this VPN",
+          "description": "A domain name such as myhome.duckdns.org, or your public IP address.",
           "required": true,
           "secret": false
         }
@@ -787,16 +805,19 @@
       "environment": [
         {
           "key": "OLLAMA_BASE_URL",
+          "label": "Address of Ollama",
           "default": "http://host.docker.internal:11434",
           "description": "URL to Ollama API endpoint"
         },
         {
           "key": "WEBUI_URL",
+          "label": "Address of Open WebUI",
           "default": "http://localhost:3000",
           "description": "Public URL used by Open WebUI"
         },
         {
           "key": "WEBUI_SECRET_KEY",
+          "label": "Session secret",
           "default": "",
           "description": "Secret used to sign sessions",
           "required": true,
@@ -864,11 +885,13 @@
       "environment": [
         {
           "key": "PUID",
+          "label": "File owner (user ID)",
           "default": "1000",
           "description": "User ID the files belong to"
         },
         {
           "key": "PGID",
+          "label": "File owner (group ID)",
           "default": "1000",
           "description": "Group ID the files belong to"
         }
@@ -924,6 +947,7 @@
       "environment": [
         {
           "key": "ND_SCANSCHEDULE",
+          "label": "Look for new music every",
           "default": "1h",
           "description": "How often to look for new music (e.g. 1h, 30m)"
         }
@@ -973,6 +997,7 @@
       "environment": [
         {
           "key": "TZ",
+          "label": "Time zone",
           "default": "UTC",
           "description": "Timezone (e.g. Europe/Berlin)"
         }
@@ -1042,6 +1067,7 @@
       "environment": [
         {
           "key": "JWT_SECRET",
+          "label": "Signing secret",
           "default": "",
           "description": "Secret the Hub and the editor sign with",
           "required": true,
@@ -1116,11 +1142,13 @@
       "environment": [
         {
           "key": "TZ",
+          "label": "Time zone",
           "default": "UTC",
           "description": "Timezone (e.g. Europe/Berlin, America/New_York)"
         },
         {
           "key": "PLEX_CLAIM",
+          "label": "Plex claim code",
           "default": "",
           "description": "Claim code from plex.tv/claim (valid 4 minutes), so the server is linked to your Plex account"
         }
@@ -1200,6 +1228,7 @@
       "environment": [
         {
           "key": "TZ",
+          "label": "Time zone",
           "default": "UTC",
           "description": "Timezone (e.g. Europe/Berlin, America/New_York)"
         }

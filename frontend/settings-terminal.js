@@ -1,5 +1,6 @@
 // Settings › Command line: a shell on the NAS in the browser, as the AlvaOS
-// service account, never as root (backend/admin_terminal.py,
+// service account, or as administrator (root) after the admin password (and
+// the 2FA code) is typed again (backend/admin_terminal.py,
 // docs/ADMIN-TERMINAL.md). xterm.js is loaded only when it is opened.
 (function () {
     const $ = (id) => document.getElementById(id);
@@ -35,16 +36,81 @@
         socket.send(JSON.stringify({ resize: { cols: term.cols, rows: term.rows } }));
     }
 
+    let asRoot = false;
+
+    async function ticket(path, body) {
+        const res = await fetch(`${API_BASE}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw Object.assign(new Error(data.error || 'The terminal could not be opened.'), { data });
+        return data;
+    }
+
     async function open() {
+        if (asRoot) { rootDialog(); return; }
         const btn = $('term-open');
         btn.disabled = true;
         try {
             await ready();
-            const res = await fetch(`${API_BASE}/system/terminal`, { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(data.error || 'The terminal could not be opened.');
+            start(await ticket('/system/terminal'));
+        } catch (err) {
+            status(err.message, 'bad');
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    // As administrator: the password (and the code) again, then a root shell.
+    function rootDialog() {
+        const dlg = openDialog({
+            title: 'Terminal as administrator',
+            form: true,
+            bodyClass: 'pw-form',
+            body: `
+                <p class="term-root-warn">Every command runs with full rights and can erase anything on this NAS.</p>
+                <label class="pw-field">Admin password
+                    <input type="password" id="term-root-pw" autocomplete="current-password" required></label>
+                <label class="pw-field" id="term-root-code-field" hidden>Code from your authenticator app
+                    <input type="text" id="term-root-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>
+                <div class="pw-error" id="term-root-error" role="alert"></div>`,
+            actions: `
+                <button type="button" class="btn-secondary" data-close>Cancel</button>
+                <button type="submit" class="btn-primary" id="term-root-go">Open</button>`,
+        });
+        dlg.form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const go = dlg.$('#term-root-go');
+            const password = dlg.$('#term-root-pw').value;
+            const code = dlg.$('#term-root-code').value.trim();
+            if (!password) { dlg.$('#term-root-pw').focus(); return; }
+            go.disabled = true;
+            dlg.$('#term-root-error').textContent = '';
+            try {
+                await ready();
+                const data = await ticket('/system/terminal/admin', { password, code });
+                dlg.close();
+                asRoot = true;
+                start(data);
+            } catch (err) {
+                if (err.data && err.data.require_2fa) {
+                    dlg.$('#term-root-code-field').hidden = false;
+                    dlg.$('#term-root-code').focus();
+                    if (code) dlg.$('#term-root-error').textContent = err.message;
+                } else {
+                    dlg.$('#term-root-error').textContent = err.message;
+                }
+            } finally {
+                go.disabled = false;
+            }
+        });
+    }
+
+    function start(data) {
+        try {
+            asRoot = data.user === 'root';
             $('term-box').hidden = false;
+            $('term-box').classList.toggle('term-root', asRoot);
             $('term-start').hidden = true;
+            $('term-start-root').hidden = true;
             if (!term) {
                 const dark = matchMedia('(prefers-color-scheme: dark)').matches || document.documentElement.dataset.theme === 'dark';
                 term = new window.Terminal({
@@ -64,7 +130,11 @@
             const secure = location.protocol === 'https:';
             socket = new WebSocket(`${secure ? 'wss' : 'ws'}://${location.hostname}:${secure ? data.tls_port : data.port}/?ticket=${encodeURIComponent(data.ticket)}`);
             socket.binaryType = 'arraybuffer';
-            socket.onopen = () => { status(`Connected as ${data.user || 'alvaos'}`, 'ok'); sendSize(); term.focus(); };
+            socket.onopen = () => {
+                status(asRoot ? 'Connected as administrator (root). Careful.' : `Connected as ${data.user || 'alvaos'}`, asRoot ? 'bad' : 'ok');
+                sendSize();
+                term.focus();
+            };
             socket.onmessage = (e) => {
                 if (typeof e.data === 'string') {
                     try { const msg = JSON.parse(e.data); if (msg.closed) status(msg.closed, ''); } catch (_e) { /* not for us */ }
@@ -81,8 +151,6 @@
             $('term-again').hidden = true;
         } catch (err) {
             status(err.message, 'bad');
-        } finally {
-            btn.disabled = false;
         }
     }
 
@@ -91,12 +159,15 @@
         socket = null;
         $('term-box').hidden = true;
         $('term-start').hidden = false;
+        $('term-start-root').hidden = false;
+        asRoot = false;
         status('', '');
     }
 
     document.addEventListener('DOMContentLoaded', () => {
         if (!$('term-open')) return;
-        $('term-open').addEventListener('click', open);
+        $('term-open').addEventListener('click', () => { asRoot = false; open(); });
+        $('term-open-root')?.addEventListener('click', rootDialog);
         $('term-again').addEventListener('click', open);
         $('term-close').addEventListener('click', close);
         $('term-clear').addEventListener('click', () => term && term.clear());

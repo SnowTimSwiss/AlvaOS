@@ -214,7 +214,7 @@ async function installAlvaos(asked = false) {
     if (!ok) return;
 
     $('upd-install-btn').disabled = true;
-    showProgress(5, 'Starting the download…');
+    showProgress(null, 'Starting the download…');
     try {
         const res = await apiFetch('/updates/alvaos/apply', { method: 'POST', json: { url, version: release.tag_name || '' } });
         if (!res) return;
@@ -238,9 +238,25 @@ async function installAlvaos(asked = false) {
 
 // ── Progress and reconnecting while AlvaOS restarts ─────────────────────────
 
+// percent null: no number is known, the bar moves back and forth instead.
 function showProgress(percent, text) {
     $('upd-progress').hidden = false;
-    $('upd-progress-bar').style.width = `${Math.max(3, Math.min(100, percent))}%`;
+    const bar = $('upd-progress-bar');
+    if (percent === null) {
+        if (!document.getElementById('upd-indeterminate-css')) {
+            const css = document.createElement('style');
+            css.id = 'upd-indeterminate-css';
+            css.textContent = '@keyframes upd-slide{0%{margin-left:0}100%{margin-left:65%}}'
+                + '@media (prefers-reduced-motion: reduce){#upd-progress-bar{animation:none!important}}';
+            document.head.appendChild(css);
+        }
+        bar.style.width = '35%';
+        bar.style.animation = 'upd-slide 1.2s ease-in-out infinite alternate';
+    } else {
+        bar.style.animation = '';
+        bar.style.marginLeft = '';
+        bar.style.width = `${Math.max(3, Math.min(100, percent))}%`;
+    }
     $('upd-progress-text').textContent = text;
 }
 
@@ -252,14 +268,14 @@ function startTransition(title) {
     transitionActive = true;
     transitionDisconnected = false;
     setStatus('loading', title, 'Keep this page open. It reconnects by itself when AlvaOS is back.', { check: false });
-    showProgress(10, 'Preparing…');
+    showProgress(null, 'Preparing…');
     pollStatus();
 }
 
 function markDisconnected() {
     if (!transitionActive || transitionDisconnected) return;
     transitionDisconnected = true;
-    showProgress(90, 'AlvaOS is restarting. Reconnecting…');
+    showProgress(null, 'AlvaOS is restarting. Reconnecting…');
 }
 
 function startReconnect() {
@@ -309,8 +325,15 @@ function pollStatus() {
                 return;
             }
             if (data.status && data.status !== 'idle') {
-                const percent = typeof data.progress?.percent === 'number' ? data.progress.percent : 50;
-                showProgress(percent, data.message || 'Working…');
+                // The same task and step words as the tasks list in the top bar.
+                let task = null;
+                try {
+                    const jr = await apiFetch('/jobs', { skipAuthRedirect: true });
+                    const list = jr && jr.ok ? (await readJson(jr))?.jobs : null;
+                    task = Array.isArray(list) ? list.find((j) => j.kind === 'update' && j.state === 'running') : null;
+                } catch (_e) { /* keep the update message */ }
+                const percent = task ? task.progress : (typeof data.progress?.percent === 'number' ? data.progress.percent : null);
+                showProgress(typeof percent === 'number' ? percent : null, (task && task.step) || data.message || 'Working…');
             } else if (data.status === 'idle' && transitionActive) {
                 stopStatusPoll();
                 if (transitionDisconnected) {

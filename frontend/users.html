@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AlvaOS - Users</title>
+    <script src="theme.js"></script>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="notifications.css">
+    <style>
+        .users-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0 16px; flex-wrap: wrap; }
+        .users-head .page-head { flex: 1 1 320px; }
+        .users-head > .btn-primary { margin-bottom: var(--space-lg); }
+
+        .user-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+            gap: 16px;
+        }
+        .user-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-lg);
+            padding: 18px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            min-width: 0;
+        }
+        .user-card.is-busy { opacity: 0.7; }
+        .user-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
+        .user-who { min-width: 0; flex: 1; }
+        .user-name { font-size: 1.1rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+        .user-line { font-size: 0.9rem; color: var(--text-secondary); margin-top: 2px; overflow-wrap: anywhere; }
+        .user-line.warn { color: var(--accent-warning); }
+        .user-actions { display: flex; gap: 8px; align-items: center; margin-top: auto; }
+        .user-actions .btn-secondary { font-size: 0.88rem; padding: 6px 14px; }
+        .avatar {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background: var(--accent-primary-soft, var(--bg-hover));
+            color: var(--accent-primary);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 600;
+            font-size: 1.05rem;
+            text-transform: uppercase;
+            flex-shrink: 0;
+        }
+        .tab-loading { grid-column: 1 / -1; padding: 2rem; text-align: center; color: var(--text-secondary); }
+        .users-empty { grid-column: 1 / -1; text-align: center; padding: 2.5rem 1.5rem; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); }
+        .users-empty strong { display: block; font-size: 1.1rem; color: var(--text-primary); }
+        .users-empty p { color: var(--text-secondary); margin: 6px auto 16px; max-width: 420px; }
+
+        /* "⋯" menu: the rare actions of a card */
+        .more-menu { position: relative; margin-left: auto; }
+        .more-menu > summary {
+            list-style: none;
+            cursor: pointer;
+            padding: 6px 10px;
+            border-radius: var(--radius-default);
+            color: var(--text-secondary);
+            line-height: 1;
+            font-size: 1.1rem;
+            user-select: none;
+        }
+        .more-menu > summary::-webkit-details-marker { display: none; }
+        .more-menu > summary:hover,
+        .more-menu[open] > summary { background: var(--bg-hover); color: var(--text-primary); }
+        .more-menu-list {
+            position: absolute;
+            right: 0;
+            top: calc(100% + 4px);
+            z-index: 20;
+            min-width: 200px;
+            display: flex;
+            flex-direction: column;
+            padding: 4px;
+            background: var(--bg-raised);
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-default);
+            box-shadow: var(--shadow-md, 0 8px 24px rgba(0, 0, 0, 0.25));
+        }
+        .more-menu-list button {
+            background: none;
+            border: none;
+            text-align: left;
+            color: var(--text-primary);
+            font: inherit;
+            font-size: 0.9rem;
+            padding: 8px 10px;
+            border-radius: var(--radius-default);
+            cursor: pointer;
+        }
+        .more-menu-list button:hover { background: var(--bg-hover); }
+        .more-menu-list button.danger { color: var(--accent-danger); }
+
+        /* Dialogs */
+        .user-modal-text { color: var(--text-secondary); margin: 0 0 1rem; }
+        .user-modal-input { width: 100%; margin-top: 4px; }
+        .user-modal-error { color: var(--accent-danger); font-size: 0.85rem; margin-top: 4px; }
+        .user-modal-error:empty { display: none; }
+        .personal-field { display: block; font-size: 0.9rem; color: var(--text-secondary); margin-bottom: 10px; }
+        .personal-field[hidden], .personal-opts[hidden] { display: none; }
+        .personal-opts { margin: 0 0 10px 26px; }
+        .personal-opts summary { cursor: pointer; font-size: 0.9rem; color: var(--text-secondary); margin-bottom: 8px; }
+        .personal-toggle { display: flex; align-items: center; gap: 8px; margin: 0.4rem 0 0.6rem; color: var(--text-primary); cursor: pointer; }
+        .personal-toggle input { width: auto; accent-color: var(--accent-primary); }
+        .access-group + .access-group { margin-top: 18px; }
+        .access-group h3 { font-size: 0.95rem; font-weight: 600; color: var(--text-primary); margin: 0 0 6px; }
+        .access-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border-subtle); color: var(--text-primary); }
+        .access-row:first-of-type { border-top: none; }
+        .access-row select { width: auto; min-width: 140px; }
+        .access-row .muted { color: var(--text-secondary); font-size: 0.9rem; }
+        .access-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent-primary); }
+        .access-row label { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; cursor: pointer; }
+        .folder-usage { font-size: 0.9rem; color: var(--text-secondary); margin: 0 0 12px; }
+        .folder-bar { height: 8px; border-radius: 999px; background: var(--track, var(--bg-hover)); overflow: hidden; margin: 6px 0 14px; }
+        .folder-bar span { display: block; height: 100%; background: var(--accent-primary); border-radius: inherit; }
+
+        @media (max-width: 760px) {
+            .user-grid { grid-template-columns: 1fr; }
+            .users-head > .btn-primary { width: 100%; }
+        }
+    </style>
+</head>
+
+<body>
+
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+
+    <!-- Sidebar: same on every page (generated, keep in sync) -->
+    <aside class="sidebar" id="sidebar">
+        <a class="brand" href="index.html" aria-label="Go to the dashboard">
+            <svg class="brand-mark" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false">
+                <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="brand-text">
+                <span class="brand-name" id="brand-name">AlvaOS</span>
+                <span class="brand-status" id="brand-status"><span class="status-dot online" aria-hidden="true"></span><span id="brand-status-text">Online</span></span>
+            </span>
+        </a>
+
+        <nav aria-label="Main">
+            <a href="index.html" class="nav-link"><i data-lucide="house" aria-hidden="true"></i> Dashboard</a>
+            <a href="storage.html" class="nav-link"><i data-lucide="hard-drive" aria-hidden="true"></i> Storage</a>
+            <a href="files.html" class="nav-link"><i data-lucide="layers" aria-hidden="true"></i> Hub</a>
+            <a href="users.html" class="nav-link active" aria-current="page"><i data-lucide="users" aria-hidden="true"></i> Users</a>
+            <a href="apps.html" class="nav-link"><i data-lucide="blocks" aria-hidden="true"></i> Apps</a>
+            <a href="vms.html" class="nav-link"><i data-lucide="server" aria-hidden="true"></i> Virtual machines</a>
+            <a href="backup.html" class="nav-link"><i data-lucide="shield-check" aria-hidden="true"></i> Backup</a>
+            <a href="updates.html" class="nav-link"><i data-lucide="rotate-cw" aria-hidden="true"></i> Updates <span class="nav-badge" id="updates-nav-badge" style="display:none;">1</span></a>
+            <div class="nav-spacer"></div>
+            <a href="system.html" class="nav-link"><i data-lucide="settings" aria-hidden="true"></i> Settings</a>
+        </nav>
+    </aside>
+    <div class="nav-scrim" id="nav-scrim" hidden></div>
+
+    <!-- Main Content -->
+    <div class="main">
+        <header class="topbar">
+            <button type="button" class="nav-menu-btn" id="menu-btn" aria-controls="sidebar" aria-expanded="false" aria-label="Open menu">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            </button>
+            <div class="page-title">Users</div>
+            <div class="topbar-actions" id="topbar-actions">
+                <div class="account">
+                    <button type="button" class="account-btn" id="account-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu" aria-label="Account">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662"/></svg>
+                    </button>
+                    <div class="account-menu" id="account-menu" role="menu" hidden>
+                        <div class="account-who">Signed in as <strong>Administrator</strong></div>
+                        <div class="account-theme" role="group" aria-label="Appearance">
+                            <span class="account-theme-label">Appearance</span>
+                            <div class="seg">
+                                <button type="button" role="menuitemradio" aria-checked="true" data-theme-choice="auto">Auto</button>
+                                <button type="button" role="menuitemradio" aria-checked="false" data-theme-choice="light">Light</button>
+                                <button type="button" role="menuitemradio" aria-checked="false" data-theme-choice="dark">Dark</button>
+                            </div>
+                        </div>
+                        <a role="menuitem" href="system.html#security">Password and security</a>
+                        <button type="button" role="menuitem" onclick="alvaosLogout()">Log out</button>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <main class="content-scroll" id="main-content" tabindex="-1">
+            <div id="update-banner-slot"></div>
+            <div class="users-head">
+                <header class="page-head">
+                    <h1>Users</h1>
+                    <p>The people who use this NAS.</p>
+                </header>
+                <button id="create-user-btn" class="btn-primary"><i data-lucide="plus" aria-hidden="true"></i> Add person</button>
+            </div>
+
+            <div id="users-container" class="user-grid">
+                <div class="tab-loading">Loading users…</div>
+            </div>
+
+            <footer
+                style="margin-top:2rem; padding-top:1rem; border-top:1px solid var(--border-subtle); color:var(--text-secondary); font-size:0.85rem;">
+                AlvaOS {{VERSION}} &bull; <a href="https://github.com/SnowTimSwiss/AlvaOS" target="_blank"
+                    style="color:var(--text-secondary)">GitHub</a>
+            </footer>
+        </main>
+    </div>
+
+    <!-- Scripts -->
+    <script src="lucide-icons.js"></script>
+    <script src="icons.js"></script>
+    <script src="notifications.js"></script>
+    <script src="feedback.js"></script>
+    <script src="app.js"></script>
+    <script src="nav.js"></script>
+    <script src="assistant.js"></script>
+    <script src="password-toggle.js"></script>
+    <script src="users.js"></script>
+</body>
+
+</html>

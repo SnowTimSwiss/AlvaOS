@@ -98,7 +98,7 @@ buddy also removes its vault.
   parameters in the blob). It is written to the buddy before the vault is
   formatted, so a vault can never exist whose key is lost.
 - A **replacement NAS** unlocks the vault with the encryption password once
-  (Restore → Refresh snapshots asks for it). After a password change the blob
+  (Restore… asks for it). After a password change the blob
   is re-sealed at the next sync.
 - Losing the encryption password *and* the old NAS means nobody can read the
   vault, the buddy included.
@@ -137,7 +137,7 @@ Buddies store snapshots under the node id of the NAS that sent them, and they
 recognise that NAS by its WireGuard key and buddy secret. A reinstalled NAS has
 none of these, so on its own it would look like a stranger.
 
-**Backup → Buddy → Recovery kit → Download recovery kit** saves a small text
+**Backup → At a friend's → Recovery kit → Download** saves a small text
 file with this NAS's buddy identity (node id, WireGuard keys, buddy secret,
 tunnel address) and its buddy list, sealed with a password (scrypt +
 AES-256-GCM). Keep it off the NAS. The card shows when the kit is outdated
@@ -145,12 +145,12 @@ because buddies were added or removed since.
 
 ### 4. Restore after losing the NAS
 1. Install AlvaOS on the new hardware and finish setup.
-2. **Backup → Buddy → Recovery kit → Setting up a replacement NAS?**: load the
+2. **Backup → At a friend's → Setting up a replacement NAS? Use a recovery kit**: load the
    kit and enter its password. The new NAS takes over the old identity; the
    tunnel to the buddies comes up without re-pairing.
-3. **Restore from a buddy**: pick the buddy and click *Refresh snapshots*.
-   The first time, enter the encryption password (not the kit password,
-   unless you chose the same one) to unlock the vault; then pick a snapshot.
+3. **Restore…** (on the same tab): pick the buddy, what to get back and from
+   when. The first time, enter the encryption password (not the kit password,
+   unless you chose the same one) to unlock the vault.
 
 ## Web UI
 - **Pairing**: Quick access to code generation or entry.

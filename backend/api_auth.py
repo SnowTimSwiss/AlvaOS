@@ -12,6 +12,8 @@ import re
 import secrets
 import socket
 import subprocess
+import threading
+import time
 from datetime import datetime, timedelta
 
 # ── Third-party ───────────────────────────────────────────────────────────────
@@ -112,6 +114,27 @@ def _verify_totp(secret, code):
     except Exception:  # noqa: BLE001 - any 2FA library error counts as a wrong code
         return False
 
+_USED_CODES: dict[tuple[str, str], float] = {}
+_USED_CODES_LOCK = threading.Lock()
+CODE_LIFETIME = 100     # a code is accepted for about 90 seconds: it may not be used twice in that time
+
+
+def _verify_totp_once(secret, code):
+    """A code that is right and has not been used before (a code that was seen
+    over a shoulder or in a log cannot be replayed within its lifetime)."""
+    if not _verify_totp(secret, code):
+        return False
+    now = time.monotonic()
+    key = (secret, str(code).strip())
+    with _USED_CODES_LOCK:
+        for old in [k for k, t in _USED_CODES.items() if now - t > CODE_LIFETIME]:
+            del _USED_CODES[old]
+        if key in _USED_CODES:
+            return False
+        _USED_CODES[key] = now
+    return True
+
+
 def _refresh_totp_runtime():
     global pyotp, qrcode, TOTP_AVAILABLE
     try:
@@ -125,6 +148,9 @@ def _refresh_totp_runtime():
         return False, str(e)
 
 
+MAX_PASSWORD_LENGTH = 128
+
+
 def password_problem(password):
     """Why a password cannot be used, or None. A line break would add a second
     account line to the chpasswd input."""
@@ -132,8 +158,17 @@ def password_problem(password):
         return 'Password must be text'
     if len(password) < 8:
         return 'Password must be at least 8 characters'
+    if len(password) > MAX_PASSWORD_LENGTH:
+        return f'Password must be at most {MAX_PASSWORD_LENGTH} characters'
     if any(c in password for c in '\n\r\0'):
         return 'Password must not contain line breaks'
+    if any(ord(c) < 32 or ord(c) == 127 for c in password):
+        # Typed into a terminal (su), these act as keys: Ctrl-C, Ctrl-D, erase...
+        return 'Password must not contain control characters'
+    try:
+        password.encode('utf-8')
+    except UnicodeEncodeError:
+        return 'Password contains characters that cannot be stored'
     return None
 
 
@@ -335,7 +370,7 @@ def complete_2fa_login():
     if not totp_secret:
         return jsonify({'error': '2FA not configured on server'}), 400
 
-    if not _verify_totp(totp_secret, code):
+    if not _verify_totp_once(totp_secret, code):
         record_failed_signin()
         record_totp_failure()
         pending['failures'] = pending.get('failures', 0) + 1
@@ -364,58 +399,177 @@ def logout():
     """
     token = request.headers.get('Authorization', '').strip()
     _destroy_session(token)
+    import admin_terminal
+    admin_terminal.drop_tickets(token)
     return jsonify({'success': True})
+
+def _confirm_admin(password, code):
+    """Ask for the admin password (and, with two-step sign-in, a fresh code)
+    again, with the same limits as signing in. Returns (sign-in data, None)
+    when both are right, else (None, (response, status))."""
+    client_ip = request.remote_addr or 'unknown'
+    allowed, retry_after = _check_rate_limit(client_ip)
+    if not allowed:
+        resp = jsonify({'error': f'Too many attempts. Try again in {retry_after}s.'})
+        resp.headers['Retry-After'] = str(retry_after)
+        return None, (resp, 429)
+    try:
+        with open(AUTH_FILE) as f:
+            auth_data = json.load(f)
+    except (OSError, ValueError):
+        return None, (jsonify({'error': 'The password file could not be read.'}), 500)
+    valid = isinstance(password, str) and bool(password) and verify_password(password, auth_data)[0]
+    if not valid:
+        record_failed_signin()
+        return None, (jsonify({'error': 'The password is not right.'}), 403)
+    totp_secret = auth_data.get('totp_secret')
+    if totp_secret:
+        locked = totp_locked_seconds()
+        if locked:
+            resp = jsonify({'error': f'Too many wrong codes. Try again in {locked}s.'})
+            resp.headers['Retry-After'] = str(locked)
+            return None, (resp, 429)
+        if not code:
+            return None, (jsonify({'error': 'Type the code from your authenticator app.', 'require_2fa': True}), 400)
+        if not _verify_totp_once(totp_secret, code):
+            record_failed_signin()
+            record_totp_failure()
+            return None, (jsonify({'error': 'The code is not right, or was used already. Wait for the next one.', 'require_2fa': True}), 403)
+        reset_totp_failures()
+    _reset_rate_limit(client_ip)
+    return auth_data, None
+
+
+_PASSWORD_CHANGE = threading.Lock()
+
+
+def _set_root_password(password):
+    """The system's root password, through the privilege helper. None when it
+    worked, else a plain error text (never containing the password). (Not on
+    other systems: nothing to set.)"""
+    if platform.system() != 'Linux':
+        return None
+    process = None
+    try:
+        process = subprocess.Popen(
+            build_privileged_cmd([CMD['CHPASSWD']]),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env={'LC_ALL': 'C'},
+        )
+        _, stderr = process.communicate(input=f'root:{password}\n', timeout=10)
+    except subprocess.TimeoutExpired:
+        if process is not None:
+            process.kill()
+            process.communicate()
+        return 'it took too long'
+    except Exception as e:  # noqa: BLE001 - any failure becomes a JSON error for the request
+        return (str(e) or 'it did not work').replace(password, '***')
+    if process.returncode == 0:
+        return None
+    return (stderr or 'the system refused it').strip().replace(password, '***')
+
+
+def _note_password_change(title, message, severity='info'):
+    """A line in the notifications, as other settings changes leave. Never the password."""
+    try:
+        import alerts_manager
+        alerts_manager.push_notification(severity, title, message, source='security')
+    except Exception as e:  # noqa: BLE001 - the log is a courtesy; the change itself is done
+        print(f'Warning: could not note the password change: {e}')
+
 
 @bp.route('/api/v1/auth/password', methods=['POST'])
 @require_auth(require_admin=True)
 def change_admin_password():
-    """Change the admin password: the current one is checked first. Every other
-    session is signed out; this one stays, so the person is not thrown out."""
-    client_ip = request.remote_addr or 'unknown'
-    allowed, retry_after = _check_rate_limit(client_ip)
-    if not allowed:
-        return jsonify({'error': f'Too many attempts. Try again in {retry_after}s.'}), 429
-
+    """Change the admin password. Asks for the current one (and the 2FA code
+    when that is on) with the sign-in limits. Both places that hold the password
+    change together: the system's root password (the terminal as administrator
+    relies on it being the same) and the stored hash. If a later step fails the
+    earlier ones are put back, so there is never a half-changed state; the error
+    says plainly when even that did not work. Every other session is signed out;
+    this one stays, so the person is not thrown out."""
     data = request.get_json(silent=True) or {}
-    current = str(data.get('current_password') or '')
-    new = str(data.get('new_password') or '')
+    current = data.get('current_password')
+    new = data.get('new_password')
     problem = password_problem(new)
     if problem:
         return jsonify({'error': f'The new password cannot be used: {problem.lower()}.'}), 400
     if new == current:
         return jsonify({'error': 'The new password is the same as the current one.'}), 400
 
+    # One change at a time: two at once could leave root's password and the stored
+    # hash on different passwords, and the second would check against a stale one.
+    if not _PASSWORD_CHANGE.acquire(blocking=False):
+        return jsonify({'error': 'Another password change is running. Try again in a moment.'}), 409
     try:
-        with open(AUTH_FILE) as f:
-            auth_data = json.load(f)
-    except (OSError, ValueError):
-        return jsonify({'error': 'The password file could not be read.'}), 500
-    valid, _ = verify_password(current, auth_data)
-    if not valid:
-        return jsonify({'error': 'The current password is not right.'}), 403
-    _reset_rate_limit(client_ip)
+        return _change_admin_password(current, new, str(data.get('code') or '').strip())
+    finally:
+        _PASSWORD_CHANGE.release()
 
+
+def _change_admin_password(current, new, code):
+    auth_data, refused = _confirm_admin(current, code)
+    if refused:
+        resp, status = refused
+        if status == 403 and not resp.get_json().get('require_2fa'):
+            resp = jsonify({'error': 'The current password is not right.'})
+        return resp, status
+
+    failed = _set_root_password(new)
+    if failed:
+        return jsonify({'error': f'The password was not changed: {failed}'}), 500
+
+    # Samba is best effort here, as in the setup (it may not be installed).
     if platform.system() == 'Linux':
-        try:
-            process = subprocess.Popen(
-                build_privileged_cmd([CMD['CHPASSWD']]),
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, env={'LC_ALL': 'C'},
-            )
-            _, stderr = process.communicate(input=f'root:{new}\n', timeout=10)
-            if process.returncode != 0:
-                return jsonify({'error': f'The password could not be set: {stderr.strip()}'}), 500
-        except Exception as e:  # noqa: BLE001 - any failure becomes a JSON error for the request
-            return jsonify({'error': f'The password could not be set: {e}'}), 500
         sync_samba_password('root', new)
-
-    # Keep everything else in the file (the 2FA secret lives there too).
-    auth_data.update(hash_password(new))
-    write_auth_file(auth_data)
+    try:
+        # Keep everything else in the file (the 2FA secret lives there too).
+        write_auth_file({**auth_data, **hash_password(new)})
+    except OSError as e:
+        # Put the system password back, so both places keep the old password.
+        undone = _set_root_password(current)
+        if platform.system() == 'Linux':
+            sync_samba_password('root', current)
+        if undone:
+            _note_password_change('Admin password may be out of step',
+                                  'A password change failed half way and could not be undone. '
+                                  'Sign in with the old password and change it again.', 'warning')
+            return jsonify({'error': 'The password was not changed, but putting things back failed too. '
+                                     'If the old password stops working, use the new one.'}), 500
+        return jsonify({'error': f'The password was not changed: it could not be saved ({e.strerror or e}). '
+                                 'Nothing was changed.'}), 500
 
     token = request.headers.get('Authorization', '').strip()
     signed_out = revoke_other_sessions(token)
+    import admin_terminal
+    admin_terminal.drop_tickets()      # a ticket still holds the old password
+    _note_password_change('Admin password changed',
+                          f'Changed from a signed-in session. {signed_out} other session'
+                          f'{"" if signed_out == 1 else "s"} signed out.')
     return jsonify({'success': True, 'signed_out': signed_out})
+
+
+@bp.route('/api/v1/system/terminal/admin', methods=['POST'])
+@require_auth(require_admin=True)
+def admin_terminal_ticket():
+    """A one-time ticket for a terminal as administrator (root). Being signed in
+    is not enough: the admin password and, with two-step sign-in, a fresh code
+    are asked again, with the same limits as signing in. The password goes with
+    the ticket, in memory only, to answer `su` once (admin_terminal.py)."""
+    data = request.get_json(silent=True) or {}
+    password = data.get('password')
+    import admin_terminal
+    _, refused = _confirm_admin(password, str(data.get('code') or '').strip())
+    if refused:
+        return refused
+    if not admin_terminal.typeable(password):
+        return jsonify({'error': 'This password has characters a terminal cannot type for you. '
+                                 'Change it in Settings first.'}), 400
+    ticket = admin_terminal.issue(request.headers.get('Authorization', '').strip(), root_password=password)
+    response = jsonify({'success': True, 'ticket': ticket, 'port': admin_terminal.PORT,
+                        'tls_port': admin_terminal.TLS_PORT, 'user': 'root'})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @bp.route('/api/v1/auth/sessions', methods=['GET'])

@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import preview_fixtures as fx  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "frontend"))
-STATE: dict[str, Any] = {"setup": False, "setup_done": False, "wiped": set()}
+STATE: dict[str, Any] = {"setup": False, "setup_done": False, "wiped": set(), "scenario": "", "imported": False}
 
 SIGN_IN = ("<script>try{if(!localStorage.getItem('alvaos_token'))localStorage.setItem('alvaos_token','preview-token')}"
            "catch(e){}</script>")
@@ -57,7 +57,7 @@ def _get_routes() -> list[tuple[str, Handler]]:
                                         if fresh() else {"setup_complete": True, "version": fx.VERSION})),
         (r"/auth/csrf-token", lambda *_a: {"csrf_token": "preview-csrf"}),
         (r"/auth/sessions", lambda *_a: fx.sessions()),
-        (r"/auth/2fa/status", lambda *_a: {"success": True, "enabled": False, "totp_available": True}),
+        (r"/auth/2fa/status", lambda *_a: {"success": True, "enabled": bool(STATE.get("tfa")), "totp_available": True}),
         (r"/users", lambda *_a: {"users": []} if setup else fx.users()),
         (r"/system/info", lambda *_a: fx.system_info()),
         (r"/alerts", lambda *_a: fx.alerts()),
@@ -72,20 +72,20 @@ def _get_routes() -> list[tuple[str, Handler]]:
         (r"/system/ssh", lambda *_a: {"success": True, "available": True, "enabled": False, "port": 22,
                                       "password_login": True, "keys": []}),
         (r"/system/tls", lambda *_a: fx.tls()),
-        (r"/system/gpu/stats", lambda *_a: fx.gpu_stats()),
+        (r"/system/gpu/stats", lambda *_a: fx.gpu_stats(setup)),
         (r"/system/gpu", lambda *_a: fx.gpu()),
         (r"/system/permissions/check", lambda *_a: {"success": True, "ok": True, "problems": []}),
         (r"/watchdog/status", lambda *_a: fx.watchdog()),
         (r"/link", lambda *_a: fx.link()),
         (r"/hub", lambda *_a: fx.hub()),
         (r"/files-app", lambda *_a: fx.files_app()),
-        (r"/ai/settings", lambda *_a: fx.ai_settings()),
+        (r"/ai/settings", lambda *_a: _ai_settings()),
         (r"/storage/disks/([^/]+)/smart", lambda _q, _b, name: fx.disk_smart(name)),
-        (r"/storage/disks", lambda *_a: _wiped(fx.disks(setup))),
+        (r"/storage/disks", lambda *_a: _wiped(fx.setup_scenario_disks(fx.disks(setup), STATE["scenario"]))),
         (r"/storage/pools/([^/]+)/subvolumes", lambda *_a: fx.subvolumes()),
         (r"/storage/pools/([^/]+)/activity", lambda *_a: fx.pool_activity()),
         (r"/storage/pools/([^/]+)/space", lambda *_a: fx.pool_space()),
-        (r"/storage/pools", lambda *_a: fx.pools(setup)),
+        (r"/storage/pools", lambda *_a: fx.setup_scenario_pools(STATE["scenario"], STATE["imported"]) if setup else fx.pools()),
         (r"/storage/shares", lambda *_a: {"shares": []} if setup else fx.shares()),
         (r"/storage/health-checks", lambda *_a: fx.health_checks()),
         (r"/storage/disk-power", lambda *_a: fx.disk_power()),
@@ -113,7 +113,8 @@ def _get_routes() -> list[tuple[str, Handler]]:
         (r"/backup/buddy/recovery-kit", lambda *_a: {"success": True, "exists": False}),
         (r"/updates/alvaos/check", lambda *_a: fx.update_check()),
         (r"/updates/debian/check", lambda *_a: fx.debian_check()),
-        (r"/updates/status", lambda *_a: {"status": "idle"}),
+        (r"/updates/status", lambda *_a: ({"status": "installing", "message": "Installing AlvaOS update", "details": {}}
+                                           if STATE.get("updating") else {"status": "idle"})),
         (r"/updates/history", lambda *_a: fx.update_history()),
         (r"/updates/rollback", lambda *_a: fx.update_rollback()),
         (r"/updates/settings", lambda *_a: {"success": True, "auto_check": True, "auto_apply": False,
@@ -122,6 +123,7 @@ def _get_routes() -> list[tuple[str, Handler]]:
         (r"/vms/devices", lambda *_a: {"success": True, "usb": [], "pci": []}),
         (r"/vms/([^/]+)/snapshots", lambda *_a: {"success": True, "snapshots": []}),
         (r"/vms", lambda *_a: fx.vms(setup)),
+        (r"/jobs", lambda *_a: ({"jobs": [fx.updating_job()]} if STATE.get("updating") else fx.jobs(bool(STATE.get("jobs"))))),
     ]
 
 
@@ -129,13 +131,56 @@ def _wiped(data: dict[str, Any]) -> dict[str, Any]:
     """Disks erased in this preview run look empty afterwards."""
     for disk in data.get("disks", []):
         if disk["name"] in STATE["wiped"]:
-            disk["usage"] = {"role": "free", "can_add_to_pool": True, "can_erase": False, "summary": "Empty"}
+            disk["usage"] = {"role": "empty", "can_add_to_pool": True, "can_erase": False, "summary": "Empty and ready for a pool."}
+    return data
+
+
+def _ai_settings() -> dict[str, Any]:
+    """Settings › Assistant keeps what was saved in this preview run."""
+    if "ai" not in STATE:
+        STATE["ai"] = fx.ai_settings()
+    return STATE["ai"]
+
+
+def _ai_save(body: dict[str, Any]) -> dict[str, Any]:
+    data = _ai_settings()
+    if "connections" in body:
+        data["connections"] = [{**c, "id": c.get("id") or f"svc{i + 1}", "key_set": bool(c.get("api_key")),
+                                "thinking": {}} for i, c in enumerate(body["connections"])]
+        if data["connections"] and not data.get("assistant"):
+            first = data["connections"][0]
+            data["assistant"] = {"connection": first["id"]}
+            data["model"] = (first.get("models") or [""])[0]
+    for key in ("enabled", "level"):
+        if key in body:
+            data[key] = body[key]
+    if "search" in body:
+        data["search"] = body["search"]
+    if "assistant" in body:
+        data["assistant"] = {"connection": body["assistant"]["connection"]}
+        data["model"] = body["assistant"]["model"]
     return data
 
 
 def _post_result(method: str, path: str, body: Any) -> Any:
     """Answer for POST/PUT/PATCH/DELETE: success, plus what the page reads from it."""
     body = body if isinstance(body, dict) else {}
+    if path == "/ai/settings":
+        return _ai_save(body)
+    if path == "/ai/test":
+        return {"success": True, "reply": "Hello! Your NAS is doing fine."}
+    if path == "/watchdog/check":
+        return fx.watchdog()
+    if path == "/auth/password":
+        if body.get("current_password") != "a-long-sentence-1":
+            return {"error": "The current password is not right."}, 403
+        if STATE.get("tfa") and not body.get("code"):
+            return {"error": "Type the code from your authenticator app.", "require_2fa": True}, 400
+        return {"success": True, "signed_out": 1}
+    if path == "/system/terminal/admin":
+        if body.get("password") != "a-long-sentence-1":
+            return {"error": "The password is not right."}, 403
+        return {"error": "Preview only: there is no terminal here."}, 503
     if path == "/setup/complete":
         STATE["setup_done"] = True
         return {"success": True, "token": "preview-token", "csrf_token": "preview-csrf"}
@@ -145,6 +190,11 @@ def _post_result(method: str, path: str, body: Any) -> Any:
     if wipe:
         STATE["wiped"].add(wipe.group(1))
         return {"success": True}
+    if path == "/storage/pools/import" and method == "POST":
+        STATE["imported"] = True
+        return {"success": True}
+    if path == "/storage/pools" and method == "POST" and STATE["scenario"] == "fail":
+        return {"error": fx.SETUP_FAIL_ERROR}, 500
     if path == "/storage/pools" and method == "POST":
         return {"success": True, "pool_id": body.get("name") or "main", "mount_point": f"/mnt/alvaos/{body.get('name') or 'main'}"}
     if path == "/storage/shares" and method == "POST":
@@ -194,6 +244,16 @@ class PreviewHandler(BaseHTTPRequestHandler):
         if name == "setup.html" and STATE["setup"]:
             STATE["setup_done"] = False   # opening the wizard starts it again
             STATE["wiped"] = set()
+            STATE["imported"] = False
+            STATE["scenario"] = parse_qs(urlsplit(self.path).query).get("scenario", [""])[0]
+        query = parse_qs(urlsplit(self.path).query)
+        if name == "system.html":   # ?ai=ready / ?ai=none and ?tfa=1 pick what Settings shows
+            if query.get("ai") == ["ready"]:
+                STATE["ai"] = fx.ai_settings_ready()
+            elif query.get("ai") == ["none"]:
+                STATE["ai"] = fx.ai_settings()
+            if "tfa" in query:
+                STATE["tfa"] = query["tfa"] == ["1"]
         if name.startswith("apps/icons/"):
             self._send(200, fx.icon_svg(os.path.splitext(os.path.basename(name))[0]).encode(), "image/svg+xml")
             return
@@ -229,7 +289,11 @@ class PreviewHandler(BaseHTTPRequestHandler):
             sys.stderr.write(f"[preview] no fake for GET /api/v1{path}\n")
             self._json({"error": "No fake data for this endpoint in the preview."}, 404)
             return
-        self._json(_post_result(method, path, body))
+        result = _post_result(method, path, body)
+        if isinstance(result, tuple):   # (value, status) for a fake failure
+            self._json(result[0], result[1])
+            return
+        self._json(result)
 
     def _handle(self, method: str) -> None:
         if urlsplit(self.path).path.startswith("/api/v1/"):
@@ -263,8 +327,12 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8099)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--setup", action="store_true", help="act like a fresh NAS that is not set up yet")
+    parser.add_argument("--updating", action="store_true", help="an AlvaOS update is running (no percent known)")
+    parser.add_argument("--jobs", action="store_true", help="show running tasks in the top bar")
     args = parser.parse_args()
     STATE["setup"] = args.setup
+    STATE["jobs"] = args.jobs
+    STATE["updating"] = args.updating
     server = ThreadingHTTPServer((args.host, args.port), PreviewHandler)
     mode = "fresh NAS (setup wizard)" if args.setup else "set up NAS, signed in as admin"
     print(f"AlvaOS preview ({mode}): http://{args.host}:{args.port}/")

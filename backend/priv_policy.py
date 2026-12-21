@@ -876,7 +876,15 @@ _APT_OPTIONS = [
     re.compile(r'^Dir::Etc::sourceparts=-$'),
 ]
 _APT_FLAGS = {'-y', '-f', '--no-install-recommends', '--allow-releaseinfo-change', '--without-new-pkgs'}
-_APT_ACTIONS = {'update', 'upgrade', 'full-upgrade', 'install', 'autoremove'}
+_APT_ACTIONS = {'update', 'upgrade', 'full-upgrade', 'install', 'autoremove', 'purge'}
+# The only packages "purge" may remove: what a refused NVIDIA driver install
+# leaves half unpacked (the driver stops itself on cards it no longer supports).
+APT_PURGE_ALLOWED = frozenset({
+    'nvidia-legacy-check', 'nvidia-support', 'nvidia-installer-cleanup', 'glx-alternative-nvidia',
+    'glx-diversions', 'nvidia-driver', 'nvidia-kernel-dkms', 'nvidia-driver-libs', 'nvidia-alternative',
+    'nvidia-kernel-support', 'nvidia-modprobe', 'nvidia-persistenced', 'nvidia-settings',
+    'nvidia-smi', 'nvidia-vdpau-driver', 'nvidia-egl-icd', 'nvidia-vulkan-icd', 'xserver-xorg-video-nvidia',
+})
 
 
 def _rule_apt(sys_: System, args):
@@ -902,9 +910,14 @@ def _rule_apt(sys_: System, args):
         if action == 'install' and DEB_PACKAGE_RE.match(arg):
             i += 1
             continue
+        if action == 'purge' and arg in APT_PURGE_ALLOWED:
+            i += 1
+            continue
         _fail(f'apt argument not allowed: {arg}')
     if action is None:
         _fail('apt action missing')
+    if action == 'purge' and not any(a in APT_PURGE_ALLOWED for a in args):
+        _fail('apt purge needs a package')
     return Plan(argv=list(args), stage=staged)
 
 
