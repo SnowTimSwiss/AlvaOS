@@ -78,7 +78,7 @@ next is tracked in `ROADMAP.md` and `BACKLOG.md`.
 
 ## Who sees what
 
-The admin chooses, per Hub app on the Hub page:
+The admin chooses, per Hub app on the Hub page (the app's "Settings"):
 
 - **On or off.** Off means its pages are not there and nothing of it runs.
   An app that is part of another (Photos is part of Files) is only there
@@ -297,6 +297,11 @@ service account):
   "limit_gb": 500}` (limit optional).
 - `libraries`: names of shared folders the app reads for everyone who may
   read them (Photos: photo libraries; Calendar: family calendars).
+  For Photos, `null` (nothing chosen yet) means: a shared folder with Photo,
+  Foto, Picture or Bilder in its name is a photo library until the admin
+  changes the list. A chosen list, also an empty one, is kept
+  (`libraries_chosen`). This only says where to look: each person sees only
+  what their rights on the folder allow.
 - `access` (Chat): which models it offers: `mode` `all`, `only` or
   `except`, `items` a whole AI service (`home`) or one model of it
   (`home/llama3.1`); the services are in `/var/lib/alvaos/ai.json`.

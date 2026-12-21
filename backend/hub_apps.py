@@ -97,8 +97,13 @@ def load(path: str | None = None) -> dict[str, Any]:
             apps[app['id']]['location'] = _clean_location(entry.get('location'))
         if app['libraries']:
             libs = entry.get('libraries')
-            apps[app['id']]['libraries'] = sorted({str(n) for n in libs if SHARE_NAME_RE.match(str(n))}) \
-                if isinstance(libs, list) else []
+            names = sorted({str(n) for n in libs if SHARE_NAME_RE.match(str(n))}) if isinstance(libs, list) else []
+            # Photos has a default until the admin chooses (see libraries()): None means "not chosen".
+            # An empty list without the mark is what older versions wrote by themselves.
+            chosen = bool(names) or (isinstance(libs, list) and bool(entry.get('libraries_chosen')))
+            apps[app['id']]['libraries'] = names if chosen or app['id'] != 'photos' else None
+            if app['id'] == 'photos' and chosen:
+                apps[app['id']]['libraries_chosen'] = True
         if app.get('models'):
             apps[app['id']].update(_clean_models(entry))
     raw_storage = raw.get('storage') if isinstance(raw, dict) else None
@@ -227,6 +232,8 @@ def save(payload: dict[str, Any], known_people: Iterable[str], path: str | None 
             if not isinstance(libs, list) or not set(map(str, libs)) <= share_names:
                 return None, 'Choose shared folders that exist.'
             entry['libraries'] = sorted({str(n) for n in libs})
+            if app_id == 'photos':
+                entry['libraries_chosen'] = True
         if any(k in change for k in ('access', 'people_access', 'keep_days', 'search_people', 'daily_limit')) \
                 and not app.get('models'):
             return None, f'{app["name"]} uses no AI models.'
@@ -326,12 +333,21 @@ def visible(user: str, role: str = 'user', settings: dict[str, Any] | None = Non
             for a in APPS if allowed(a['id'], user, role, settings)]
 
 
-def overview(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Every app with its settings, for the admin pages."""
+def overview(settings: dict[str, Any] | None = None, shares: Iterable[Any] = ()) -> list[dict[str, Any]]:
+    """Every app with its settings, for the admin pages. For apps that read
+    shared folders, `libraries` is what they read now."""
     settings = settings or load()
-    return [{**{k: a[k] for k in ('id', 'name', 'icon', 'description', 'needs', 'personal', 'libraries')},
-             'models_choice': bool(a.get('models')), 'feature': bool(a.get('feature')),
-             **settings['apps'][a['id']]} for a in APPS]
+    shares = list(shares)
+    out = []
+    for a in APPS:
+        entry = {**{k: a[k] for k in ('id', 'name', 'icon', 'description', 'needs', 'personal', 'libraries')},
+                 'models_choice': bool(a.get('models')), 'feature': bool(a.get('feature')),
+                 **settings['apps'][a['id']]}
+        if a['libraries']:
+            entry['libraries_automatic'] = settings['apps'][a['id']].get('libraries') is None
+            entry['libraries'] = libraries(a['id'], shares, settings)
+        out.append(entry)
+    return out
 
 
 # ── Where things are ─────────────────────────────────────────────────────────
@@ -339,6 +355,25 @@ def overview(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
 def app_share_name(app_id: str, user: str) -> str:
     """The share an app keeps one person's data in when it has a pool of its own."""
     return f'{user}-{app_id}'
+
+
+# A shared folder with one of these in its name is a photo library until the admin changes the list.
+PHOTO_NAMES = ('photo', 'foto', 'picture', 'bilder')
+
+
+def libraries(app_id: str, shares: Iterable[Any], settings: dict[str, Any] | None = None) -> list[str]:
+    """The shared folders an app reads. Photos: until the admin chooses, every
+    shared folder for people (not someone's own) named like one for pictures.
+    This only says where to look; who sees what is decided by each person's
+    rights on the folder."""
+    settings = settings or load()
+    chosen = settings['apps'][app_id].get('libraries')
+    if chosen is not None:
+        return list(chosen)
+    return sorted(str(s['name']) for s in shares
+                  if isinstance(s, dict) and s.get('name') and s.get('protocol', 'smb') == 'smb'
+                  and not s.get('personal_for') and not s.get('hub_for')
+                  and any(word in str(s['name']).lower() for word in PHOTO_NAMES))
 
 
 def own_folder(app_id: str, user: str, shares_state: dict[str, Any],

@@ -64,8 +64,8 @@ storage healthy, one shared folder.
 ## 4. AlvaOS Hub and Files (in the browser)
 
 1. Hub page › turn on AlvaOS Hub › open it (port 8090). The app bar shows
-   Files, Photos and Calendar (Chat after it is turned on). On the Hub page set Photos to "Only some people" and
-   untick someone: they no longer see Photos; turn Files off for them: they
+   Files, Photos and Calendar (Chat after it is turned on). On the Hub page, Photos › "Settings": "Only some people",
+   switch someone off: they no longer see Photos; turn Files off for them: they
    see "No apps for you yet", and WebDAV refuses them.
 2. Sign in as `anna`. Upload photos (also a big file, > 1 GB, and stop
    and resume it), make a folder, move and copy, download a ZIP.
@@ -81,11 +81,14 @@ storage healthy, one shared folder.
    old phone pictures in over the network (the copies get today's file
    date), open Photos, wait a minute and open it again: they move to the
    month they were taken in. On the
-   Hub page › Where things are kept: make personal folders for those
-   missing; mark "Files" as a photo library; Photos shows anna's own
-   `Photos/` folder and the library together. Switch Photos to "A folder
+   Hub page › "Settings": make personal folders for those missing. Add
+   shared folders "Fotos" and "Misc" with pictures in them: without any
+   setting, Photos shows anna's own `Photos/` folder and "Fotos" (only
+   if she may open it), not "Misc". In Photos › "Settings" untick all
+   libraries: "Fotos" stays gone. In the same dialog, switch where Photos
+   keeps its pictures to "A folder
    per person on" a pool with a limit: Storage › Shared folders lists
-   `anna-photos` with that limit. Choose a pool for thumbnails: they are
+   `anna-photos` with that limit. In the Hub's "Settings" choose a pool for thumbnails: they are
    made in `.alvaos-hub/thumbs` on it.
 4. A file › Previous versions (needs a restore point, see step 6).
    Open a .txt file › Edit, change it, Save (or Ctrl+S): it is changed over
@@ -106,7 +109,7 @@ storage healthy, one shared folder.
    make an event, drag it to another day, pull its lower edge; make one
    that repeats every week; add a calendar "Work" in another colour and
    hide it; add a task with a day (it shows in the calendar) and tick it in
-   the tasks panel. Hub page › Where things are kept › Shared family
+   the tasks panel. Hub page › Calendar › "Settings" › Family
    calendars: tick "Family": anna changes it, someone with read-only
    access only looks. Try month, schedule and the 3 days on a phone.
    On a phone: Calendar › "On your phone and computer" › follow the steps
@@ -116,7 +119,7 @@ storage healthy, one shared folder.
    read-only on the phone for someone with read-only access. Android: the
    same with DAVx5.
 9. Chat: Settings › AI: set up an AI service (Ollama at home is
-   enough) with two models. Hub page › Chat: turn it on. In the
+   enough) with two models. Hub page: switch Chat on. In the
    Hub: a new chat, switch the model, "Think" on with "High" (a thinking
    model like qwen3 shows "Thought for … seconds"), stop an answer, rename
    and delete a chat. Ask it about the NAS: it does not know and cannot
@@ -227,10 +230,12 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
 
 ## 9. HTTPS
 
-1. Settings › Security › HTTPS › "Set up devices": download the certificate,
-   install it as trusted (steps per system on that page).
+1. Settings › Sign-in & security › Secure address (HTTPS) › "Set up a
+   device": pick the device, download the certificate, install it as
+   trusted (steps in the dialog).
 2. Open `https://alva-test:8443`: no warning. Files on 9443.
-3. Turn on "HTTPS only" (only possible from the https page): plain
+3. In the same dialog, under "Details", turn on "Only allow the secure
+   address" (only possible from the https page): plain
    `http://…:8080` now goes to https.
 
 ## 9b. SSH (Settings › Security)
@@ -277,7 +282,9 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
 
 ## 11. Notifications, disks, power
 
-1. Settings › Notifications: email or Telegram › "Send a test".
+1. Settings › Notifications: email, or Telegram › "Set up" (paste the bot
+   token, "Save and continue", send the shown message to the bot, "Check
+   pairing") › "Send a test".
 2. Pull a data disk out of the mirror (VM: detach disk 3): the dashboard and
    the notification say a disk is missing; files are still there. Put it
    back / replace it in Storage.
@@ -331,6 +338,17 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
    NVIDIA's driver was installed before this version, Apps › Graphics card
    offers "Install what apps need" (the container toolkit) first.
 
+## 12zzo. UX pass 3 (2026-12-21)
+
+1. Switch the NAS off (or pull its network) with a page open: it says it cannot reach the NAS, nothing reads "Healthy" or "Online"; it carries on by itself when the NAS is back.
+2. Settings › Power › Restart: a "Restarting…" screen, then the page comes back. Shut down: "Shutting down", no error messages.
+3. Fill a pool past 85 % and 95 %: dashboard and Storage say "Almost full" / "Full" and offer "Free up space".
+4. Break a backup (unplug the target): Backup says in plain words what failed and the next step; the raw text only under "Details".
+5. Pull a data disk from a mirror: the pool shows "Missing disk" with "Replace", and the dialog starts on it. **(a failing disk and its read/write error alert: only on a real machine)**
+6. Delete a file in Files and a picture in Photos: "Undo" brings it back. In a folder someone shared with you there is no Undo.
+7. Hub page and Updates: no settings on the page, only behind "Settings" / "⋯". "Send feedback" is in the account menu; no banner or floating button.
+8. From a phone open the addresses shown (`name.local`). **(only on a real network)**
+
 ## 12zzn. UX pass 2 (2026-12-21)
 
 1. A first-time user, on a 1366×768 laptop: every dialog fits without scrolling; dashboard, setup and Settings read without small-print hunting.
@@ -358,13 +376,13 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
 3. Share link for a file with "It can be downloaded: Once": the person with the link downloads it once; the second time the page says it was downloaded as often as it may. Shared links shows "opened 1 time … 1 of 1 downloads". A video in a folder link plays and can be skipped through without using up downloads. "End all my links" ends only your own links (an admin's other people's links stay).
 4. Files › Activity: upload, rename, move, delete and share something; each shows with your name and the folder; a second person who can open the same shared folder sees your changes, not those in your personal folder. Copy 200 files into a folder from the computer drive (WebDAV): it is one line ("added … and 197 more"), not 200. Changes over SMB are not in it (said on the page).
 5. Photos › an album › "Share with everyone here": another person opens Photos and sees the album with "from <name>"; pictures open (also HEIC and videos) and download; they cannot delete, heart or add to their albums from it. "Stop sharing": it is gone for them at once (within a minute).
-6. Hub page (admin) › Chat › "Each person may send 20 messages a day": Chat shows "You can send 20 more messages today"; after the 20th the next message says the limit is reached. Another person has their own 20.
+6. Hub page (admin) › Chat › "Settings" › "Each person may send 20 messages a day": Chat shows "You can send 20 more messages today"; after the 20th the next message says the limit is reached. Another person has their own 20.
 7. Assistant (admin pages): ask "How full are my disks?": the answer appears word by word; while it looks at something it says "Looking at storage pools". At the "ask" level confirm a proposed change: Notifications has a line "Assistant: …" with who confirmed it.
 8. Windows desktop app: Files as a drive still connects (now through the Windows API instead of `net use`); while it connects, Task Manager › Details › command line of `net.exe` no longer shows the token (there is no `net.exe` at all).
 10. Virtual machines: a machine that is off › Snapshots › Take a snapshot now; start it, change something in it, shut it down; Snapshots › Go back to this: the change is gone. While it runs, Snapshots says to shut it down first.
 11. Files › search › Inside documents: a word from a PDF, a Word file and a text file finds all three, with the words around it (list view); on an existing NAS PDFs are found only after `apt install poppler-utils` (new installs have it).
 12. Buddy Backup: a buddy with automatic sending on, every day at a time a few minutes from now: the send starts by itself at that time (Notifications: "Buddy backup completed"), and not again that day. Pull the network of the buddy: the next send fails, is tried once more an hour later, then waits for the next day. With a UPS on battery nothing is sent.
-13. Hub page › Contacts › Shared address books › Family: Contacts shows "Mine" and "Family"; a contact added in Family is seen by everyone who may open Family; someone who may only look cannot add. DAVx5 or an iPhone shows a second address book "Family · Contacts".
+13. Hub page › Contacts › "Settings" › Address books › Family: Contacts shows "Mine" and "Family"; a contact added in Family is seen by everyone who may open Family; someone who may only look cannot add. DAVx5 or an iPhone shows a second address book "Family · Contacts".
 14. Chat with a model that can see (llava, gpt-4o, Gemma 3, Qwen-VL): Picture › a phone photo: it shows small in the box; ask what is on it: the answer describes it; the chat reopens later with the picture. A model that cannot see answers with an error, nothing breaks.
 15. Chat › Add › a PDF invoice and a Word file: they show as chips ("reading…" for a moment); ask "How much is the invoice?": the answer uses the file. A scanned PDF without text says "No text was found".
 16. Calendar › an event in 20 minutes with "15 minutes before": a phone that syncs the calendar (DAVx5 with Etar, or an iPhone) reminds 15 minutes before. Set a reminder on the phone: the Hub's editor shows it.
@@ -393,7 +411,7 @@ Not run anywhere yet: the installer changes (`read -ra` for the disk and pool li
 
 ## 12zzi. Office in the Hub (EuroOffice)
 
-1. Hub page (admin) › Office on. The row shows "Getting the editor ready" with a bar; Docker pulls about 2 GB. When it is ready: "The editor is ready". `docker ps` has `hub-office`; it is not in the App Store. On an error the row says why and "Try again" works.
+1. Hub page (admin): switch Office on. The row shows "Getting the editor ready" with a bar; Docker pulls about 2 GB. When it is ready: "The editor is ready". `docker ps` has `hub-office`; it is not in the App Store. On an error the row says why and "Try again" works.
 2. Files: double click a .docx, .xlsx, .pptx: the editor opens in a window and the document shows. Type, close: reopen, the change is there (it is saved as the person: `ls -l` shows their owner).
 3. "New" › Document, Spreadsheet, Presentation: each opens empty and can be saved. Check that the generated .pptx opens.
 4. Someone with read-only rights opens a file: the editor is read-only. A .doc, .xls, .ppt and a PDF open read-only.
@@ -404,7 +422,7 @@ Not run anywhere yet: the installer changes (`read -ra` for the disk and pool li
 
 ## 12zzh. Apps in the Hub's window and the side bar
 
-1. Hub page (admin): show an installed app (say Jellyfin) and choose "Opens in: The Hub's window". Open the Hub (http://<NAS>:8090): the app is in the bar under "More" (or in the bar when you customize), and opens inside the Hub with Reload and "New tab". Video plays, the sign-in of the app works.
+1. Hub page (admin) › "Settings": show an installed app (say Jellyfin) and choose "Opens in: The Hub's window". Open the Hub (http://<NAS>:8090): the app is in the bar under "More" (or in the bar when you customize), and opens inside the Hub with Reload and "New tab". Video plays, the sign-in of the app works.
 2. An app that forbids frames (Pi-hole, Vaultwarden) shows inside the window too. Choose "A new tab" for it: it opens in a tab again.
 3. On the Hub over https (port 9443) the same app opens in a new tab, with a note.
 4. "Customize" (foot of the bar): turn Contacts off, Jellyfin on, move Jellyfin up; Save. The bar changes at once; sign in as the same person on the phone: the same bar. "Back to the default" restores it. Another person has their own.
@@ -549,7 +567,8 @@ Not run anywhere yet: the installer changes (`read -ra` for the disk and pool li
 
 ## 13. Updates
 
-1. Updates › check. When a newer signed release exists: install it; the
+1. Updates (it checks by itself; settings, USB stick and history are
+   behind "Settings" and "⋯"). When a newer signed release exists: install it; the
    page is away for a minute and comes back with the new version.
 2. If an update fails, AlvaOS goes back to the version before by itself.
 

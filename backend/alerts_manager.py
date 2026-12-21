@@ -246,6 +246,89 @@ def _build_alert_item(alert_id, severity, title, message, route='', action_label
     }
 
 
+# How many disks of a pool may be bad while every file still has a good copy.
+_SPARE_DISKS = {'raid1': 1, 'raid1c3': 2, 'raid1c4': 3, 'raid10': 1, 'raid5': 1, 'raid6': 2}
+
+
+def _add_disk_error_alerts(alerts, live_pools):
+    """One warning per pool disk with non-zero btrfs error counters. The alert
+    stays as long as the counters do; its 'revision' changes when they grow, so
+    it is sent again then. Disks that already have a SMART alert are left out."""
+    import health_checks
+    import storage_manager
+
+    state = storage_manager.load_pools_state()
+    state = state if isinstance(state, dict) else {}
+    inventory = None
+    for pool in live_pools:
+        pool_id = str(pool.get('id', ''))
+        entry = state.get(pool_id) or {}
+        mount_point = str(entry.get('mount_point') or '')
+        if not mount_point or not os.path.ismount(mount_point):
+            continue
+        counters = storage_manager.pool_error_counters(mount_point)
+        if not counters:
+            continue
+        if inventory is None:
+            inventory = storage_manager.disk_inventory()
+        numbered = [d for d in inventory if (d.get('usage') or {}).get('role') != 'system']
+        found = []
+        for device, values in counters.items():
+            disk = storage_manager.find_disk(inventory, storage_manager._base_disk_name_from_partition(device))
+            if disk is None:
+                continue   # a missing disk: the pool alert covers it
+            serial = str(disk.get('serial') or '')
+            key = serial if serial and serial != 'N/A' else disk['name']
+            total = sum(values.values())
+            count = health_checks.note_disk_errors(key, total)
+            if count:
+                found.append((key, disk, values, count))
+        level = str(pool.get('raid_level') or entry.get('raid_level') or '').lower()
+        spare = _SPARE_DISKS.get(level, 0)
+        if not spare:
+            safety = 'This pool keeps only one copy: copy important files somewhere else now.'
+        elif len(found) <= spare and pool.get('status') != 'degraded':
+            safety = 'The other disks hold a second copy, so your files are safe. Replace this disk soon.'
+        else:
+            safety = 'Make sure you have a backup, then replace the disk.'
+        name = str(entry.get('name') or pool.get('name') or pool_id)
+        for key, disk, values, count in found:
+            if any(a['id'] == f'disk-{key}-smart' for a in alerts):
+                continue
+            number = numbered.index(disk) + 1 if disk in numbered else 0
+            what = ('had read or write errors' if any(values.get(k) for k in ('read_io_errs', 'write_io_errs', 'flush_io_errs'))
+                    else 'returned damaged data')
+            title = f'{f"Disk {number}" if number else "A disk"} in "{name}" {what}'
+            item = _build_alert_item(alert_id=f'disk-{key}-errors', severity='warning', title=title,
+                                     message=safety, route='storage.html#disks', action_label='Open disks')
+            item['revision'] = count
+            alerts.append(item)
+            if health_checks.claim_error_notice(key, count):
+                push_notification(severity='warning', title=title, message=safety, source='storage',
+                                  link='storage.html#disks', fingerprint=f'disk-errors-{key}-{count}')
+
+
+def _note_smart_problem(key, record, problem):
+    """Keeps what was last told about a disk's SMART verdict, with the same rules
+    as for error counters. Getting worse (warning to failing) is news at once."""
+    import health_checks
+    reading = (record.get('reading') or {}) if isinstance(record, dict) else {}
+    severity = problem['severity'] if problem else ''
+    count = 0
+    for level in ('warning', 'critical'):
+        total = 0
+        if level == severity:
+            total = 1
+            if level == 'warning':
+                grown = (reading.get('reallocated') or 0) - (record.get('reallocated_baseline') or 0)
+                total = max(1, sum(reading.get(k) or 0 for k in ('pending', 'uncorrectable', 'media_errors'))
+                            + max(0, grown))
+        noted = health_checks.note_disk_errors(f'smart-{level}:{key}', total)
+        if level == severity:
+            count = noted
+    return count
+
+
 def _collect_system_alerts():
     # Import here to avoid circular dependency at module load time
     from storage_manager import load_pools_state, detect_btrfs_pools
@@ -352,6 +435,7 @@ def _collect_system_alerts():
     except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
         _probe_failed(e)
 
+    live_pools = []
     try:
         live_pools, _ = detect_btrfs_pools()
         pools_state_for_names = load_pools_state()
@@ -366,8 +450,8 @@ def _collect_system_alerts():
                 severity='critical',
                 title='Storage pool is degraded',
                 message=f'Pool "{pool_name}" is missing one or more disks. Replace the failed disk immediately.',
-                route='storage.html',
-                action_label='Open Storage'
+                route=f'storage.html#pool={pool_id}',
+                action_label='Open pool'
             ))
             push_notification(
                 severity='critical',
@@ -375,7 +459,7 @@ def _collect_system_alerts():
                 message=f'Pool "{pool_name}" is missing one or more disks. Replace the failed disk immediately.',
                 source='storage',
                 dismissible=True,
-                link='storage.html',
+                link=f'storage.html#pool={pool_id}',
                 fingerprint=f'pool-degraded-{pool_id}',
             )
     except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
@@ -405,23 +489,17 @@ def _collect_system_alerts():
                     continue
                 try:
                     pool_percent = float(psutil.disk_usage(mount_point).percent)
-                    if pool_percent >= ALERT_THRESHOLDS['pool_critical']:
+                    if pool_percent >= ALERT_THRESHOLDS['pool_warning']:
+                        full = pool_percent >= ALERT_THRESHOLDS['pool_critical']
+                        state = 'full' if full else 'almost full'
                         alerts.append(_build_alert_item(
-                            alert_id=f'pool-{pool_id}-critical',
-                            severity='critical',
-                            title='Pool capacity is critical',
-                            message=f'Pool "{pool_name}" is at {pool_percent:.1f}% usage.',
-                            route='storage.html',
-                            action_label='Open Storage'
-                        ))
-                    elif pool_percent >= ALERT_THRESHOLDS['pool_warning']:
-                        alerts.append(_build_alert_item(
-                            alert_id=f'pool-{pool_id}-warning',
-                            severity='warning',
-                            title='Pool capacity is high',
-                            message=f'Pool "{pool_name}" is at {pool_percent:.1f}% usage.',
-                            route='storage.html',
-                            action_label='Open Storage'
+                            alert_id=f'pool-{pool_id}-{"critical" if full else "warning"}',
+                            severity='critical' if full else 'warning',
+                            title=f'Pool "{pool_name}" is {state}',
+                            message=(f'{pool_percent:.0f}% is used. Files already saved are safe. '
+                                     'Delete old restore points or big folders, or add a disk.'),
+                            route=f'storage.html#space={pool_id}',
+                            action_label='Free up space'
                         ))
                 except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
                     _probe_failed(e)
@@ -469,17 +547,32 @@ def _collect_system_alerts():
         import health_checks
         for key, record in health_checks.smart_records().items():
             problem = health_checks.smart_problems(record) if isinstance(record, dict) else None
+            revision = _note_smart_problem(key, record, problem)
             if not problem:
                 continue
-            label = ' '.join(str(x) for x in (record.get('model'), f"({record.get('name')})" if record.get('name') else '') if x)
-            alerts.append(_build_alert_item(
+            label = str(record.get('model') or '').strip()
+            title = ' '.join(x for x in ('Disk', label, 'needs attention' if problem['severity'] == 'warning' else 'is failing') if x)
+            item = _build_alert_item(
                 alert_id=f'disk-{key}-smart',
                 severity=problem['severity'],
-                title=f"Disk {label or key} needs attention" if problem['severity'] == 'warning' else f"Disk {label or key} is failing",
+                title=title,
                 message=problem['text'],
                 route='storage.html#disks',
                 action_label='Open disks'
-            ))
+            )
+            item['revision'] = f"{problem['severity']}:{revision}"
+            alerts.append(item)
+            if health_checks.claim_error_notice(f"smart-{problem['severity']}:{key}", revision):
+                push_notification(severity=problem['severity'], title=title, message=problem['text'], source='storage',
+                                  link='storage.html#disks',
+                                  fingerprint=f"disk-smart-{key}-{problem['severity']}-{revision}")
+    except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
+        _probe_failed(e)
+
+    # Read and write errors btrfs counted per disk, also when the disk itself
+    # still says it is fine.
+    try:
+        _add_disk_error_alerts(alerts, live_pools)
     except Exception as e:  # noqa: BLE001 - one failing probe must not hide the other alerts
         _probe_failed(e)
 

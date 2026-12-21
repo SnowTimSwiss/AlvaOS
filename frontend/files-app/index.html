@@ -28,6 +28,16 @@
         </form>
     </main>
 
+    <!-- The NAS does not answer -->
+    <main class="signin" id="offline" hidden>
+        <div class="signin-card" role="alert">
+            <img class="signin-logo" src="hub.svg" alt="" width="56" height="56">
+            <h1>Can't reach your NAS</h1>
+            <p class="signin-sub">Check that it is switched on and that you are on the right network.</p>
+            <button type="button" class="btn primary wide" id="offline-retry">Try again</button>
+        </div>
+    </main>
+
     <!-- The app -->
     <div class="app" id="app" hidden>
         <!-- The Hub's apps (hub_apps.py). Only shown with more than one app. -->

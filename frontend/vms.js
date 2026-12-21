@@ -33,8 +33,8 @@
     function render() {
         const actions = $('vm-actions');
         const ok = state.ready;
-        // One primary button on the page: the empty state carries it until a machine exists.
-        actions.innerHTML = ok && state.vms.length ? '<button type="button" class="btn-secondary" id="vm-new">New virtual machine</button>' : '';
+        // The page's one primary button sits in the page head.
+        actions.innerHTML = ok ? '<button type="button" class="btn-primary" id="vm-new">New virtual machine</button>' : '';
         if (actions.firstChild) $('vm-new').onclick = () => newDialog();
         renderSetup();
         renderList();
@@ -93,9 +93,7 @@
         const list = $('vm-list');
         if (!state.ready) { list.innerHTML = ''; return; }
         if (!state.vms.length) {
-            list.innerHTML = `<div class="vm-card vm-empty"><strong>No virtual machines yet</strong>Make one for Windows or Linux, start it and use its screen right here.
-                <div style="margin-top:16px"><button type="button" class="btn-primary" id="vm-new-empty">New virtual machine</button></div></div>`;
-            $('vm-new-empty').onclick = () => newDialog();
+            list.innerHTML = `<div class="vm-card vm-empty"><strong>No virtual machines yet</strong>Make one for Windows or Linux, start it and use its screen right here.</div>`;
             return;
         }
         list.innerHTML = state.vms.map((vm) => {
@@ -104,7 +102,7 @@
             const menu = (items) => `<details class="vm-menu"><summary aria-label="More actions" title="More actions">&#8943;</summary><div class="vm-menu-pop">${items}</div></details>`;
             const forceItem = '<button type="button" class="danger" data-act="force">Force off<small>Like pulling the plug: unsaved work is lost.</small></button>';
             const buttons = {
-                running: `<button type="button" class="btn-primary" data-act="screen">Open screen</button>
+                running: `<button type="button" class="btn-secondary" data-act="screen">Open screen</button>
                     <button type="button" class="btn-secondary" data-act="stop" title="Asks the machine to close itself properly">Shut down</button>
                     ${menu(`<button type="button" data-act="restart">Restart</button>
                         <button type="button" disabled title="${offTip}">Settings<small>${offTip}</small></button>
@@ -116,8 +114,8 @@
             }[vm.state] || (vm.image && vm.image.state !== 'failed'
                 ? `<button type="button" class="btn-secondary" disabled>${vm.image.state === 'installing' ? 'Putting in the disk…' : `Downloading ${Number(vm.image.percent) || 0}%`}</button>
                     <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>`
-                : vm.image ? `<button type="button" class="btn-primary" data-act="fetch">Try again</button>
-                    <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>` : '') || `<button type="button" class="btn-primary" data-act="start">Start</button>
+                : vm.image ? `<button type="button" class="btn-secondary" data-act="fetch">Try again</button>
+                    <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>` : '') || `<button type="button" class="btn-secondary" data-act="start">Start</button>
                     <button type="button" class="btn-secondary" data-act="settings">Settings</button>
                     <button type="button" class="btn-quiet" data-act="snapshots">Restore points</button>
                     <button type="button" class="btn-danger-quiet" data-act="delete">Delete</button>`;
@@ -487,15 +485,27 @@
 
     // ── Keep the page alive ────────────────────────────────────────────────
     let lastState = '';
+    let stale = false;
     async function refresh() {
         try {
             const next = await call();
-            const same = JSON.stringify(next) === lastState;
+            const same = JSON.stringify(next) === lastState && !stale;
+            stale = false;
             lastState = JSON.stringify(next);
             state = next;
             if (!same) render();   // not again when nothing changed: the page would flicker
         } catch (e) {
-            $('vm-setup').innerHTML = `<div class="vm-note bad">${esc(e.message)}</div>`;
+            stale = true;
+            if (state) {
+                $('vm-setup').innerHTML = '<div class="vm-note">The NAS does not answer right now. This is what it said last.</div>';
+                return;
+            }
+            window.renderLoadFailure($('vm-setup'), {
+                title: 'Could not load the virtual machines',
+                detail: 'The NAS did not answer. Running machines are not affected.',
+                details: e instanceof TypeError ? '' : e.message,
+                onRetry: refresh,
+            });
         }
     }
     refresh();

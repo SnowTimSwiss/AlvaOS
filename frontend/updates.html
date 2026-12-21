@@ -12,11 +12,21 @@
         .upd-recheck { background: none; border: 0; padding: 0; margin-top: 6px; font: inherit; font-size: 0.85rem; color: var(--text-secondary); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
         .upd-recheck:hover:not(:disabled) { color: var(--text-primary); }
         .upd-recheck[hidden] { display: none; }
-        details.upd-inline summary { color: var(--text-secondary); display: flex; align-items: center; gap: 4px; list-style: none; }
-        details.upd-inline summary::-webkit-details-marker { display: none; }
-        details.upd-inline summary:hover { color: var(--text-primary); }
-        details.upd-inline summary .chev { width: 14px; height: 14px; transition: transform 0.2s; }
-        details.upd-inline[open] summary .chev { transform: rotate(90deg); }
+        .upd-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: var(--space-lg); }
+        .upd-head .page-head { margin: 0; }
+        .upd-head-actions { display: flex; gap: 8px; align-items: center; }
+        .upd-menu { position: relative; }
+        .upd-menu > summary { list-style: none; cursor: pointer; width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border-default); border-radius: var(--radius-btn); color: var(--text-secondary); background: var(--bg-card); font-size: 1.15rem; }
+        .upd-menu > summary::-webkit-details-marker { display: none; }
+        .upd-menu > summary:hover, .upd-menu[open] > summary { background: var(--bg-hover); color: var(--text-primary); }
+        .upd-menu-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 230px; padding: 6px; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-default); box-shadow: var(--shadow-md); display: flex; flex-direction: column; }
+        .upd-menu-pop button { min-height: 40px; text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 0.9rem; color: var(--text-primary); }
+        .upd-menu-pop button:hover { background: var(--bg-hover); }
+        .upd-menu-pop button[hidden] { display: none; }
+        .upd-row-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+        .upd-row-buttons [hidden] { display: none; }
+        #upd-usb-btn { margin-top: 8px; }
+        #upd-usb-btn[hidden] { display: none; }
         .dash-footer a { color: var(--text-secondary); text-decoration: none; }
         .upd-apps { margin-bottom: var(--space-md); }
         .upd-apps-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
@@ -88,13 +98,30 @@
         </header>
 
         <main class="content-scroll" id="main-content" tabindex="-1">
+            <div class="upd-head">
+                <header class="page-head"><h1>Updates</h1></header>
+                <div class="upd-head-actions" id="upd-head-actions">
+                    <button type="button" class="btn-quiet" id="upd-settings-btn">Settings</button>
+                    <details class="upd-menu" id="upd-menu">
+                        <summary aria-label="More actions" title="More actions">&#8943;</summary>
+                        <div class="upd-menu-pop">
+                            <button type="button" data-panel="usb">Install from a USB stick</button>
+                            <button type="button" data-panel="history">History</button>
+                            <button type="button" data-panel="rollback" id="upd-rollback-item" hidden>Go back to an earlier version</button>
+                        </div>
+                    </details>
+                </div>
+            </div>
+            <div id="upd-load-failure" hidden></div>
+            <div id="upd-content">
             <!-- One sentence: up to date, or what is ready. One button. -->
             <section class="status-line" id="upd-status" data-level="loading" aria-live="polite">
                 <div class="status-line-icon" id="upd-status-icon"><i data-lucide="loader-circle" aria-hidden="true"></i></div>
                 <div class="status-line-text">
-                    <h1 id="upd-title">Looking for updates…</h1>
+                    <h2 id="upd-title">Looking for updates…</h2>
                     <p id="upd-sub">This takes a second.</p>
                     <button type="button" class="upd-recheck" id="upd-check-btn" hidden>Check again</button>
+                    <div><button type="button" class="btn-secondary" id="upd-usb-btn" data-panel="usb" hidden>Install from a USB stick</button></div>
                 </div>
                 <div class="upd-actions">
                     <button type="button" class="btn-primary" id="upd-install-btn" hidden>Install update</button>
@@ -130,46 +157,36 @@
                         <h2>Security updates</h2>
                         <p id="upd-system-text">Checking the system underneath AlvaOS…</p>
                     </div>
-                    <button type="button" class="btn-secondary" id="upd-system-install" hidden>Install now</button>
+                    <div class="upd-row-buttons">
+                        <button type="button" class="btn-quiet" id="upd-system-more" hidden>Choose packages</button>
+                        <button type="button" class="btn-secondary" id="upd-system-install" hidden>Install now</button>
+                    </div>
                 </div>
-                <details class="upd-inline" id="upd-system-more" hidden>
-                    <summary><i data-lucide="chevron-right" class="chev" aria-hidden="true"></i> Choose packages</summary>
-                    <div id="upd-system-list" class="upd-pkg-list"></div>
-                    <button type="button" class="btn-secondary" id="upd-system-install-selected">Install selected</button>
-                </details>
                 <div class="upd-os-upgrade" id="upd-os-upgrade" hidden>
                     <span id="upd-os-upgrade-text"></span>
                     <button type="button" class="btn-secondary" id="upd-os-upgrade-btn">Upgrade</button>
                 </div>
             </section>
 
-            <details class="sysinfo upd-section" id="upd-rollback" hidden>
-                <summary><i data-lucide="rotate-cw" aria-hidden="true"></i> Go back to an earlier version <i data-lucide="chevron-down" class="chev" aria-hidden="true"></i></summary>
-                <div class="upd-section-body">
-                    <p class="metric-sub">If something stopped working after an update, you can install the version you had before. Settings that the newer version changed may not carry over.</p>
+            </div>
+
+            <!-- Opened as dialogs from the page head (updates.js moves them in and back). -->
+            <div id="upd-stash" hidden>
+                <div id="upd-panel-rollback">
+                    <p class="metric-sub">If something stopped working after an update, install the version you had before. Settings changed by the newer version may not carry over.</p>
                     <div id="upd-rollback-list" class="upd-list"></div>
                 </div>
-            </details>
-
-            <details class="sysinfo upd-section" id="upd-offline">
-                <summary><i data-lucide="hard-drive-download" aria-hidden="true"></i> Install from a USB stick <i data-lucide="chevron-down" class="chev" aria-hidden="true"></i></summary>
-                <div class="upd-section-body">
+                <div id="upd-panel-usb">
                     <p class="metric-sub">For a NAS without internet: put a signed AlvaOS package (or a Debian .deb) in the top folder of a USB stick and plug it in.</p>
-                    <button type="button" class="btn-secondary" id="upd-offline-scan">Look for packages</button>
                     <div id="upd-offline-list" class="upd-list"></div>
                 </div>
-            </details>
-
-            <details class="sysinfo upd-section" id="upd-history">
-                <summary><i data-lucide="scroll-text" aria-hidden="true"></i> History <i data-lucide="chevron-down" class="chev" aria-hidden="true"></i></summary>
-                <div class="upd-section-body">
+                <div id="upd-panel-history">
                     <div id="upd-history-list" class="upd-list"></div>
                 </div>
-            </details>
-
-            <details class="sysinfo upd-section" id="upd-settings">
-                <summary><i data-lucide="settings" aria-hidden="true"></i> Automatic updates <i data-lucide="chevron-down" class="chev" aria-hidden="true"></i></summary>
-                <div class="upd-section-body upd-settings">
+                <div id="upd-panel-packages">
+                    <div id="upd-system-list" class="upd-pkg-list"></div>
+                </div>
+                <div id="upd-panel-settings" class="upd-settings">
                     <label class="upd-setting">
                         <span><strong>Look for updates automatically</strong><small>Once a day and after a restart. You get a notification; nothing is installed without you.</small></span>
                         <span class="toggle"><input type="checkbox" id="set-auto-check"><span class="toggle-slider"></span></span>
@@ -191,7 +208,7 @@
                     </label>
                     <p class="upd-way-back" id="upd-way-back" hidden></p>
                 </div>
-            </details>
+            </div>
 
             <footer class="dash-footer">
                 <div>AlvaOS <span id="upd-current-version">{{VERSION}}</span> &bull; <a href="https://github.com/SnowTimSwiss/AlvaOS" target="_blank" rel="noopener">GitHub</a></div>

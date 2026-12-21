@@ -109,19 +109,53 @@
             opts.body = JSON.stringify(opts.json);
             delete opts.json;
         }
-        const res = await fetch(`/api/${path}`, opts);
+        let res;
+        try {
+            res = await fetch(`/api/${path}`, opts);
+        } catch (_e) {
+            throw offlineError();
+        }
         const data = await res.json().catch(() => ({}));
+        if ([502, 503, 504].includes(res.status) && !data.error) throw offlineError();
         if (res.status === 401 && data.signed_out) { showSignin(); const out = new Error('Please sign in.'); out.data = data; throw out; }
         if (!res.ok) { const err = new Error(data.error || 'That did not work.'); err.data = data; throw err; }
         return data;
     }
 
-    function toast(text, kind) {
+    const OFFLINE = "Can't reach your NAS.";
+    function offlineError() {
+        const err = new Error(OFFLINE);
+        err.offline = true;
+        return err;
+    }
+    // A full screen for it, with "Try again": no sign-in form, the person may well be signed in.
+    function showOffline(retry) {
+        $('app').hidden = true;
+        $('signin').hidden = true;
+        $('offline').hidden = false;
+        $('offline-retry').onclick = () => { $('offline').hidden = true; retry(); };
+        $('offline-retry').focus();
+    }
+    // The same inside the list, when the NAS goes away while the Hub is open.
+    function offlineInList(retry) {
+        $('items').innerHTML = `<div class="empty">${icon('info')}<strong>Can't reach your NAS</strong>Check that it is switched on and that you are on the right network.<br><button type="button" class="btn primary" id="list-retry">Try again</button></div>`;
+        $('list-retry').onclick = retry;
+    }
+
+    // `action` ({label, run}) adds a button, e.g. "Undo"; such a toast stays longer.
+    function toast(text, kind, action) {
         const el = document.createElement('div');
         el.className = `toast ${kind || ''}`;
         el.textContent = text;
+        if (action) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = action.label;
+            b.onclick = () => { el.remove(); action.run(); };
+            el.appendChild(b);
+        }
         $('toasts').appendChild(el);
-        setTimeout(() => el.remove(), kind === 'error' ? 6000 : 3500);
+        setTimeout(() => el.remove(), action ? 10000 : kind ? 6000 : 3500);
     }
 
     // ── State ──────────────────────────────────────────────────────────────
@@ -220,6 +254,7 @@
         current = 'files';
         share = s;
         path = p || '';
+        searchId++;       // a Photos or search load still on its way belongs to what was left
         found = null;
         $('search').value = '';
         $('main').querySelector('.bar').classList.remove('find');
@@ -370,6 +405,7 @@
         } catch (err) {
             if (id !== loadId) return;
             entries = [];
+            if (err.offline) { offlineInList(load); return; }
             // Opened by itself and not allowed: try another folder of the person before showing the error.
             if (autoShare && !path) {
                 autoShare = false;
@@ -412,6 +448,7 @@
     const AGE_FILTERS = [['', 'Any time'], ['1', 'Today'], ['7', 'Past week'], ['30', 'Past month'], ['365', 'Past year']];
     const SIZE_FILTERS = [['', 'Any size'], ['1', 'Over 1 MB'], ['100', 'Over 100 MB'], ['1024', 'Over 1 GB']];
     let searchFilter = { kind: '', age: '', size: '' };
+    const activeFilters = () => Object.values(searchFilter).filter(Boolean).length;
     const isSearch = () => !!found && !foundInfo.photos && !foundInfo.list;
     function passesFilter(e) {
         if (searchFilter.kind && kindOf(e) !== searchFilter.kind) return false;
@@ -536,7 +573,7 @@
         if (!found) shown.sort(compare);
         const items = $('items');
         items.className = `items ${view}`;
-        $('new-btn').hidden = access() !== 'write';
+        paintNewButton();
         $('view-grid').setAttribute('aria-pressed', view === 'grid');
         $('view-list').setAttribute('aria-pressed', view === 'list');
         if (found && !shown.length && foundInfo.photos && foundInfo.view.type === 'fav') {
@@ -546,11 +583,11 @@
         } else if (found && !shown.length && foundInfo.list) {
             items.innerHTML = foundInfo.list === 'recent'
                 ? `<div class="empty">${icon('clock')}<strong>Nothing opened yet</strong>Files you open show up here.</div>`
-                : `<div class="empty">${icon('star')}<strong>Nothing starred yet</strong>Right-click a file or folder and choose Star.</div>`;
+                : `<div class="empty">${icon('star')}<strong>Nothing starred yet</strong>${coarse.matches ? 'Tap ⋯ on' : 'Right-click'} a file or folder and choose Star.</div>`;
         } else if (found && !shown.length && foundInfo.photos) {
             const own = (foundInfo.sources || []).find((src) => src.own);
             items.innerHTML = `<div class="empty">${icon('image')}<strong>No photos or videos yet</strong>${own
-                ? `Put pictures into "${esc([own.share, own.path].filter(Boolean).join(' › '))}" and they show up here, newest first.`
+                ? `${own.writable === false ? 'Put' : `Upload with +, or put`} pictures into "${esc([own.share, own.path].filter(Boolean).join(' › '))}" and they show up here, newest first.`
                 : 'You have no folder for photos yet. Ask whoever runs this NAS for a personal folder or a photo library.'}</div>`;
         } else if (found && !shown.length) {
             items.innerHTML = `<div class="empty">${icon('search')}<strong>Nothing found</strong>${found.length ? 'Nothing found matches these filters. Try another kind or time.' : `No name here or in a folder below contains "${esc(foundInfo.q)}".`}</div>`;
@@ -574,7 +611,7 @@
         } else if (!shown.length) {
             items.innerHTML = q
                 ? `<div class="empty">${icon('search')}<strong>Nothing found</strong>No name in this folder contains "${esc(q)}".</div>`
-                : `<div class="empty">${icon('folder')}<strong>This folder is empty</strong>${access() === 'write' ? 'Drop files or folders here, or use New.' : ''}</div>`;
+                : `<div class="empty">${icon('folder')}<strong>This folder is empty</strong>${access() === 'write' ? (coarse.matches ? 'Tap + to add files.' : 'Drop files or folders here, or use New.') : ''}</div>`;
         } else if (view === 'grid') {
             items.innerHTML = shown.map((e, i) => {
                 const k = kindOf(e);
@@ -630,12 +667,11 @@
                 : foundInfo.photos
                 ? `${icon(v.type === 'fav' ? 'heart' : 'image').replace('<svg', '<svg width="16" height="16"')}<span>${what}</span><span class="space inline" data-hub-space hidden></span>
                 <span class="head-actions">${albumNow && foundInfo.lib.writable ? `<button type="button" class="link" id="album-household">${albumNow.household ? 'Stop sharing' : 'Share with everyone here'}</button><button type="button" class="link" id="album-rename">Rename</button><button type="button" class="link" id="album-delete">Delete album</button>` : ''}
-                ${(foundInfo.sources || []).some((src) => src.own && src.writable !== false) ? `<button type="button" class="btn" id="photos-upload" title="Add pictures and videos from this device">${icon('upload')}<span class="hide-phone">Upload</span></button>` : ''}
-                <button type="button" class="btn${foundInfo.selecting ? ' primary' : ''}" id="photos-select" aria-pressed="${!!foundInfo.selecting}">${foundInfo.selecting ? 'Done' : 'Select'}</button></span>
-                <button type="button" class="link" id="results-close">Back to the folder</button>`
+                <button type="button" class="btn${foundInfo.selecting ? ' primary' : ''}" id="photos-select" aria-pressed="${!!foundInfo.selecting}">${foundInfo.selecting ? 'Done' : 'Select'}</button></span>`
                 : `${icon('search').replace('<svg', '<svg width="16" height="16"')}<span>${found.length}${foundInfo.complete ? '' : '+'} found for "${esc(foundInfo.q)}"${foundInfo.complete ? '' : ' · type more to narrow it down'}</span>
                 <span class="scope" role="group" aria-label="Where to search"><button type="button" data-scope="here" aria-pressed="${!searchAll}">In ${esc(here)}</button><button type="button" data-scope="all" aria-pressed="${searchAll}">All shared folders</button></span>
                 <span class="scope" role="group" aria-label="What to search"><button type="button" data-inside="0" aria-pressed="${!searchInside}">Names</button><button type="button" data-inside="1" aria-pressed="${searchInside}" title="Text, Word, Excel, PowerPoint, OpenDocument and PDF files">Inside documents</button></span>
+                <button type="button" class="btn" id="filter-btn" aria-expanded="${!!foundInfo.filtersOpen}">Filter${activeFilters() ? ` (${activeFilters()})` : ''}</button>
                 <button type="button" class="link" id="results-close">Back to the folder</button>`;
             items.prepend(head);
             if (foundInfo.photos) {
@@ -662,7 +698,7 @@
                 }));
             }
             if (foundInfo.photos && window.AlvaApp) head.after(appBackupBanner());
-            if (isSearch()) {
+            if (isSearch() && foundInfo.filtersOpen) {
                 const present = new Set(found.map(kindOf));
                 const strip = document.createElement('div');
                 strip.className = 'chips filters';
@@ -685,8 +721,8 @@
                     render();
                 });
             }
+            head.querySelector('#filter-btn')?.addEventListener('click', () => { foundInfo.filtersOpen = !foundInfo.filtersOpen; render(); $('filter-btn')?.focus(); });
             head.querySelector('#results-close')?.addEventListener('click', clearSearch);
-            head.querySelector('#photos-upload')?.addEventListener('click', () => $('photo-input').click());
             head.querySelector('#photos-select')?.addEventListener('click', () => { foundInfo.selecting = !foundInfo.selecting; if (!foundInfo.selecting) selected = new Set(); render(); });
             head.querySelector('#album-rename')?.addEventListener('click', renameAlbum);
             head.querySelector('#album-household')?.addEventListener('click', shareAlbum);
@@ -703,9 +739,20 @@
         paintSelection();
     }
 
+    // The main button: "New" in a folder, "Upload" in Photos (into the person's own photos).
+    function paintNewButton() {
+        const photos = !!(found && foundInfo.photos);
+        const own = photos && (foundInfo.sources || []).some((src) => src.own && src.writable !== false);
+        $('new-btn').hidden = photos ? !own : access() !== 'write';
+        $('new-btn').querySelector('span:last-child').textContent = photos ? 'Upload' : 'New';
+        $('new-btn').setAttribute('aria-label', photos ? 'Upload pictures and videos' : 'New');
+    }
+
     const shotAt = (e) => String(e.taken_at || e.modified_at || '').slice(0, 19);
     const rel = (e) => (e.folder !== undefined ? (e.folder ? `${e.folder}/${e.name}` : e.name) : (path ? `${path}/${e.name}` : e.name));
     const sh = (e) => e.share || share;
+    // What is selected: the name in a folder; in results (search, Photos) the whole path, as names repeat there.
+    const keyOf = (e) => (found ? refOf(e) : e.name);
     const where = (e) => [sh(e), ...(e.folder ? e.folder.split('/') : [])].join(' › ');
     // A picture of an album someone shared with the household comes through that album (hub_albums).
     const thumbSrc = (e, large) => (e.shared
@@ -713,7 +760,7 @@
         : `/api/thumb?share=${encodeURIComponent(sh(e))}&path=${encodeURIComponent(rel(e))}&v=${encodeURIComponent(e.modified_at || '')}`);
 
     function paintSelection() {
-        $('items').querySelectorAll('[data-i]').forEach((el) => el.classList.toggle('selected', selected.has(shown[Number(el.dataset.i)]?.name)));
+        $('items').querySelectorAll('[data-i]').forEach((el) => el.classList.toggle('selected', !!shown[Number(el.dataset.i)] && selected.has(keyOf(shown[Number(el.dataset.i)]))));
         const n = selected.size;
         $('selbar').hidden = n === 0;
         // Exactly over the top bar, whatever its height on this screen.
@@ -721,15 +768,16 @@
         const files = shown.filter((e) => e.type === 'file');
         const folders = shown.length - files.length;
         if (n) {
-            const sel = shown.filter((e) => selected.has(e.name));
+            const sel = shown.filter((e) => selected.has(keyOf(e)));
             const size = sel.filter((e) => e.type === 'file').reduce((s, e) => s + (e.size_bytes || 0), 0);
             $('sel-count').textContent = `${n} selected${size ? ` · ${bytes(size)}` : ''}`;
             const others = !!(found && foundInfo.photos && foundInfo.view?.type === 'shared');   // someone else's album
             const canWrite = access() === 'write' && !others;
             const photos = !!(found && foundInfo.photos);
             const mine = photos && foundInfo.lib?.writable && !others;
+            const canDelete = canWrite || (photos && !others && sel.length > 0 && sel.every((e) => mayChange(sh(e))));
             $('sel-rename').hidden = photos || !canWrite || (n > 1 && !!found);
-            $('sel-delete').hidden = !canWrite;
+            $('sel-delete').hidden = !canDelete;
             $('sel-fav').hidden = !mine;
             $('sel-album').hidden = !mine;
             $('sel-unalbum').hidden = !(mine && foundInfo.view.type === 'album');
@@ -744,13 +792,13 @@
 
     // ── Selecting and opening ──────────────────────────────────────────────
     function select(i, e) {
-        const name = shown[i].name;
+        const name = keyOf(shown[i]);
         if (e && (e.ctrlKey || e.metaKey)) {
             if (selected.has(name)) selected.delete(name); else selected.add(name);
             anchor = i;
         } else if (e && e.shiftKey && anchor >= 0) {
             const [a, b] = [Math.min(anchor, i), Math.max(anchor, i)];
-            selected = new Set(shown.slice(a, b + 1).map((x) => x.name));
+            selected = new Set(shown.slice(a, b + 1).map(keyOf));
         } else {
             selected = new Set([name]);
             anchor = i;
@@ -764,7 +812,7 @@
         if (more) {
             e.stopPropagation();
             const i = Number(more.dataset.more);
-            if (!selected.has(shown[i].name)) select(i);
+            if (!selected.has(keyOf(shown[i]))) select(i);
             const r = more.getBoundingClientRect();
             showContext(r.left, r.bottom + 4);
             return;
@@ -789,7 +837,7 @@
         const item = e.target.closest('[data-i]');
         if (item) {
             const i = Number(item.dataset.i);
-            if (!selected.has(shown[i].name)) select(i);
+            if (!selected.has(keyOf(shown[i]))) select(i);
         } else {
             selected = new Set();
             paintSelection();
@@ -840,7 +888,7 @@
                 const tt = t.top - b.top + content.scrollTop;
                 if (tl < r.right && tl + t.width > r.left && tt < r.bottom && tt + t.height > r.top) {
                     const entry = shown[Number(el.dataset.i)];
-                    if (entry) next.add(entry.name);
+                    if (entry) next.add(keyOf(entry));
                 }
             });
             selected = next;
@@ -874,7 +922,8 @@
         e.preventDefault();                  // no text selection while drawing
     });
 
-    function selectedEntries() { return shown.filter((e) => selected.has(e.name)); }
+    const mayChange = (name) => (me?.shares || []).find((s) => s.name === name)?.access === 'write';
+    function selectedEntries() { return shown.filter((e) => selected.has(keyOf(e))); }
 
 
     // ── Recent, starred and pinned: kept on the NAS (every device shows the same),
@@ -1187,6 +1236,7 @@
     }
 
     $('new-btn').addEventListener('click', () => {
+        if (found && foundInfo.photos) { $('photo-input').click(); return; }
         const menu = $('new-menu');
         menu.querySelectorAll('[data-office-new]').forEach((b) => b.remove());
         menu.querySelector('hr.office-sep')?.remove();
@@ -1339,7 +1389,7 @@
                 const dot = value.lastIndexOf('.');
                 input.setSelectionRange(0, dot > 0 ? dot : value.length);
             } else {
-                wrap.querySelector('[type=submit]').focus();
+                wrap.querySelector(danger ? '[data-cancel]' : '[type=submit]').focus();
             }
         });
     }
@@ -1452,15 +1502,70 @@
         } catch (err) { toast(err.message, 'error'); }
     }
 
-    async function remove(list) {
+    async function remove(picked) {
+        const list = [...new Map(picked.map((e) => [keyOf(e), e])).values()];
         const what = list.length === 1 ? `"${list[0].name}"` : `${list.length} items`;
-        if (!await ask({ title: `Delete ${what}?`, text: 'Deleted items go to the trash and can be put back for 30 days.', okLabel: 'Delete', danger: true })) return;
-        try {
-            const res = await api('delete', { method: 'POST', json: { share, path, names: list.map((e) => e.name) } });
-            toast(res.failed?.length ? `Some items were not deleted: ${res.failed[0]}` : `${what} moved to the trash.`, res.failed?.length ? 'error' : '');
-            selected = new Set();
-            load();
-        } catch (err) { toast(err.message, 'error'); }
+        // In Photos, pictures of a library are everyone's: say so before.
+        const inLibrary = !!(found && foundInfo.photos)
+            && list.some((e) => (foundInfo.sources || []).some((src) => !src.own && src.share === sh(e)));
+        const them = list.length === 1 ? 'it' : 'them';
+        const text = `${inLibrary ? `Everyone who uses this folder loses ${them}. ` : ''}Deleted items go to the trash and can be put back for 30 days.`;
+        if (!await ask({ title: `Delete ${what}?`, text, okLabel: 'Delete', danger: true })) return;
+        // One request per folder (results, as in Photos, come from several), 500 names at most each.
+        const folders = new Map();
+        for (const e of list) {
+            const at = { share: sh(e), path: found ? (e.folder || '') : path };
+            const key = `${at.share}/${at.path}`;
+            if (!folders.has(key)) folders.set(key, { ...at, names: [] });
+            folders.get(key).names.push(e.name);
+        }
+        const trashed = [];
+        let moved = 0;
+        let problem = '';
+        for (const folder of folders.values()) {
+            for (let i = 0; i < folder.names.length; i += 500) {
+                const names = folder.names.slice(i, i + 500);
+                try {
+                    const res = await api('delete', { method: 'POST', json: { share: folder.share, path: folder.path, names } });
+                    const gone = res.moved || names;
+                    moved += gone.length;
+                    (res.trashed || []).forEach((id, n) => trashed.push({ share: folder.share, id, folder: folder.path, name: gone[n] }));
+                    if (res.failed?.length) problem = res.failed[0];
+                } catch (err) { problem = err.message; }
+            }
+        }
+        const undo = trashed.length ? { label: 'Undo', run: () => undoDelete(trashed) } : null;
+        if (problem) toast(`Some items were not deleted: ${problem}`, 'error', undo);
+        else if (moved) toast(`${what} moved to the trash.`, '', undo);
+        selected = new Set();
+        refresh();
+    }
+
+    async function undoDelete(trashed) {
+        let back = 0;
+        const elsewhere = [];   // came back under another name or in another place: say so
+        for (const item of trashed) {
+            try {
+                const got = await api('trash/restore', { method: 'POST', json: { share: item.share, id: item.id } });
+                back += 1;
+                if ((got.name && got.name !== item.name) || (got.folder !== undefined && got.folder !== item.folder)) {
+                    elsewhere.push([item.share, ...String(got.folder || '').split('/').filter(Boolean), got.name].join(' › '));
+                }
+            } catch (_e) { /* counted below */ }
+        }
+        if (back < trashed.length) toast(`${trashed.length - back} could not be put back. Look in the trash.`, 'error');
+        else if (elsewhere.length) toast(`Put back as ${elsewhere[0]}${elsewhere.length > 1 ? ` and ${elsewhere.length - 1} more` : ''}, because the old name or folder was not free.`, 'note');
+        else toast(back === 1 ? 'It is back where it was.' : `${back} items are back where they were.`);
+        refresh();
+    }
+
+    // What is on screen, read again. Someone who went to another app meanwhile stays there.
+    function refresh() {
+        if ($('app').classList.contains('in-view')) return;
+        if (inTrash) showTrash(inTrash);
+        else if (found && foundInfo.photos) showPhotos();
+        else if (found && isSearch()) deepSearch();
+        else if (!found) load();
     }
 
     // ── Share links ────────────────────────────────────────────────────────
@@ -1828,7 +1933,9 @@
             selected = new Set();
             render();
         } catch (err) {
-            toast(err.message, 'error');
+            if (id !== searchId) return;
+            if (err.offline) offlineInList(showPhotos);
+            else toast(err.message, 'error');
         }
     }
 
@@ -2054,7 +2161,7 @@
             wrap.innerHTML = `<div class="dialog wide"><h2>Shared links</h2><p>Links you made. Anyone with a link can open what it points to until it expires or you remove it.</p>
                 <div class="trash-list">${error ? esc(error) : links.length ? links.map((l) => `<div class="trash-row"><div><strong>${icon(l.kind === 'folder' ? 'folder' : 'file')} ${esc(l.name)}</strong>
                 <small>${l.new_files ? `<strong>${l.new_files} new ${l.new_files === 1 ? 'file' : 'files'}</strong> · ` : ''}${l.mode === 'upload' ? `Upload only${l.max_bytes ? ` (${bytes(l.received || 0)} of ${bytes(l.max_bytes)})` : l.received ? ` (${bytes(l.received)} received)` : ''} · ` : ''}${esc([l.share, ...l.path.split('/').slice(0, -1)].join(' › '))} · ${l.expires_at ? `until ${esc(when(l.expires_at))}` : 'no end date'}${l.has_password ? ' · password' : ''}${l.mode !== 'upload' ? ` · ${linkUse(l)}` : ''}${me?.role === 'admin' && l.owner !== me.user ? ` · by ${esc(l.owner)}` : ''}</small></div>
-                <div style="display:flex;gap:6px"><button type="button" class="btn" data-copy="${esc(l.url)}">${icon('copy')}<span class="hide-phone">Copy</span></button><button type="button" class="btn danger" data-del="${esc(l.id)}">Remove</button></div></div>`).join('') : '<div class="empty" style="padding:30px 0">No shared links yet. Right-click a file or folder and choose "Share link".</div>'}</div>
+                <div style="display:flex;gap:6px"><button type="button" class="btn" data-copy="${esc(l.url)}">${icon('copy')}<span class="hide-phone">Copy</span></button><button type="button" class="btn danger" data-del="${esc(l.id)}">Remove</button></div></div>`).join('') : `<div class="empty" style="padding:30px 0">No shared links yet. ${coarse.matches ? 'Tap ⋯ on' : 'Right-click'} a file or folder and choose "Share link".</div>`}</div>
                 <div class="actions">${links.some((l) => l.owner === me?.user) ? '<button type="button" class="btn danger" data-end-all>End all my links</button>' : ''}<button type="button" class="btn primary" data-close>Done</button></div></div>`;
             wrap.querySelector('[data-close]').onclick = () => { wrap.hidden = true; wrap.innerHTML = ''; };
             const endAll = wrap.querySelector('[data-end-all]');
@@ -2181,6 +2288,7 @@
         leaveView();
         leavePhotos();
         closeSide();
+        searchId++;
         found = null;
         selected = new Set();
         inTrash = forShare;
@@ -2241,7 +2349,8 @@
     function paintUploads() {
         const live = uploads.filter((u) => !u.hideAt || u.hideAt > Date.now());
         $('uploads').hidden = !live.length;
-        $('uploads').innerHTML = live.map((u) => `<div class="up-row ${u.state}"><div class="up-name"><span>${esc(u.name)}</span><span>${esc(u.label)}</span></div><div class="up-bar"><span style="width:${u.pct}%"></span></div></div>`).join('');
+        $('uploads').innerHTML = live.map((u) => `<div class="up-row ${u.state}"><div class="up-name"><span>${esc(u.name)}</span><span>${esc(u.label)}</span>${u.state === 'failed' ? `<button type="button" class="up-close" data-up="${uploads.indexOf(u)}" aria-label="Close">×</button>` : ''}</div><div class="up-bar"><span style="width:${u.pct}%"></span></div></div>`).join('');
+        $('uploads').querySelectorAll('[data-up]').forEach((b) => { b.onclick = () => { uploads[Number(b.dataset.up)].hideAt = 1; paintUploads(); }; });
     }
     // Big files go in pieces. When the connection drops, the NAS says how much
     // it has, and the upload continues from there.
@@ -2279,9 +2388,9 @@
                 if (state !== 'done') group.failed += 1;
                 return state === 'done';
             }
-            Object.assign(u, { state, label, pct: 100, hideAt: Date.now() + (state === 'done' ? 4000 : 15000) });
+            Object.assign(u, { state, label, pct: 100, hideAt: state === 'done' ? Date.now() + 4000 : 0 });
             paintUploads();
-            setTimeout(paintUploads, state === 'done' ? 4100 : 15100);
+            if (state === 'done') setTimeout(paintUploads, 4100);
             return state === 'done';
         };
         const progress = (sent) => {
@@ -2400,9 +2509,9 @@
         } catch (err) {
             Object.assign(group, { state: 'failed', label: err.message });
         }
-        Object.assign(group, { pct: 100, hideAt: Date.now() + (group.state === 'done' ? 5000 : 20000) });
+        Object.assign(group, { pct: 100, hideAt: group.state === 'done' ? Date.now() + 5000 : 0 });
         paintUploads();
-        setTimeout(paintUploads, group.state === 'done' ? 5100 : 20100);
+        if (group.state === 'done') setTimeout(paintUploads, 5100);
         if (t.share === share && t.path === path) load();
     }
 
@@ -2613,7 +2722,7 @@
         else if ((e.key === 'Delete' || (e.key === 'Backspace' && e.metaKey)) && sel.length && access() === 'write') remove(sel);
         else if (e.key === 'F2' && sel.length === 1 && access() === 'write') { e.preventDefault(); rename(sel[0]); }
         else if (e.key === 'Backspace' || (e.altKey && e.key === 'ArrowUp')) { e.preventDefault(); if (found) clearSearch(); else up(); }
-        else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); selected = new Set(shown.map((x) => x.name)); paintSelection(); }
+        else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); selected = new Set(shown.map(keyOf)); paintSelection(); }
         else if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(e.key) && shown.length) {
             e.preventDefault();
             const cols = view === 'grid' ? Math.max(1, Math.round($('items').clientWidth / ($('items').firstElementChild?.offsetWidth || 150))) : 1;
@@ -2793,6 +2902,7 @@
         // "Files" in the app bar always lands on the person's own folder (the home), not where they left off.
         if (!VIEWS[id]) { go(push && me?.shares?.length ? firstShare().name : share, push ? '' : path, push); return; }
         closeSide();
+        searchId++;
         Object.entries(VIEWS).forEach(([k, el]) => { $(el).hidden = k !== id; });
         $('app').classList.add('in-view');
         current = id;
@@ -2863,6 +2973,7 @@
             // Not signed in yet is normal on opening the page; anything else, or a sign-in that was
             // just accepted and is not kept, is told to the person.
             if (!afterSignin && err.data?.signed_out) { showSignin(); return; }
+            if (err.offline) { showOffline(() => start(afterSignin)); return; }
             const text = err.data?.app_off
                 ? 'The Hub is turned off for you on this NAS. Ask the person who looks after it to turn it on.'
                 : err.data?.signed_out

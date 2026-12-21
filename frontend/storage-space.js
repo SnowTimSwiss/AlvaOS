@@ -7,6 +7,23 @@
 
 const poolSpace = {};
 let poolSpaceTimer = null;
+const spaceOpen = {};   // pools whose restore points are shown because space is wanted
+
+// "Free up space" on a full pool: open it at "What uses the space".
+function freeUpSpace(poolId) {
+    spaceOpen[poolId] = true;
+    showStorageTab(`space=${poolId}`);
+}
+
+async function showWantedSpace(poolId) {
+    if (wantedSpace !== String(poolId)) return;
+    wantedSpace = '';
+    spaceOpen[poolId] = true;
+    const report = poolSpace[poolId];
+    if (!report || (!report.result && report.state !== 'running')) await startPoolSpaceCheck(poolId);
+    else paintPoolSpace(poolId);
+    setTimeout(() => document.getElementById('pool-space')?.scrollIntoView({ block: 'start' }), 400);
+}
 
 function spaceAge(iso) {
     const when = new Date(iso || '');
@@ -35,7 +52,7 @@ function spaceRow(label, bytes, total, kind, extra) {
 function renderPoolSpace(poolId) {
     const report = poolSpace[poolId];
     const id = jsArg(poolId);
-    const head = '<h3>What uses the space</h3>';
+    const head = `<h3>What uses the space</h3>${spaceOpen[poolId] ? '<p class="space-sub" style="margin: -6px 0 10px;">To free space, delete old restore points below, or delete folders you no longer need (⋯ under Folders).</p>' : ''}`;
     if (!report) return `${head}<div class="pool-line">${icon('loader-circle')}<span>Loading…</span></div>`;
     if (report.state === 'running') {
         return `${head}<div class="pool-line">${icon('loader-circle')}<span>Measuring every folder. On a big pool this takes a few minutes; you can leave this page.</span></div>`;
@@ -67,7 +84,7 @@ function renderPoolSpace(poolId) {
     if (snaps.count) {
         const biggest = (snaps.items || []).filter((s) => s.exclusive_bytes > 0).slice(0, 5);
         rows.push(spaceRow(`Restore points (${snaps.count})`, snaps.exclusive_bytes, max, 'snap', `
-            ${biggest.length ? `<details class="space-more"><summary>Free up space</summary>
+            ${biggest.length ? `<details class="space-more" ${spaceOpen[poolId] ? 'open' : ''}><summary>Free up space</summary>
                 <p class="space-sub">Deleting a restore point frees about the size shown. Your files stay.</p>
                 ${biggest.map((s) => `
                     <div class="space-snap">

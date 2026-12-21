@@ -38,10 +38,20 @@ function severityIconName(severity) {
 
 window.showToast = function (message, type = 'info', options = {}) {
     if (typeof options !== 'object' || options === null) options = {};
+    // The NAS is off: nothing after that is news.
+    if (window.alvaosPoweredOff) return null;
+    // One toast per failure. While requests do not get through, every error is
+    // the same failure.
+    const problem = type === 'warning' || type === 'error';
+    const connection = window.alvaosConnection?.state();
+    const key = problem && (connection === 'offline' || connection === 'degraded') ? 'connection' : `${type}:${message}`;
+    const same = [...toastContainer.children].find((el) => el.dataset.key === key);
+    if (same && problem) return same;
     const toast = document.createElement('div');
     const sticky = options.sticky === true || type === 'warning' || type === 'error';
     const link = options.link || null;
     toast.className = `toast ${type}${sticky ? ' sticky' : ''}`;
+    toast.dataset.key = key;
 
     const iconHtml = window.alvaIcon
         ? window.alvaIcon(getToastIconName(type), 'toast-type-icon', 'aria-hidden="true"')
@@ -265,6 +275,8 @@ window.confirmModal = function (message, optionsOrOnConfirm, onCancel) {
         || message.toLowerCase().includes('wipe')
         || message.toLowerCase().includes('rollback')
         || message.toLowerCase().includes('restore');
+    // Risky confirmations start on Cancel, so that Enter never does the harm.
+    const focusCancel = options.focusCancel ?? (isDanger || /^(shut down|restart|turn on ssh|turn off)/i.test(message));
     const requireText = String(options.requireText || '').trim();
     const requireCheckbox = String(options.requireCheckbox || '').trim();
     const confirmLabel = options.confirmLabel || 'Confirm';
@@ -325,7 +337,7 @@ window.confirmModal = function (message, optionsOrOnConfirm, onCancel) {
         });
         checkboxEl?.addEventListener('change', sync);
         sync();
-        if (!input && !checkboxEl) confirmBtn.focus();
+        if (!input && !checkboxEl) (focusCancel ? dlg.$('#modal-cancel') : confirmBtn).focus();
         dlg.$('#modal-cancel').onclick = () => dlg.close();
         confirmBtn.onclick = () => {
             if (!valid()) {
@@ -397,8 +409,7 @@ window.showPrompt = window.promptModal;
 const UPDATE_CACHE_KEYS = {
     lastCheck: 'alvaos_update_last_check',
     available: 'alvaos_update_available',
-    version: 'alvaos_update_version',
-    dismissed: 'alvaos_update_dismissed_version'
+    version: 'alvaos_update_version'
 };
 
 function setUpdateBadge(show) {
@@ -406,58 +417,8 @@ function setUpdateBadge(show) {
     if (badge) badge.style.display = show ? 'inline-flex' : 'none';
 }
 
-function removeUpdateBanner() {
-    const existing = document.getElementById('update-banner');
-    if (existing) existing.remove();
-}
-
 function renderDashboardUpdatesCard(available, versionLabel) {
     if (window.alvaosDashboardUpdates) window.alvaosDashboardUpdates(!!available, available ? versionLabel : '');
-}
-
-function renderUpdateBanner(versionLabel, versionKey) {
-    // The dashboard shows updates in its own card and status line.
-    if (document.getElementById('card-updates') || document.getElementById('upd-status')) return;
-
-    const existing = document.getElementById('update-banner');
-    if (existing) {
-        const sub = existing.querySelector('.banner-sub');
-        if (sub) sub.textContent = `AlvaOS ${versionLabel} is ready to install.`;
-        existing.dataset.version = versionKey;
-        return;
-    }
-
-    // Once a session is enough: after that the sidebar says it (the dot under the name, the number on Updates).
-    try {
-        if (sessionStorage.getItem('alvaos_update_banner_seen') === versionKey) return;
-        sessionStorage.setItem('alvaos_update_banner_seen', versionKey);
-    } catch (e) { /* no storage: the banner shows on every page, as before */ }
-
-    const banner = document.createElement('div');
-    banner.id = 'update-banner';
-    banner.className = 'update-banner';
-    banner.dataset.version = versionKey;
-    banner.innerHTML = `
-        <div>
-            <div class="banner-title">Update available</div>
-            <div class="banner-sub">AlvaOS ${versionLabel} is ready to install.</div>
-        </div>
-        <div class="banner-actions">
-            <button class="btn-quiet" id="update-banner-dismiss">Not now</button>
-            <a class="btn-primary" href="updates.html">View update</a>
-        </div>
-    `;
-
-    const slot = document.getElementById('update-banner-slot') || document.querySelector('.content-scroll');
-    if (slot) {
-        slot.prepend(banner);
-        banner.querySelector('#update-banner-dismiss').addEventListener('click', () => {
-            const dismissedVersion = banner.dataset.version || 'unknown';
-            localStorage.setItem(UPDATE_CACHE_KEYS.dismissed, dismissedVersion);
-            removeUpdateBanner();
-            setUpdateBadge(false);
-        });
-    }
 }
 
 function applyUpdateIndicators({ available, version, checkedAt } = {}) {
@@ -478,25 +439,9 @@ function applyUpdateIndicators({ available, version, checkedAt } = {}) {
         ? version
         : (localStorage.getItem(UPDATE_CACHE_KEYS.version) || '');
 
-    if (!storedAvailable) {
-        localStorage.removeItem(UPDATE_CACHE_KEYS.dismissed);
-        removeUpdateBanner();
-        setUpdateBadge(false);
-        renderDashboardUpdatesCard(false, '');
-        return;
-    }
-
-    const versionLabel = storedVersion || 'Update';
-    const versionKey = storedVersion || 'unknown';
-    renderDashboardUpdatesCard(true, storedVersion);
-    const dismissedVersion = localStorage.getItem(UPDATE_CACHE_KEYS.dismissed) || '';
-    const show = versionKey !== dismissedVersion;
-    if (show) {
-        renderUpdateBanner(versionLabel, versionKey);
-    } else {
-        removeUpdateBanner();
-    }
-    setUpdateBadge(show);
+    // No banner: the number on Updates, the bell and the dashboard card say it.
+    renderDashboardUpdatesCard(storedAvailable, storedAvailable ? storedVersion : '');
+    setUpdateBadge(storedAvailable);
 }
 
 window.setUpdateIndicators = function (state) {

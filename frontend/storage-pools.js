@@ -9,6 +9,7 @@
 
 let storagePoolsCache = [];
 let openedPoolId = '';
+let wantedSpace = '';   // pool to show at "What uses the space" (#space=<id>)
 const poolActivity = {};
 let poolActivityTimer = null;
 let healthSettings = { scrub: 'monthly', start_hour: 3, smart: 'standard' };
@@ -67,7 +68,7 @@ function memberErrors(pool, member) {
 function poolState(pool) {
     const members = poolMembers(pool);
     const missing = Math.max(members.filter((m) => m.missing).length, Number(pool.missing_count || 0));
-    const failing = members.filter((m) => !m.missing && ((diskForMember(m) || {}).smart_status === 'failed' || memberErrors(pool, m) > 0));
+    const failing = members.filter((m) => !m.missing && (diskProblem(diskForMember(m)) || memberErrors(pool, m) > 0));
     if (pool.is_backup_disk && pool.mounted === false) {
         return { pill: '<span class="pill">Backup disk</span>', tone: '', line: { tone: 'info', text: 'Not connected. That is normal: connect it now and then, and AlvaOS copies your restore points to it.' } };
     }
@@ -95,11 +96,30 @@ function poolState(pool) {
         };
     }
     if (failing.length) {
+        const critical = failing.some((m) => (diskProblem(diskForMember(m)) || {}).severity === 'critical');
+        const many = failing.length > 1;
+        const what = critical ? (many ? 'are failing' : 'is failing') : (many ? 'report errors' : 'reports errors');
         return {
-            pill: '<span class="pill warn">Check disks</span>',
-            tone: 'notice',
-            line: { tone: 'warn', text: `${joinNames(failing.map((m) => memberName(m)))} ${failing.length > 1 ? 'report' : 'reports'} errors. Replace ${failing.length > 1 ? 'them' : 'it'} before ${failing.length > 1 ? 'they fail' : 'it fails'}.` },
+            pill: `<span class="pill ${critical ? 'bad' : 'warn'}">Check disks</span>`,
+            tone: critical ? 'attention' : 'notice',
+            line: {
+                tone: critical ? 'bad' : 'warn',
+                text: `${joinNames(failing.map((m) => memberName(m)))} ${what}. ${poolSafeSentence(pool)} Replace ${many ? 'them' : 'it'} soon.`.replace('  ', ' ')
+            },
             needsReplace: true
+        };
+    }
+    const percent = usageSummary(pool).percent;
+    if (!pool.is_system_pool && pool.mounted !== false && percent >= 85) {
+        const full = percent >= 95;
+        return {
+            pill: `<span class="pill ${full ? 'bad' : 'warn'}">${full ? 'Full' : 'Almost full'}</span>`,
+            tone: full ? 'attention' : 'notice',
+            line: {
+                tone: full ? 'bad' : 'warn',
+                text: `${full ? 'This pool is full: new files may not be saved.' : 'This pool is almost full.'} Files already there are safe. Delete old restore points or big folders, or add a disk.`
+            },
+            full: true
         };
     }
     return { pill: pool.is_system_pool ? '<span class="pill">Runs AlvaOS</span>' : '<span class="pill ok">Healthy</span>', tone: '', line: null };
@@ -211,7 +231,9 @@ function renderPools() {
         const detail = document.getElementById('pool-detail');
         detail.hidden = false;
         detail.innerHTML = renderPoolDetail(pool);
-        if (!pool.is_system_pool && typeof loadPoolSpace === 'function') loadPoolSpace(pool.id);
+        if (!pool.is_system_pool && typeof loadPoolSpace === 'function') {
+            loadPoolSpace(pool.id).then(() => showWantedSpace(pool.id));
+        }
         if (!pool.is_system_pool) refreshPoolFolders(pool.id);
         return;
     }
@@ -317,8 +339,11 @@ function renderPoolCard(pool) {
         if (state.needsReplace && !pool.is_system_pool) {
             actions.push(`<button type="button" class="btn-primary" onclick="event.stopPropagation(); showReplaceDiskDialog('${id}')">Replace disk</button>`);
         }
+        if (state.full) {
+            actions.push(`<button type="button" class="btn-primary" onclick="event.stopPropagation(); freeUpSpace('${id}')">Free up space</button>`);
+        }
         if (!pool.is_system_pool || poolProtection(pool).failures > 0) {
-            actions.push(`<button type="button" class="btn-quiet" onclick="event.stopPropagation(); showExpandPoolDialog('${id}', '${name}')">${pool.is_system_pool && state.needsReplace ? 'Replace mirror disk' : 'Add disk'}</button>`);
+            actions.push(`<button type="button" class="${state.full ? 'btn-secondary' : 'btn-quiet'}" onclick="event.stopPropagation(); showExpandPoolDialog('${id}', '${name}')">${pool.is_system_pool && state.needsReplace ? 'Replace mirror disk' : 'Add disk'}</button>`);
         }
     }
     return `
@@ -350,8 +375,9 @@ function renderPoolCard(pool) {
 function memberChip(pool, member) {
     if (member.missing) return `<span class="member-chip missing"><span class="dot bad"></span>Missing disk</span>`;
     const disk = diskForMember(member) || {};
-    const bad = disk.smart_status === 'failed' || memberErrors(pool, member) > 0;
-    const dot = bad ? 'bad' : disk.smart_status === 'healthy' ? 'ok' : '';
+    const problem = diskProblem(member.path ? diskForMember(member) : null);
+    const bad = (problem && problem.severity === 'critical') || memberErrors(pool, member) > 0;
+    const dot = bad ? 'bad' : problem ? 'warn' : disk.smart_status === 'healthy' ? 'ok' : '';
     const number = diskNumber(disk);
     const size = sizeText(disk.size_bytes || member.size_bytes);
     const label = `${number ? `Disk ${number}` : `Disk ${member.devid}`}${size ? ` · ${size}` : ''}`;
@@ -372,9 +398,18 @@ function renderPoolDetail(pool) {
     const running = isJobRunning(act);
 
     const headActions = [];
+    if (state.full) {
+        headActions.push(`<button type="button" class="btn-primary" onclick="freeUpSpace('${id}')">Free up space</button>`);
+    }
     if (!system) {
         headActions.push(`<button type="button" class="btn-secondary" onclick="showExpandPoolDialog('${id}', '${name}')">${icon('plus')} Add disk</button>`);
     }
+    const menu = [{ label: 'Details', onclick: `showPoolDetails('${id}')` }];
+    if (!system) {
+        if (!running) menu.push({ label: 'Replace a disk', onclick: `showReplaceDiskDialog('${id}')` });
+        menu.push({ label: 'Remove pool', onclick: `deletePool('${id}', '${name}')`, danger: true });
+    }
+    headActions.push(moreMenu(menu, `More for ${pool.name}`));
 
     return `
         <button type="button" class="pool-back" onclick="showStorageTab('pools')">← All pools</button>
@@ -410,25 +445,25 @@ function renderPoolDetail(pool) {
 
         ${system ? '' : renderActivitySection(pool, act)}
 
-        <details class="sysinfo">
-            <summary>${icon('settings-2')} Details <span class="chev">${icon('chevron-down')}</span></summary>
-            <div class="kv-grid">
+        `;
+}
+
+// Technical facts of a pool, for whoever wants them.
+function showPoolDetails(poolId) {
+    const pool = storagePoolsCache.find((p) => String(p.id) === String(poolId));
+    if (!pool) return;
+    openDialog({
+        title: `Details of “${escapeHtml(pool.name)}”`,
+        body: `
+            <div class="kv-grid" style="padding: 0;">
                 <div><div class="k">Layout</div><div class="v">${escapeHtml(pool.raid_level || 'single')}</div></div>
                 <div><div class="k">Mounted at</div><div class="v">${escapeHtml(pool.mount_point || '–')}</div></div>
-                <div><div class="k">UUID</div><div class="v">${escapeHtml(pool.uuid || pool.id)}</div></div>
+                <div style="grid-column: 1 / -1;"><div class="k">UUID</div><div class="v">${escapeHtml(pool.uuid || pool.id)}</div></div>
                 <div style="grid-column: 1 / -1;"><div class="k">Disks</div><div class="v">${poolMembers(pool).map((m) => escapeHtml(`${memberName(m)} · ${m.path || 'missing'}`)).join('<br>')}</div></div>
-                ${renderErrorCounters(act)}
-            </div>
-            ${system ? '' : `
-            <div class="danger-zone">
-                <span>Replace a disk that works, for example with a bigger one.</span>
-                <button type="button" class="btn-secondary" onclick="showReplaceDiskDialog('${id}')" ${running ? 'disabled title="Wait until the current job is done"' : ''}>Replace a disk</button>
-            </div>
-            <div class="danger-zone" style="margin-top: -8px;">
-                <span>Take this pool out of AlvaOS. You choose whether its data stays on the disks.</span>
-                <button type="button" class="btn-danger-quiet" onclick="deletePool('${id}', '${name}')">Remove pool</button>
-            </div>`}
-        </details>`;
+                ${renderErrorCounters(poolActivity[pool.id] || {})}
+            </div>`,
+        actions: '<button type="button" class="btn-secondary" data-close>Close</button>',
+    });
 }
 
 // ── Folders of a pool ────────────────────────────────────────────────────────
@@ -438,7 +473,7 @@ const poolFolders = {};
 function renderPoolFolders(poolId) {
     const id = jsArg(poolId);
     const data = poolFolders[poolId];
-    const head = `<h3>Folders <span class="pool-actions"><button type="button" class="btn-secondary" onclick="manageSubvolumes('${id}')">${icon('plus')} New folder</button></span></h3>`;
+    const head = `<h3>Folders <span class="pool-actions"><button type="button" class="btn-secondary" onclick="newFolder('${id}')">${icon('plus')} New folder</button></span></h3>`;
     if (!data) return `${head}<div class="pool-line">${icon('loader-circle')}<span>Loading…</span></div>`;
     if (!data.length) return `${head}<div class="pool-line">${icon('folder')}<span>No folders yet. Folders keep files apart: each one can be shared and backed up on its own.</span></div>`;
     const space = ((poolSpace[poolId] || {}).result || {}).folders || [];
@@ -447,7 +482,8 @@ function renderPoolFolders(poolId) {
         const shared = sharesCache.some((sh) => sh.path === folder.path || String(sh.path).startsWith(`${folder.path}/`));
         return `<div class="folder-row">${icon('folder')}<span class="folder-name">${escapeHtml(folder.name)}</span>
             ${measured ? `<span class="folder-size">${escapeHtml(sizeText(measured.bytes))}</span>` : ''}
-            <span class="tag">${shared ? 'Shared' : 'Not shared'}</span></div>`;
+            <span class="tag">${shared ? 'Shared' : 'Not shared'}</span>
+            ${moreMenu([{ label: 'Delete folder', onclick: `deleteSubvolume('${jsArg(poolId)}', '${jsArg(folder.name)}')`, danger: true }], `More for ${folder.name}`)}</div>`;
     }).join('')}`;
 }
 
@@ -647,9 +683,10 @@ function renderMemberRow(pool, member, running) {
     }
     const disk = diskForMember(member) || {};
     const errors = memberErrors(pool, member);
-    const failing = disk.smart_status === 'failed' || errors > 0;
+    const problem = diskProblem(disk);
+    const failing = !!problem || errors > 0;
     const pills = [
-        disk.smart_status === 'failed' ? '<span class="pill bad">Failing</span>' : '',
+        problem ? diskHealthPill(disk) : '',
         errors ? `<span class="pill warn">${plural(errors, 'I/O error')}</span>` : ''
     ].join('');
     // One line per disk: health dot, name, and "Health details" for the rest.
@@ -710,34 +747,56 @@ async function cancelScrub(poolId) {
     loadPools();
 }
 
+// The member the dialog starts on: a missing one, else the failing one. With
+// no clear answer nothing is chosen, so nobody replaces a healthy disk by habit.
+function suggestedReplacement(pool) {
+    const members = poolMembers(pool);
+    const missing = members.find((m) => m.missing);
+    if (missing) return missing.devid;
+    const score = (m) => {
+        const problem = diskProblem(diskForMember(m));
+        if (problem && problem.severity === 'critical') return 3;
+        if (memberErrors(pool, m) > 0) return 2;
+        return problem ? 1 : 0;
+    };
+    const worst = Math.max(0, ...members.map(score));
+    const hits = members.filter((m) => score(m) === worst);
+    return worst > 0 && hits.length === 1 ? hits[0].devid : undefined;
+}
+
 // Replace one member with an empty disk of at least the same size.
 async function showReplaceDiskDialog(poolId, devid) {
     const pool = storagePoolsCache.find((p) => String(p.id) === String(poolId));
     if (!pool) return;
     const members = poolMembers(pool);
-    const found = await loadEmptyDisks();
+    const found = await loadEmptyDisks({ quietWhenNone: true });
     if (!found) return;
 
-    const failingFirst = members.slice().sort((a, b) => Number(b.missing) - Number(a.missing));
-    const initial = devid !== undefined ? devid : (failingFirst[0] || {}).devid;
+    const initial = devid !== undefined ? devid : suggestedReplacement(pool);
+    const optionLabel = (m) => {
+        if (m.missing) return `Missing disk${m.size_bytes ? ` (${sizeText(m.size_bytes)})` : ''}`;
+        const disk = diskForMember(m);
+        const serial = disk ? diskSerialTail(disk) : '';
+        const flag = diskProblem(disk) || memberErrors(pool, m) > 0 ? ' – failing' : '';
+        return `${memberName(m)}${serial ? ` · ${serial}` : ''}${flag}`;
+    };
+    // A missing disk may not report its size: then the biggest one counts.
+    const neededBytes = (m) => Number(m.size_bytes) || Math.max(0, ...members.map((x) => Number(x.size_bytes) || 0));
     const dlg = openDialog({
         title: `Replace a disk in “${escapeHtml(pool.name)}”`,
         actions: `
             <button type="button" class="btn-secondary" data-act="cancel" data-close>Cancel</button>
             <button type="button" class="btn-primary" data-act="ok">Replace disk</button>`,
         body: `
-                The data is copied onto the new disk while the pool keeps running. A missing disk is rebuilt from its mirror. Afterwards the old disk can be removed.
-                <div style="margin-top: 1rem; font-weight: 600;">Disk to replace</div>
+                The data is copied onto the new disk while the pool keeps running.
+                <label for="replace-source" style="display: block; margin-top: 1rem; font-weight: 600;">Disk to replace</label>
                 <select id="replace-source" style="width: 100%; margin-top: 6px;">
-                    ${members.map((m) => {
-                        const disk = diskForMember(m);
-                        const label = m.missing ? `Missing disk${m.size_bytes ? ` (${sizeText(m.size_bytes)})` : ''}` : memberName(m);
-                        return `<option value="${escapeHtml(m.devid)}" data-bytes="${Number(m.size_bytes) || 0}" ${Number(m.devid) === Number(initial) ? 'selected' : ''}>${escapeHtml(label)}</option>`;
-                    }).join('')}
+                    ${initial === undefined ? '<option value="" selected disabled>Choose the disk to replace…</option>' : ''}
+                    ${members.map((m) => `<option value="${escapeHtml(m.devid)}" data-bytes="${neededBytes(m)}" ${Number(m.devid) === Number(initial) ? 'selected' : ''}>${escapeHtml(optionLabel(m))}</option>`).join('')}
                 </select>
                 <div style="margin-top: 1rem; font-weight: 600;">New disk</div>
                 <div id="replace-targets" class="choice-list" style="margin-top: 6px;"></div>
-                <div id="replace-hint" style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 8px;"></div>`,
+                <div id="replace-hint" style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 8px;"></div>`,
     });
     const overlay = dlg.dialog;
 
@@ -746,16 +805,17 @@ async function showReplaceDiskDialog(poolId, devid) {
     const hint = overlay.querySelector('#replace-hint');
     const okBtn = overlay.querySelector('[data-act="ok"]');
     const renderTargets = () => {
-        const need = Number(source.selectedOptions[0]?.dataset.bytes || 0);
+        const need = source.value ? Number(source.selectedOptions[0].dataset.bytes || 0) : 0;
         const fits = found.empty.filter((d) => !need || Number(d.size_bytes || 0) >= need);
         const tooSmall = found.empty.length - fits.length;
+        const size = sizeText(need || Math.min(...members.map(neededBytes)));
         targets.innerHTML = fits.map((d, i) => `
             <label class="choice">
                 <input type="radio" name="replace-target" value="${escapeHtml(d.path)}" ${i === 0 ? 'checked' : ''}>
                 <div class="disk-choice">${diskHealthDot(d)}<strong>${escapeHtml(diskTitle(d))}</strong></div>
-            </label>`).join('') || '<div class="pool-line warn">No empty disk is large enough. Connect a disk at least as large as the one you replace.</div>';
-        hint.textContent = tooSmall ? `${tooSmall} empty disk(s) are smaller than the disk being replaced and are not listed.` : '';
-        okBtn.disabled = !fits.length;
+            </label>`).join('') || `<div class="pool-line warn">No empty disk is large enough. You need an empty disk of at least ${escapeHtml(size)}: put one in, then press Replace again.</div>`;
+        hint.textContent = fits.length && tooSmall ? `${plural(tooSmall, 'empty disk')} too small to be used (at least ${size} needed).` : '';
+        okBtn.disabled = !fits.length || !source.value;
     };
     source.addEventListener('change', renderTargets);
     renderTargets();
@@ -763,7 +823,8 @@ async function showReplaceDiskDialog(poolId, devid) {
     const close = () => dlg.close();
     okBtn.onclick = async () => {
         const target = overlay.querySelector('input[name="replace-target"]:checked');
-        if (!target) return;
+        if (!target || !source.value) return;
+        const sourceDevid = Number(source.value);
         const sourceLabel = source.selectedOptions[0].textContent;
         const targetDisk = diskByPath(target.value);
         const targetLabel = targetDisk ? diskTitle(targetDisk) : target.value;
@@ -775,10 +836,10 @@ async function showReplaceDiskDialog(poolId, devid) {
             details: [{ label: 'Pool', value: pool.name }, { label: 'Replace', value: sourceLabel }, { label: 'With', value: targetLabel }]
         })) return;
         try {
-            showSuccess((await poolPost(poolId, 'replace', { source: Number(source.value), target: target.value })).message);
+            showSuccess((await poolPost(poolId, 'replace', { source: sourceDevid, target: target.value })).message);
         } catch (error) {
             showError(error.message);
         }
-        loadPools();
+        showStorageTab(`pool=${poolId}`);   // the progress is shown on the pool
     };
 }

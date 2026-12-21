@@ -151,3 +151,40 @@ def test_an_app_can_open_in_the_hubs_window_through_its_proxy_port(tmp_path):
     # An app that is not shown is not proxied, whatever its window setting.
     settings, _ = hub_apps.save({"store": {"jellyfin": {"shown": False}}}, ["anna"], path=path, store_ids=ids)
     assert hub_apps.embed_targets(settings, apps) == {}
+
+
+def _share(name, **extra):
+    return {"name": name, "path": f"/pool/{name}", "protocol": "smb", **extra}
+
+
+FOLDERS = [_share("Photos"), _share("Familienfotos"), _share("Documents"), _share("anna", personal_for="anna"),
+           _share("anna-photos", hub_for="anna"), _share("Pictures", protocol="nfs")]
+
+
+def test_folders_named_for_pictures_are_photo_libraries_until_the_admin_chooses(tmp_path):
+    path = str(tmp_path / "hub.json")
+    assert hub_apps.libraries("photos", FOLDERS, hub_apps.load(path)) == ["Familienfotos", "Photos"]
+    assert hub_apps.libraries("calendar", FOLDERS, hub_apps.load(path)) == []
+    # Changing something else is not a choice.
+    hub_apps.save({"apps": {"chat": {"enabled": False}}}, [], path)
+    assert hub_apps.libraries("photos", FOLDERS, hub_apps.load(path)) == ["Familienfotos", "Photos"]
+    photos = next(a for a in hub_apps.overview(hub_apps.load(path), FOLDERS) if a["id"] == "photos")
+    assert photos["libraries"] == ["Familienfotos", "Photos"] and photos["libraries_automatic"]
+
+
+def test_the_admins_choice_stays_also_when_it_is_nothing(tmp_path):
+    path = str(tmp_path / "hub.json")
+    names = [s["name"] for s in FOLDERS]
+    for choice in (["Documents"], []):
+        hub_apps.save({"apps": {"photos": {"libraries": choice}}}, [], path, shares=names)
+        hub_apps.save({"apps": {"chat": {"enabled": False}}}, [], path)   # a later, unrelated change
+        assert hub_apps.libraries("photos", FOLDERS, hub_apps.load(path)) == choice
+
+
+def test_an_older_settings_file_keeps_its_list(tmp_path):
+    path = tmp_path / "hub.json"
+    path.write_text(json.dumps({"apps": {"photos": {"libraries": ["Documents"]}}}))
+    assert hub_apps.libraries("photos", FOLDERS, hub_apps.load(str(path))) == ["Documents"]
+    # An empty list there was written by itself, not chosen.
+    path.write_text(json.dumps({"apps": {"photos": {"enabled": True, "libraries": []}}}))
+    assert hub_apps.libraries("photos", FOLDERS, hub_apps.load(str(path))) == ["Familienfotos", "Photos"]

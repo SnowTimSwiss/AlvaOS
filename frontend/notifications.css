@@ -509,11 +509,10 @@ html.modal-open { overflow: hidden; }
 }
 
 @media (max-width: 760px) {
-    /* On a phone toasts come from the bottom, above the feedback button,
-       and never cover the menu button. */
+    /* On a phone toasts come from the bottom and never cover the menu button. */
     .toast-container {
         top: auto;
-        bottom: 64px;
+        bottom: 12px;
         right: 10px;
         left: 10px;
         flex-direction: column-reverse;

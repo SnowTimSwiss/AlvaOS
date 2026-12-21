@@ -1,9 +1,9 @@
 // AlvaOS Updates page.
 //
 // The first screen says in one sentence whether AlvaOS is up to date, shows
-// what is new when it is not, and offers one button. App updates, security updates, going
-// back to an earlier version, USB installs, history and automatic updates are folded
-// away below. API_BASE comes from app.js.
+// what is new when it is not, and offers one button. App updates and security
+// updates follow. Settings, USB installs, history, going back to an earlier
+// version and choosing packages open as dialogs. API_BASE comes from app.js.
 
 let lastCheck = null;          // last /updates/alvaos/check answer
 let debianState = null;        // last /updates/debian/check answer
@@ -70,6 +70,65 @@ function cleanVersion(tag) {
     return String(tag || '').trim().replace(/^v(?=\d)/i, '');
 }
 
+// ── Dialogs ─────────────────────────────────────────────────────────────────
+// Each dialog borrows its content from #upd-stash and puts it back on close.
+
+let panelDialog = null;
+
+function closePanel() {
+    panelDialog?.close();
+}
+
+function openPanel(id, title, actions) {
+    closePanel();
+    const panel = $(`upd-panel-${id}`);
+    panelDialog = window.openDialog({
+        title,
+        actions: actions || '<button type="button" class="btn-primary" data-close>Done</button>',
+        onClose: () => { $('upd-stash').appendChild(panel); panelDialog = null; },
+    });
+    panelDialog.body.appendChild(panel);
+    return panelDialog;
+}
+
+const PANELS = {
+    usb: () => {
+        const dlg = openPanel('usb', 'Install from a USB stick',
+            '<button type="button" class="btn-secondary" data-close>Close</button><button type="button" class="btn-primary" id="upd-offline-scan">Look for packages</button>');
+        dlg.$('#upd-offline-scan').addEventListener('click', scanOffline);
+    },
+    history: () => { openPanel('history', 'Update history'); loadHistory(); },
+    rollback: () => openPanel('rollback', 'Go back to an earlier version', '<button type="button" class="btn-secondary" data-close>Close</button>'),
+    settings: () => openPanel('settings', 'Update settings'),
+    packages: () => {
+        const dlg = openPanel('packages', 'Choose packages',
+            '<button type="button" class="btn-secondary" data-close>Cancel</button><button type="button" class="btn-primary" id="upd-system-install-selected">Install selected</button>');
+        dlg.$('#upd-system-install-selected').addEventListener('click', () => {
+            const packages = dlg.$$('.upd-pkg-box:checked').map((b) => b.value);
+            if (!packages.length) {
+                window.showToast('Choose at least one package.', 'info', { record: false });
+                return;
+            }
+            closePanel();
+            applyDebian(packages);
+        });
+    },
+};
+
+// One calm block when the NAS does not answer, instead of several half pages.
+function showLoadFailure(failed) {
+    $('upd-content').hidden = failed;
+    $('upd-head-actions').hidden = failed;
+    $('upd-load-failure').hidden = !failed;
+    if (failed) {
+        window.renderLoadFailure($('upd-load-failure'), {
+            title: 'Could not load the updates',
+            detail: 'The NAS did not answer. Nothing was changed.',
+            onRetry: () => window.location.reload(),
+        });
+    }
+}
+
 // ── Status line ─────────────────────────────────────────────────────────────
 
 function setStatus(level, title, sub, { install = false, check = true } = {}) {
@@ -82,6 +141,7 @@ function setStatus(level, title, sub, { install = false, check = true } = {}) {
     $('upd-sub').textContent = sub;
     $('upd-install-btn').hidden = !install;
     $('upd-check-btn').hidden = !check;
+    $('upd-usb-btn').hidden = true;
 }
 
 // Release notes are Markdown from GitHub. Show headings, lists and paragraphs
@@ -173,10 +233,15 @@ async function checkAlvaos(force = false) {
         const res = await apiFetch(`/updates/alvaos/check?channel=${encodeURIComponent(channel)}${force ? '&force=1' : ''}`);
         if (!res) return;
         const data = await readJson(res);
-        if (!res.ok || !data || data.error) {
+        if (!data || res.status >= 500) {
+            showLoadFailure(true);
+            return;
+        }
+        if (!res.ok || data.error) {
             $('upd-notes').hidden = true;
             setStatus('warn', 'Could not look for updates',
-                'AlvaOS could not reach GitHub. Check the internet connection, or install from a USB stick below.', { check: true });
+                'AlvaOS could not reach GitHub. Check the internet connection, or install from a USB stick.', { check: true });
+            $('upd-usb-btn').hidden = false;
             if (data?.current_version) $('upd-current-version').textContent = cleanVersion(data.current_version);
             return;
         }
@@ -185,7 +250,7 @@ async function checkAlvaos(force = false) {
         }
         renderCheck(data);
     } catch (_err) {
-        setStatus('warn', 'Could not look for updates', 'The NAS did not answer. Try again in a moment.', { check: true });
+        showLoadFailure(true);
     } finally {
         $('upd-check-btn').disabled = false;
         $('upd-check-btn').textContent = 'Check again';
@@ -523,7 +588,7 @@ async function applyOsUpgrade() {
         if (!res.ok || !data.success) {
             window.showToast(apiErrorMessage(res, data, 'The release upgrade did not finish'), 'error');
         } else {
-            window.showToast('Release upgrade done. Restart the NAS in Settings › Power & hardware.', 'success');
+            window.showToast('Release upgrade done. Restart the NAS in Settings › Power.', 'success');
         }
     } catch (_err) {
         window.showToast('The release upgrade did not finish', 'error');
@@ -548,8 +613,7 @@ async function loadRollback() {
             : `${window.alvaIcon ? window.alvaIcon('triangle-alert', '', 'aria-hidden="true"') : ''}<span><strong>Safety net not ready yet.</strong> The signed package of ${current} is fetched from its release as soon as the NAS is online, so a failed update can go back to it.</span>`;
         wayBack.classList.toggle('warn', !data.way_back_ready);
     }
-    const section = $('upd-rollback');
-    section.hidden = versions.length === 0;
+    $('upd-rollback-item').hidden = versions.length === 0;
     if (!versions.length) return;
     const list = $('upd-rollback-list');
     list.innerHTML = versions.map((v) => `
@@ -574,7 +638,7 @@ async function rollback(version) {
             window.showToast(apiErrorMessage(res, data, 'Going back did not work'), 'error');
             return;
         }
-        $('upd-rollback').open = false;
+        closePanel();
         startTransition(`Going back to AlvaOS ${cleanVersion(version)}`);
     } catch (_err) {
         window.showToast('Going back did not work', 'error');
@@ -622,7 +686,7 @@ async function applyOffline(path, type) {
             return;
         }
         if (type === 'alvaos') {
-            $('upd-offline').open = false;
+            closePanel();
             startTransition('Installing AlvaOS from the USB stick');
         } else {
             window.showToast('Package installed', 'success');
@@ -678,7 +742,10 @@ async function loadHistory() {
 async function loadSettings() {
     const res = await apiFetch('/updates/settings').catch(() => null);
     const data = await readJson(res);
-    if (!res?.ok || !data) return;
+    // Switches that were never confirmed by the NAS stay unusable.
+    const known = !!(res?.ok && data);
+    ['set-auto-check', 'set-auto-apply', 'set-auto-apply-debian', 'set-channel'].forEach((id) => { $(id).disabled = !known; });
+    if (!known) return;
     $('set-auto-check').checked = !!data.auto_check;
     $('set-auto-apply').checked = !!data.auto_apply;
     $('set-auto-apply-debian').checked = !!data.auto_apply_debian;
@@ -717,17 +784,17 @@ async function init() {
     $('upd-check-btn').addEventListener('click', () => checkAlvaos(true));
     $('upd-install-btn').addEventListener('click', () => installAlvaos());
     $('upd-system-install').addEventListener('click', () => applyDebian(null));
-    $('upd-system-install-selected').addEventListener('click', () => {
-        const packages = Array.from(document.querySelectorAll('.upd-pkg-box:checked')).map((b) => b.value);
-        if (!packages.length) {
-            window.showToast('Choose at least one package.', 'info', { record: false });
-            return;
-        }
-        applyDebian(packages);
+    $('upd-system-more').addEventListener('click', PANELS.packages);
+    $('upd-settings-btn').addEventListener('click', PANELS.settings);
+    document.querySelectorAll('[data-panel]').forEach((btn) => btn.addEventListener('click', () => {
+        $('upd-menu').open = false;
+        PANELS[btn.dataset.panel]();
+    }));
+    document.addEventListener('click', (event) => {
+        if (!$('upd-menu').contains(event.target)) $('upd-menu').open = false;
     });
     $('upd-os-upgrade-btn').addEventListener('click', applyOsUpgrade);
     $('upd-apps-all').addEventListener('click', () => updateApps(appUpdates.map((a) => a.app_id)));
-    $('upd-offline-scan').addEventListener('click', scanOffline);
     ['set-auto-check', 'set-auto-apply', 'set-auto-apply-debian'].forEach((id) => $(id).addEventListener('change', saveSettings));
     $('set-channel').addEventListener('change', async () => {
         await saveSettings();

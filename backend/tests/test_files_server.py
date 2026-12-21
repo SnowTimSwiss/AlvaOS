@@ -901,3 +901,47 @@ def test_a_login_with_an_unreadable_account_file_is_refused_not_dead_on_arrival(
     monkeypatch.setattr(fs.time, "sleep", lambda s: None)
     res = sign_in(client, "anna", "anna-pass")
     assert res.status_code == 503 and "Set-Cookie" not in res.headers
+
+
+def _shares_with(client, extra):
+    shares = json.loads(open(fs.SHARES_FILE).read())
+    shares.update(extra)
+    open(fs.SHARES_FILE, "w").write(json.dumps(shares))
+    return shares
+
+
+def test_a_photos_folder_shows_up_by_itself_only_for_people_who_may_open_it(client):
+    import hub_apps
+    _shares_with(client, {
+        "4": {"name": "Family-Photos", "path": "/mnt/alvaos/main/Family-Photos", "protocol": "smb",
+              "smb_permissions": {"anna": "read"}},
+        "5": {"name": "anna-photos", "path": "/mnt/alvaos/main/anna-photos", "protocol": "smb", "hub_for": "anna",
+              "smb_permissions": {"anna": "write"}},
+    })
+    sign_in(client, "anna", "anna-pass")
+    assert [s["share"] for s in client.get("/api/photos/sources").get_json()["sources"]] == ["Family-Photos"]
+    sign_in(client, "ben", "ben-pass")                                  # may not open it
+    assert client.get("/api/photos/sources").get_json()["sources"] == []
+    assert client.get("/api/media?share=Family-Photos").status_code == 404
+    # The admin chose "none": that stays.
+    hub_apps.save({"apps": {"photos": {"libraries": []}}}, ["anna", "ben"], shares=["Family-Photos"])
+    sign_in(client, "anna", "anna-pass")
+    assert client.get("/api/photos/sources").get_json()["sources"] == []
+
+
+def test_deleting_answers_what_undo_needs(client, monkeypatch):
+    monkeypatch.setattr(files_manager, "run_helper",
+                        lambda args, timeout=600, user=None: ({"id": f"stamp-{args[-1]}"}, ""))
+    sign_in(client, "anna", "anna-pass")
+    got = client.post("/api/delete", json={"share": "Anna", "path": "", "names": ["a.txt", "b"]}, headers=H).get_json()
+    assert got["trashed"] == ["stamp-a.txt", "stamp-b"]
+
+
+def test_sign_in_and_uploads_work_over_the_local_name(client, monkeypatch):
+    monkeypatch.setattr(files_manager, "pipe_helper", lambda args, stream, user=None: ({"size": 1}, ""))
+    at = {"base_url": "http://alvanas.local:8090"}
+    assert client.post("/api/login", json={"username": "anna", "password": "anna-pass"}, **at).status_code == 200
+    what = {"share": "Anna", "path": "", "name": "a.txt"}
+    assert client.post("/api/upload/piece", query_string={**what, "offset": "0"}, data=b"x", headers=H,
+                       content_type="application/octet-stream", **at).status_code < 300
+    assert client.post("/api/upload/finish", json={**what, "size": 1}, headers=H, **at).status_code == 201

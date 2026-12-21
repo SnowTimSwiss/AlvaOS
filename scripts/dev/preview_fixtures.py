@@ -457,7 +457,7 @@ def hub() -> dict[str, Any]:
         "apps": [
             app("files", "Files", "folder", "The shared folders in the browser: open, upload, share links, trash and previous versions."),
             app("photos", "Photos", "image", "Everyone's own photos and the family's photo libraries, newest first, by month.",
-                needs=["files"], personal="Photos", libraries=[], location={"mode": "personal"}),
+                needs=["files"], personal="Photos", libraries=["Photos"], libraries_automatic=True, location={"mode": "personal"}),
             app("calendar", "Calendar", "calendar", "Everyone's own calendars and tasks, and family calendars in shared folders.",
                 personal=".alvaos/calendar", libraries=[], location={"mode": "personal"}),
             app("contacts", "Contacts", "contact", "Everyone's address book, and shared ones for the household.",

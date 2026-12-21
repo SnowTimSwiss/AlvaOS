@@ -133,7 +133,7 @@
             state = await api();
             render();
         } catch (e) {
-            if ($('nut-desc')) $('nut-desc').textContent = e.message;
+            if ($('nut-desc')) $('nut-desc').textContent = 'Could not check for a UPS.';
         }
     }
 

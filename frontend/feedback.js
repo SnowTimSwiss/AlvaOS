@@ -1,16 +1,5 @@
 (function () {
     const FEEDBACK_EMAIL = 'feedback-alvaos@timserver.uk';
-    const DISMISS_FOREVER_KEY = 'alvaos_feedback_fab_dismissed_forever';
-    const DISMISS_SESSION_KEY = 'alvaos_feedback_fab_dismissed_session';
-
-    function shouldInit() {
-        const path = window.location.pathname || '';
-        if (path.includes('login.html') || path.includes('setup.html')) return false;
-        if (localStorage.getItem(DISMISS_FOREVER_KEY) === 'true') return false;
-        if (sessionStorage.getItem(DISMISS_SESSION_KEY) === 'true') return false;
-        return true;
-    }
-
     function notify(message, type = 'info') {
         if (window.showToast) {
             window.showToast(message, type);
@@ -159,76 +148,23 @@
         overlay.querySelector('#feedback-message')?.focus();
     }
 
-    let dismissOutsideHandler = null;
-
-    function closeFabDismissMenu() {
-        document.getElementById('feedback-fab-dismiss-menu')?.remove();
-        if (dismissOutsideHandler) {
-            document.removeEventListener('click', dismissOutsideHandler);
-            dismissOutsideHandler = null;
-        }
-    }
-
-    function openFabDismissMenu(wrap) {
-        if (document.getElementById('feedback-fab-dismiss-menu')) {
-            closeFabDismissMenu();
-            return;
-        }
-
-        const menu = document.createElement('div');
-        menu.id = 'feedback-fab-dismiss-menu';
-        menu.className = 'feedback-fab-dismiss-menu';
-        menu.innerHTML = `
-            <button type="button" class="feedback-fab-dismiss-option" data-action="session">Hide for now</button>
-            <button type="button" class="feedback-fab-dismiss-option" data-action="forever">Don't show again</button>
-        `;
-        wrap.appendChild(menu);
-
-        menu.querySelector('[data-action="session"]')?.addEventListener('click', () => {
-            sessionStorage.setItem(DISMISS_SESSION_KEY, 'true');
-            wrap.remove();
-            document.body.classList.remove('has-feedback-fab');
-        });
-        menu.querySelector('[data-action="forever"]')?.addEventListener('click', () => {
-            localStorage.setItem(DISMISS_FOREVER_KEY, 'true');
-            wrap.remove();
-            document.body.classList.remove('has-feedback-fab');
-        });
-
-        setTimeout(() => {
-            if (!menu.isConnected) return;
-            dismissOutsideHandler = (event) => {
-                if (!menu.contains(event.target) && event.target.id !== 'feedback-fab-close') closeFabDismissMenu();
-            };
-            document.addEventListener('click', dismissOutsideHandler);
-        }, 0);
-    }
-
+    // "Send feedback" sits in the account menu, above "Log out".
     function init() {
-        if (!shouldInit()) return;
-        if (document.getElementById('feedback-fab-wrap')) return;
+        const menu = document.getElementById('account-menu');
+        if (!menu || document.getElementById('feedback-menu-item')) return;
 
-        const wrap = document.createElement('div');
-        wrap.id = 'feedback-fab-wrap';
-        wrap.className = 'feedback-fab-wrap';
-        wrap.innerHTML = `
-            <button id="feedback-fab-close" class="feedback-fab-close" type="button" aria-label="Dismiss feedback button">
-                ${window.alvaIcon ? window.alvaIcon('x', '', 'aria-hidden="true"') : 'x'}
-            </button>
-            <button id="feedback-fab" class="feedback-fab" type="button">
-                ${window.alvaIcon ? window.alvaIcon('message-square', '', 'aria-hidden="true"') : ''}
-                <span>Feedback</span>
-            </button>
-        `;
-        document.body.appendChild(wrap);
-        // Room at the end of the page so the button never covers the last row.
-        document.body.classList.add('has-feedback-fab');
-        if (window.renderAlvaIcons) window.renderAlvaIcons(wrap);
-
-        wrap.querySelector('#feedback-fab')?.addEventListener('click', openModal);
-        wrap.querySelector('#feedback-fab-close')?.addEventListener('click', (event) => {
-            event.stopPropagation();
-            openFabDismissMenu(wrap);
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.id = 'feedback-menu-item';
+        item.setAttribute('role', 'menuitem');
+        item.textContent = 'Send feedback';
+        menu.insertBefore(item, menu.querySelector('button[onclick*="alvaosLogout"]'));
+        item.addEventListener('click', () => {
+            const account = document.getElementById('account-btn');
+            menu.hidden = true;
+            account?.setAttribute('aria-expanded', 'false');
+            account?.focus(); // focus returns here when the dialog closes
+            openModal();
         });
     }
 

@@ -991,7 +991,7 @@ def photo_sources():
             # "Already there" is the usual answer and fine.
             files_manager.run_helper(['files-mkdir', mine[own[0]]['path'], own[1]], user=as_user(session))
         sources.append({'share': own[0], 'path': own[1], 'own': True, 'writable': mine[own[0]]['access'] == 'write'})
-    for name in settings['apps']['photos'].get('libraries', []):
+    for name in hub_apps.libraries('photos', _read_json(SHARES_FILE).values(), settings):
         if name in mine and not any(s['share'] == name for s in sources):
             sources.append({'share': name, 'path': '', 'own': False})
     return jsonify({'sources': sources})
@@ -1816,17 +1816,22 @@ def delete():
         return jsonify({'error': 'Choose what to delete.'}), 400
     moved: list[str] = []
     failed: list[str] = []
+    trashed: list[str] = []
     for name in names:
         result, problem = files_manager.run_helper(['files-trash', share.get('root', share['path']), path, str(name)],
                                                    user=as_user(session))
         if result is not None:
             moved.append(str(name))
+            # For "Undo" (/api/trash/restore). Not for a folder someone shared with the person: its
+            # trash belongs to the one who shared it.
+            if result.get('id') and not share.get('granted_by'):
+                trashed.append(str(result['id']))
         else:
             failed.append(f'{name}: {problem}')
     if not moved:
         return jsonify({'error': '; '.join(failed) or 'Nothing was deleted.'}), 409
     _note(session, 'delete', path, moved)
-    return jsonify({'success': True, 'moved': moved, 'failed': failed})
+    return jsonify({'success': True, 'moved': moved, 'failed': failed, 'trashed': trashed})
 
 
 # ── Sharing a folder with people on the NAS (see _granted) ──────────────────

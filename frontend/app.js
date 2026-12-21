@@ -149,9 +149,76 @@ function installAuthenticatedFetch() {
             if (freshToken) headers['X-CSRF-Token'] = freshToken;
         }
 
-        return window.__alvaosNativeFetch(resource, { ...options, headers });
+        let response;
+        try {
+            response = await window.__alvaosNativeFetch(resource, { ...options, headers });
+        } catch (error) {
+            if (error?.name !== 'AbortError' && error?.name !== 'TimeoutError') connectionNote(resource, method, null);
+            throw error;
+        }
+        connectionNote(resource, method, response);
+        if (response.ok && method === 'POST' && apiPath(resource) === `${API_BASE}/system/power`) {
+            notePowerAction(options.body);
+        }
+        return response;
     };
 }
+
+// ── Connection state ─────────────────────────────────────────────────────────
+// One answer for every page to "can we trust what is shown?". 'unknown' until
+// the NAS has answered, 'offline' when requests do not get through, 'degraded'
+// when it answers with errors, 'ok' otherwise. The sidebar listens (nav.js).
+const failingReads = new Set();
+let answered = false;
+let offline = false;
+let leavingPage = false;
+let lastState = 'unknown';
+let recoveryTimer = null;
+
+window.addEventListener('pagehide', () => { leavingPage = true; });
+window.addEventListener('pageshow', () => { leavingPage = false; });
+
+function apiPath(resource) {
+    return new URL(typeof resource === 'string' ? resource : resource.url, window.location.origin).pathname;
+}
+
+function connectionState() {
+    if (offline) return 'offline';
+    if (failingReads.has(`${API_BASE}/alerts`) || failingReads.has(`${API_BASE}/system/info`) || failingReads.size > 1) return 'degraded';
+    return answered ? 'ok' : 'unknown';
+}
+
+// response null: the request never got an answer. Only reads count as "answers
+// with errors": an action can fail for good reasons of its own.
+function connectionNote(resource, method, response) {
+    if (leavingPage) return;
+    if (!response) {
+        offline = true;
+    } else {
+        offline = false;
+        answered = true;
+        if (method === 'GET') {
+            if (response.status >= 500) failingReads.add(apiPath(resource));
+            else failingReads.delete(apiPath(resource));
+        }
+    }
+    const state = connectionState();
+    if (state !== lastState) {
+        lastState = state;
+        document.dispatchEvent(new CustomEvent('alvaos-connection', { detail: state }));
+    }
+    const bad = state === 'offline' || state === 'degraded';
+    if (bad && !recoveryTimer) {
+        recoveryTimer = setTimeout(() => {
+            recoveryTimer = null;
+            if (window.alvaosPoweredOff) return;
+            const again = [...failingReads].slice(0, 3);
+            (again.length ? again : [`${API_BASE}/system/info`]).forEach((path) => window.fetch(path).catch(() => {}));
+        }, 10000);
+    }
+}
+
+window.alvaosConnection = { state: connectionState };
 
 window.alvaosStoreCsrfToken = storeCsrfToken;
 window.alvaosFetchCsrfToken = fetchCsrfToken;
@@ -210,14 +277,24 @@ window.alvaosFormatBytes = alvaosFormatBytes;
 // Addresses meant for other devices (\\name\share, smb://name/share) use the
 // NAS's name, not whatever is in this browser's address bar (it may be an IP
 // that changes, or localhost through a tunnel). nav.js keeps the name fresh.
-function alvaosNasHost() {
+function alvaosKnownName() {
     let name = '';
     try { name = localStorage.getItem('alvaos_nas_name') || ''; } catch (_e) { /* storage off */ }
     name = String(name).trim();
-    if (name && name !== 'unknown' && /^[a-z0-9-]+$/i.test(name)) return name;
-    return window.location.hostname;
+    return name && name !== 'unknown' && /^[a-z0-9-]+$/i.test(name) ? name : '';
+}
+
+function alvaosNasHost() {
+    return alvaosKnownName() || window.location.hostname;
 }
 window.alvaosNasHost = alvaosNasHost;
+
+// For http(s) addresses: phones often cannot resolve the bare name, name.local works.
+function alvaosWebHost() {
+    const name = alvaosKnownName();
+    return name ? `${name}.local` : window.location.hostname;
+}
+window.alvaosWebHost = alvaosWebHost;
 
 // Ends the session on the server too. Sessions outlive a backend restart, so
 // dropping the local token alone would leave it usable until it expires.
@@ -262,63 +339,90 @@ function showError(message) {
     }
 }
 
+// ── Restarting, shutting down, connection lost ──────────────────────────────
 let isReconnecting = false;
 
-function handleConnectionError() {
-    if (isReconnecting) return;
-    isReconnecting = true;
-
+function powerScreen(title, text, { spinning = false } = {}) {
+    document.getElementById('reconnect-overlay')?.remove();
+    document.querySelectorAll('.modal-overlay').forEach((el) => el.remove());
+    document.documentElement.classList.remove('modal-open');
     const overlay = document.createElement('div');
     overlay.id = 'reconnect-overlay';
-    overlay.style.cssText = `
-        position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-        background: var(--scrim); z-index: 20000;
-        display: flex; flex-direction: column;
-        align-items: center; justify-content: center;
-        color: white; backdrop-filter: blur(5px);
-    `;
+    overlay.className = 'power-screen';
+    overlay.setAttribute('role', 'alertdialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', title);
+    overlay.tabIndex = -1;
+    const icon = window.alvaIcon ? window.alvaIcon(spinning ? 'refresh-cw' : 'power', '', 'aria-hidden="true"') : '';
     overlay.innerHTML = `
-        <div style="font-size: 3rem; margin-bottom: 1rem; animation: spin 1s linear infinite;">${window.alvaIcon ? window.alvaIcon('refresh-cw', '', 'aria-hidden="true"') : '...'}</div>
-        <h2 style="margin-bottom: 0.5rem;">Connection Lost</h2>
-        <p style="color: var(--text-secondary);">Waiting for AlvaOS to come back online...</p>
-        <style>@keyframes spin { 100% { transform: rotate(360deg); } }</style>
-    `;
+        <div class="power-screen-icon${spinning ? ' spinning' : ''}">${icon}</div>
+        <h2>${escapeHtml(title)}</h2>
+        <p>${escapeHtml(text)}</p>`;
+    Array.from(document.body.children).forEach((el) => { el.inert = true; });
     document.body.appendChild(overlay);
     if (window.renderAlvaIcons) window.renderAlvaIcons(overlay);
+    overlay.focus();
+    return overlay;
+}
 
-    setTimeout(startPolling, 3000);
-
-    function startPolling() {
-        const interval = setInterval(async () => {
-            try {
-                const controller = new AbortController();
-                const id = setTimeout(() => controller.abort(), 2000);
-
-                const token = localStorage.getItem('alvaos_token');
-                const res = await fetch(`${API_BASE}/system/info`, {
-                    signal: controller.signal,
-                    headers: { 'Authorization': token || '' }
-                });
-                clearTimeout(id);
-
-                if (res.ok || res.status === 401) {
-                    clearInterval(interval);
-                    isReconnecting = false;
-                    document.getElementById('reconnect-overlay')?.remove();
-
-                    if (res.status === 401) {
-                        window.location.href = '/login.html';
-                    } else {
-                        if (window.showToast) window.showToast('We are back online!', 'success');
-                        if (window.alvaosDashboardRefresh) window.alvaosDashboardRefresh();
-                    }
-                }
-            } catch (e) {
-                // Still down, keep waiting
-            }
-        }, 3000);
+function notePowerAction(body) {
+    let action = '';
+    try { action = JSON.parse(body).action; } catch (_e) { return; }
+    if (action === 'shutdown') {
+        // The end: nothing more to wait for, and no more messages.
+        window.alvaosPoweredOff = true;
+        powerScreen('Shutting down.', 'You can switch it off in a minute.');
+    } else if (action === 'reboot') {
+        handleConnectionError({ restart: true });
     }
 }
+
+function handleConnectionError({ restart = false } = {}) {
+    if (isReconnecting || window.alvaosPoweredOff) return;
+    isReconnecting = true;
+
+    const overlay = restart
+        ? powerScreen('Restarting…', 'This page comes back by itself in a minute or two.', { spinning: true })
+        : powerScreen('Can’t reach the NAS', 'This page carries on by itself as soon as it answers.', { spinning: true });
+
+    const started = Date.now();
+    // After "Restart" the NAS still answers for a moment: wait until it has been away.
+    let wasAway = !restart;
+    const probe = async () => {
+        try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 2000);
+            const token = localStorage.getItem('alvaos_token');
+            const res = await window.fetch(`${API_BASE}/system/info`, {
+                signal: controller.signal,
+                headers: { 'Authorization': token || '' }
+            });
+            clearTimeout(timer);
+            if (!res.ok && res.status !== 401) {
+                wasAway = true;
+            } else if (wasAway || Date.now() - started > 90000) {
+                if (res.status === 401) {
+                    window.location.href = '/login.html';
+                } else if (restart) {
+                    storeCsrfToken(null);
+                    window.location.reload();
+                } else {
+                    overlay.remove();
+                    Array.from(document.body.children).forEach((el) => { el.inert = false; });
+                    isReconnecting = false;
+                    if (window.alvaosDashboardRefresh) window.alvaosDashboardRefresh();
+                }
+                return;
+            }
+        } catch (_e) {
+            wasAway = true; // still away, keep waiting
+        }
+        setTimeout(probe, 3000);
+    };
+    setTimeout(probe, 3000);
+}
+
+window.handleConnectionError = handleConnectionError;
 
 async function init() {
     try {
@@ -419,18 +523,21 @@ if (document.readyState === 'loading') {
 // A section that could not load is not an emergency and must not be painted in
 // the colour reserved for "you have to act now". It says what did not work, what
 // it means, and offers a way forward - per the No Fear UX rules in DESIGN.md.
+// options: title, detail (plain words), onRetry, details (raw text such as a
+// server message, shown only when "Details" is opened).
 function renderLoadFailure(container, options = {}) {
     if (!container) return;
     const title = options.title || 'Could not load this section';
     const detail = options.detail
-        || 'The NAS did not answer. It may still be starting up after an update.';
+        || 'The NAS did not answer. It may still be starting up.';
     const retryId = `retry-${Math.random().toString(36).slice(2, 9)}`;
 
     container.innerHTML = `
-        <div class="load-failure" style="grid-column: 1/-1;">
+        <div class="load-failure" role="status" style="grid-column: 1/-1;">
             <div class="load-failure-title">${escapeHtml(title)}</div>
             <p class="load-failure-detail">${escapeHtml(detail)}</p>
-            ${options.onRetry ? `<button class="btn-secondary" id="${retryId}">Try again</button>` : ''}
+            ${options.onRetry ? `<button type="button" class="btn-secondary" id="${retryId}">Try again</button>` : ''}
+            ${options.details ? `<details class="load-failure-more"><summary>Details</summary><p class="mono-text">${escapeHtml(options.details)}</p></details>` : ''}
         </div>
     `;
 
@@ -439,11 +546,13 @@ function renderLoadFailure(container, options = {}) {
         if (button) {
             button.addEventListener('click', () => {
                 button.disabled = true;
-                button.textContent = 'Retrying...';
-                Promise.resolve(options.onRetry()).catch(() => {
+                button.textContent = 'Trying…';
+                const restore = () => {
                     button.disabled = false;
                     button.textContent = 'Try again';
-                });
+                };
+                // If it failed again and the block was not redrawn, the button comes back.
+                Promise.resolve(options.onRetry()).then(restore, restore);
             });
         }
     }

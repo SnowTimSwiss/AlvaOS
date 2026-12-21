@@ -7,10 +7,8 @@
     // ── Network: where to open AlvaOS ────────────────────────────────────────
 
     function openUrl() {
-        const name = ($('current-hostname-display')?.textContent || '').trim();
         const port = window.location.port ? `:${window.location.port}` : '';
-        const host = name && name !== '-' ? `${name}.local` : window.location.hostname;
-        return `${window.location.protocol}//${host}${port}`;
+        return `${window.location.protocol}//${window.alvaosWebHost()}${port}`;
     }
 
     function renderOpenUrl() {

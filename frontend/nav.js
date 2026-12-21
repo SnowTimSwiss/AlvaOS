@@ -7,6 +7,7 @@
     const LEVEL_TEXT = { bad: 'Needs attention', warn: 'Worth a look', info: 'Online', ok: 'Online' };
     const LEVEL_DOT = { bad: 'critical', warn: 'warning', info: 'info', ok: 'online' };
     let ownStatus = true;  // false once a page (the dashboard) reports a richer status
+    let knownLevel = null; // nothing is called good until the NAS has said so
 
     function $(id) { return document.getElementById(id); }
 
@@ -21,12 +22,31 @@
     }
 
     function setStatus(level) {
-        const key = LEVEL_TEXT[level] ? level : 'ok';
-        const dot = document.querySelector('#brand-status .status-dot');
-        if (dot) dot.className = `status-dot ${LEVEL_DOT[key]}`;
-        const text = $('brand-status-text');
-        if (text) text.textContent = LEVEL_TEXT[key];
+        knownLevel = LEVEL_TEXT[level] ? level : 'ok';
+        paintStatus();
     }
+
+    // A lost connection beats whatever was known before.
+    function paintStatus() {
+        const connection = window.alvaosConnection?.state();
+        let dotClass = 'unknown';
+        let label = 'Checking…';
+        if (connection === 'offline') label = 'Not connected';
+        else if (connection === 'degraded') label = 'Status unknown';
+        else if (knownLevel) {
+            dotClass = LEVEL_DOT[knownLevel];
+            label = LEVEL_TEXT[knownLevel];
+        }
+        const dot = document.querySelector('#brand-status .status-dot');
+        if (dot) dot.className = `status-dot ${dotClass}`;
+        const text = $('brand-status-text');
+        if (text) text.textContent = label;
+    }
+
+    document.addEventListener('alvaos-connection', (event) => {
+        paintStatus();
+        if (event.detail === 'ok' && knownLevel === null) refreshOwnStatus();
+    });
 
     // Pages with their own, more complete view of the NAS (the dashboard) call
     // this; the brand then stops guessing from alerts on its own.
@@ -41,17 +61,16 @@
     async function refreshOwnStatus() {
         if (!ownStatus || !localStorage.getItem('alvaos_token')) return;
         if (document.getElementById('status-line')) return; // the dashboard reports itself
-        let level = 'ok';
         try {
             const response = await fetch('/api/v1/alerts');
-            if (response.ok) {
-                const data = await response.json();
-                if (Number(data?.summary?.critical) > 0) level = 'bad';
-                else if (Number(data?.summary?.warning) > 0) level = 'warn';
-            }
-        } catch (_e) { /* offline: app.js shows the reconnect overlay */ }
-        // An update is news, not a state of the NAS: the number on Updates says it.
-        if (ownStatus) setStatus(level);
+            if (!response.ok) return;
+            const data = await response.json();
+            let level = 'ok';
+            if (Number(data?.summary?.critical) > 0) level = 'bad';
+            else if (Number(data?.summary?.warning) > 0) level = 'warn';
+            // An update is news, not a state of the NAS: the number on Updates says it.
+            if (ownStatus) setStatus(level);
+        } catch (_e) { /* offline: the connection state says so */ }
     }
 
     async function loadName() {
@@ -183,6 +202,7 @@
         setupTheme();
         setupDrawer();
         setupAccount();
+        paintStatus();
         loadName();
         refreshOwnStatus();
         setInterval(refreshOwnStatus, STATUS_POLL_MS);

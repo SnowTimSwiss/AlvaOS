@@ -185,7 +185,7 @@ function accessEditorHtml(share) {
     const guest = !!(share && share.guest_access);
     const readOnly = !!(share && share.read_only);
     return `
-        <div class="choice-list" style="margin-top: 6px;">
+        <div class="choice-list modal-row share-who" style="margin-top: 6px;">
             <label class="choice">
                 <input type="radio" name="share-who" value="people" ${guest ? '' : 'checked'}>
                 <div><strong>Only people I choose</strong><span>They sign in with a password.</span></div>
@@ -521,34 +521,70 @@ async function deleteShare(shareId, shareName) {
 
 // ── How to connect ───────────────────────────────────────────────────────────
 
-function connectSection(iconName, title, hint, address) {
-    return `
-        <div class="connect-section">
-            <h4>${icon(iconName)} ${escapeHtml(title)}</h4>
-            <p>${escapeHtml(hint)}</p>
-            ${addressBox(address)}
-        </div>`;
+// The device in use, so only its steps are shown.
+function connectDevice() {
+    const ua = navigator.userAgent || '';
+    if (/iPhone|iPad|iPod|Android/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'phone';
+    if (/Mac OS X|Macintosh/.test(ua)) return 'mac';
+    if (/Linux|X11/.test(ua)) return 'linux';
+    return 'windows';
 }
 
-function showConnectionInfo(shareId) {
+// One address to type, and the same with the IP address if the name fails.
+function connectAddress(make, host, ip) {
+    return `${addressBox(make(host))}${ip && ip !== host ? `
+        <p class="connect-fallback">If that does not work: <code>${escapeHtml(make(ip))}</code></p>` : ''}`;
+}
+
+// host is what Windows takes (\\\\name), web is the name for http and smb://.
+function connectSteps(share, device, host, ip, hub) {
+    const web = window.alvaosWebHost ? window.alvaosWebHost() : host;
+    const name = share.name;
+    const signIn = share.guest_access ? '' : ' Sign in with your name and password from Users.';
+    const smb = (h) => `smb://${h}/${name}`;
+    if (share.protocol === 'nfs') {
+        if (device === 'mac') return `<p>Finder → Go → Connect to Server (⌘K), then type:</p>${connectAddress((h) => `nfs://${h}${share.path}`, host, ip)}`;
+        if (device === 'linux') {
+            return `<p>Mount it once:</p>${connectAddress((h) => `sudo mount -t nfs ${h}:${share.path} /mnt/${name}`, host, ip)}
+                <p style="margin-top: 10px;">At every start, add this line to /etc/fstab:</p>${addressBox(`${host}:${share.path} /mnt/${name} nfs defaults,_netdev 0 0`)}`;
+        }
+        return '<p>This folder is shared for Linux and Mac computers only (NFS).</p>';
+    }
+    if (device === 'windows') return `<p>Paste this into the address bar of File Explorer.${signIn}</p>${connectAddress((h) => `\\\\${h}\\${name}`, host, ip)}`;
+    if (device === 'mac') return `<p>In Finder press ⌘K and enter this address.${signIn}</p>${connectAddress(smb, web, ip)}`;
+    if (device === 'linux') return `<p>Type this into the file manager.${signIn}</p>${connectAddress(smb, web, ip)}`;
+    const hubUrl = (h) => (window.location.protocol === 'https:' ? `https://${h}:${hub.https_port || 8444}` : `http://${h}:${hub.port || 8090}`);
+    const viaHub = hub && hub.enabled
+        ? `<p>Open the AlvaOS Hub in the phone's browser and sign in with your name and password:</p>${connectAddress(hubUrl, web, ip)}`
+        : '<p>The easiest way on a phone is the AlvaOS Hub, which is not turned on yet. <a href="files.html">Turn on the Hub</a></p>';
+    return `${viaHub}
+        <details class="connect-more"><summary>Without the Hub</summary>
+            <p>In Files (iPhone) or a file manager app (Android), add a server:${signIn}</p>${connectAddress(smb, web, ip)}</details>`;
+}
+
+async function showConnectionInfo(shareId) {
     const share = sharesCache.find((s) => s.id === shareId);
     if (!share) return;
     const host = nasHost();
-    const name = share.name;
-    const signIn = share.guest_access ? 'No password needed.' : 'Sign in with your name and password from Users.';
-    const body = share.protocol === 'nfs' ? [
-        connectSection('terminal', 'Linux', 'Mount it once:', `sudo mount -t nfs ${host}:${share.path} /mnt/${name}`),
-        connectSection('terminal', 'Linux, at every boot', 'Add this line to /etc/fstab:', `${host}:${share.path} /mnt/${name} nfs defaults,_netdev 0 0`),
-        connectSection('laptop', 'macOS', 'Finder → Go → Connect to Server (⌘K):', `nfs://${host}${share.path}`)
-    ].join('') : [
-        connectSection('monitor', 'Windows', `Paste into the File Explorer address bar. ${signIn}`, `\\\\${host}\\${name}`),
-        connectSection('laptop', 'macOS', `Finder → Go → Connect to Server (⌘K). ${signIn}`, `smb://${host}/${name}`),
-        connectSection('terminal', 'Linux', 'In the file manager, or mount it:', `smb://${host}/${name}`),
-        connectSection('globe', 'Phones and tablets', 'In Files (iOS) or a file manager app (Android), add a server:', `smb://${host}/${name}`)
-    ].join('');
-    const modal = shareModal(`Open “${name}” on your devices`, `
-        ${body}
-        <div class="field-hint">${escapeHtml(`Where: ${shareLocation(share)}. If the name ${host} does not work on a device, use the NAS's IP address instead.`)}</div>`, 'Done');
+    const [info, hub] = await Promise.all([
+        sharesGet('/system/info').catch(() => null),
+        sharesGet('/hub').catch(() => null)
+    ]);
+    const ip = String(info?.network?.ip_address || '').match(/^[0-9a-f.:]+$/i) ? info.network.ip_address : '';
+    const devices = [['windows', 'Windows'], ['mac', 'Mac'], ['linux', 'Linux'], ['phone', 'Phone']];
+    let device = connectDevice();
+    const modal = shareModal(`Open “${share.name}”`, `
+        <div class="seg connect-seg" role="group" aria-label="Your device">
+            ${devices.map(([id, label]) => `<button type="button" role="radio" data-device="${id}">${label}</button>`).join('')}
+        </div>
+        <div id="connect-steps"></div>`, 'Done');
+    const root = modal.overlay;
+    const render = () => {
+        root.querySelectorAll('[data-device]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.device === device)));
+        root.querySelector('#connect-steps').innerHTML = connectSteps(share, device, host, ip, hub);
+    };
+    root.querySelectorAll('[data-device]').forEach((b) => b.addEventListener('click', () => { device = b.dataset.device; render(); }));
+    render();
     modal.ok.onclick = modal.close;
     modal.overlay.querySelector('[data-act="cancel"]').hidden = true;
 }

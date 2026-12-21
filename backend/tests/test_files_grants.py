@@ -39,7 +39,8 @@ def test_changing_too_and_deleting_go_to_the_owners_trash(client):  # noqa: F811
     sign_in(client, "ben", "ben-pass")
     client.calls.clear()
     assert client.post("/api/mkdir", json={"share": HOLIDAY, "path": "", "name": "New"}, headers=H).status_code == 200
-    client.post("/api/delete", json={"share": HOLIDAY, "path": "", "names": ["old.jpg"]}, headers=H)
+    deleted = client.post("/api/delete", json={"share": HOLIDAY, "path": "", "names": ["old.jpg"]}, headers=H)
+    assert deleted.get_json()["trashed"] == []      # her trash: no "Undo" for him
     assert (["files-mkdir", "/mnt/alvaos/main/Anna/Photos/Holiday", "New"], "anna") in client.calls
     assert (["files-trash", "/mnt/alvaos/main/Anna", "/mnt/alvaos/main/Anna/Photos/Holiday", "old.jpg"],
             "anna") in client.calls
