@@ -203,6 +203,21 @@ function usersAccessLine(username) {
     return `Opens ${usersList(items)}${hub ? ' · Hub' : ''}`;
 }
 
+// How much of their own folder someone has used, and its limit. A click changes it.
+function usersSpaceHtml(username) {
+    const folder = personalFolderOf(username);
+    if (!folder) return '';
+    const quota = Number(folder.quota_bytes) || 0;
+    const used = folder.used_bytes == null ? null : Number(folder.used_bytes);
+    const pct = quota && used != null ? Math.min(100, Math.round((used / quota) * 100)) : null;
+    const text = !quota ? 'No space limit'
+        : used == null ? `Up to ${usersGb(quota)}` : `${usersGb(used)} of ${usersGb(quota)} used`;
+    return `<button type="button" class="user-space" aria-label="${usersEscapeHtml(`${username}'s space: ${text}. Change the limit`)}">
+        <span class="user-space-line"><span>${usersEscapeHtml(text)}</span><span class="user-space-change">${quota ? 'Change' : 'Set a limit'}</span></span>
+        ${pct === null ? '' : `<span class="ov-bar" aria-hidden="true"><span class="${pct >= 95 ? 'bad' : pct >= 85 ? 'warn' : ''}" style="width:${pct}%"></span></span>`}
+    </button>`;
+}
+
 // ── Cards ────────────────────────────────────────────────────────────────────
 
 function renderUsers() {
@@ -239,6 +254,7 @@ function renderUsers() {
                         ${line}
                     </div>
                 </div>
+                ${usersSpaceHtml(username)}
                 <div class="user-actions">
                     ${needsPassword
                         ? '<button type="button" class="btn-secondary password-btn">Set password</button>'
@@ -247,6 +263,7 @@ function renderUsers() {
                         <summary aria-label="More for ${name}" title="More">⋯</summary>
                         <div class="more-menu-list" role="menu">
                             ${needsPassword ? '<button type="button" role="menuitem" class="access-btn">What they can open</button>' : ''}
+                            ${!broken && !needsPassword && hubAllowsSomething(username) ? '<button type="button" role="menuitem" class="phone-btn">Connect their phone</button>' : ''}
                             <button type="button" role="menuitem" class="folder-btn">Personal folder</button>
                             ${needsPassword ? '' : '<button type="button" role="menuitem" class="password-btn">Change password</button>'}
                             <button type="button" role="menuitem" class="danger remove-btn">Remove ${name}</button>
@@ -261,7 +278,8 @@ function renderUsers() {
         const closeMenu = () => { const menu = row.querySelector('details.more-menu'); if (menu) menu.open = false; };
         const on = (selector, handler) => row.querySelectorAll(selector).forEach((btn) => btn.addEventListener('click', () => { closeMenu(); handler(); }));
         on('.access-btn', () => showAccessDialog(username));
-        on('.folder-btn', () => showPersonalFolderDialog(username));
+        on('.phone-btn', () => showPhoneDialog(username));
+        on('.folder-btn, .user-space', () => showPersonalFolderDialog(username));
         on('.password-btn', () => showPasswordResetModal(username, row));
         on('.remove-btn', () => deleteUser(username, row));
     });
@@ -429,6 +447,7 @@ function showPersonalFolderDialog(username) {
             title: 'Personal folder',
             size: 'narrow',
             form: !!canMake,
+            steps: canMake ? [({ $ }) => { $('#personal-other-field').hidden = false; }] : [],
             body: canMake ? `
                 <p class="user-modal-text">${name} has no personal folder yet. The Hub keeps their own photos and calendars there.</p>
                 <label class="personal-field">Pool
@@ -469,6 +488,7 @@ function showPersonalFolderDialog(username) {
         title: 'Personal folder',
         size: 'narrow',
         form: true,
+        steps: [({ $ }) => { $('#personal-other-field').hidden = false; }],
         body: `
             <p class="user-modal-text">Only ${name} can open this folder.</p>
             ${quota && used != null ? `<div class="folder-usage">${usersEscapeHtml(usersGb(used))} of ${usersEscapeHtml(usersGb(quota))} used</div>
@@ -522,6 +542,8 @@ async function showCreateUserModal() {
     const dlg = openDialog({
         title: 'Add person',
         form: true,
+        // The last step shows how they get in, with its QR code.
+        steps: [hubStepView('name')],
         body: `
             <div class="modal-row">
                 <label class="personal-field">Name
@@ -675,11 +697,24 @@ async function usersCopy(text, field) {
     }
 }
 
-function showHubStep(dlg, username) {
+// Stands in for the last step while the dialog is sized: text, address and QR code.
+function hubStepView(username) {
+    return {
+        body: `<p class="user-modal-text">${usersEscapeHtml(username)} points their phone camera at this code, then signs in as <strong>${usersEscapeHtml(username)}</strong> with the password you chose.</p>
+            <div class="hub-qr" style="height:200px"></div>
+            <div class="hub-address"><input type="text" class="user-modal-input" readonly aria-label="Hub address"><button type="button" class="btn-secondary">Copy</button></div>`,
+        actions: '<button type="button" class="btn-primary">Done</button>',
+    };
+}
+
+// The last step of "Add person", and "Connect their phone" later (added = false).
+async function showHubStep(dlg, username, added = true) {
     const url = hubAddress();
-    dlg.dialog.querySelector('.modal-title span').textContent = `${username} was added`;
+    const name = usersEscapeHtml(username);
+    const signIn = `signs in as <strong>${name}</strong> with ${added ? 'the password you chose' : 'their password'}.`;
+    if (added) dlg.dialog.querySelector('.modal-title span').textContent = `${username} was added`;
     dlg.body.innerHTML = `
-        <p class="user-modal-text">On their phone or computer, ${usersEscapeHtml(username)} opens this address and signs in as <strong>${usersEscapeHtml(username)}</strong> with the password you chose.</p>
+        <p class="user-modal-text" id="hub-how">On their phone or computer, ${name} opens this address and ${signIn}</p>
         <div class="hub-address">
             <input type="text" id="hub-address" class="user-modal-input" readonly value="${usersEscapeHtml(url)}" aria-label="Hub address">
             <button type="button" class="btn-secondary" id="hub-copy">Copy</button>
@@ -690,6 +725,18 @@ function showHubStep(dlg, username) {
         button.textContent = await usersCopy(url, dlg.$('#hub-address')) ? 'Copied' : 'Select and copy';
     });
     dlg.$('.modal-actions .btn-primary').focus();
+
+    // Without a code the dialog stays as it is.
+    const code = await usersGet('/hub/qr').catch(() => null);
+    const how = dlg.$('#hub-how');
+    if (!code || !code.qr || !how) return;
+    how.innerHTML = `${name} points their phone camera at this code, then ${signIn}`;
+    how.insertAdjacentHTML('afterend', `<img class="hub-qr" src="${usersEscapeHtml(code.qr)}" width="200" height="200" alt="QR code with the Hub address">`);
+}
+
+function showPhoneDialog(username) {
+    const dlg = openDialog({ title: 'Connect their phone', size: 'narrow', body: '', actions: ' ', steps: [hubStepView(username)] });
+    showHubStep(dlg, username, false);
 }
 
 // ── Remove ───────────────────────────────────────────────────────────────────

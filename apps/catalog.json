@@ -460,8 +460,8 @@
     }
   },
   "cloudflared": {
-    "name": "Cloudflared",
-    "description": "Reach your apps from the internet through Cloudflare, without opening ports.",
+    "name": "Cloudflare Tunnel",
+    "description": "Puts a page on the public internet under your own domain, through Cloudflare.",
     "icon": "/apps/icons/cloudflared.png",
     "category": "Network",
     "version": "latest",
@@ -472,9 +472,6 @@
           "image": "cloudflare/cloudflared:latest",
           "restart": "unless-stopped",
           "command": "tunnel --no-autoupdate run",
-          "environment": {
-            "TUNNEL_TOKEN": ""
-          },
           "volumes": [
             "${POOL_PATH}/config:/etc/cloudflared"
           ]
@@ -493,9 +490,69 @@
       "environment": [
         {
           "key": "TUNNEL_TOKEN",
-          "label": "Cloudflare tunnel token",
+          "label": "Tunnel token",
           "default": "",
-          "description": "Cloudflare tunnel token from Zero Trust dashboard"
+          "description": "From the Cloudflare dashboard. Kept on this NAS and not shown again.",
+          "required": true,
+          "secret": true,
+          "provided": true
+        }
+      ]
+    },
+    "notice": "Whatever you connect in Cloudflare can be opened by anyone on the internet, and the traffic passes through Cloudflare. You do not need this to reach your NAS from outside: AlvaOS Link already does that. In the Cloudflare dashboard (Zero Trust, Networks, Tunnels) make a tunnel and copy its token. Point public hostnames only at an app, such as http://your-nas-address:8096, never at this admin page."
+  },
+  "tailscale": {
+    "name": "Tailscale",
+    "description": "A private network between your own devices, to reach this NAS from anywhere.",
+    "icon": "/apps/icons/tailscale.png",
+    "category": "Network",
+    "version": "latest",
+    "notice": "Only devices signed in to your Tailscale account can connect; nothing becomes public. You do not need this to reach your NAS from outside: AlvaOS Link already does that. After installing, open the app here and choose Sign in to Tailscale.",
+    "docker_compose": {
+      "version": "3",
+      "services": {
+        "tailscale": {
+          "image": "tailscale/tailscale:latest",
+          "restart": "unless-stopped",
+          "volumes": [
+            "${POOL_PATH}/state:/var/lib/tailscale"
+          ],
+          "environment": {
+            "TS_STATE_DIR": "/var/lib/tailscale",
+            "TS_HOSTNAME": "alvaos",
+            "TS_AUTH_ONCE": "true",
+            "TS_USERSPACE": "true"
+          }
+        }
+      }
+    },
+    "config_schema": {
+      "ports": [],
+      "volumes": [
+        {
+          "container_path": "/var/lib/tailscale",
+          "description": "Tailscale sign-in and keys",
+          "required": true
+        }
+      ],
+      "environment": [
+        {
+          "key": "TS_ROUTES",
+          "label": "Open this NAS over Tailscale (its home address)",
+          "default": "",
+          "description": "Such as 192.168.1.20/32, then approve the route in the Tailscale admin console. Your Tailscale devices can then reach everything on the NAS, this admin page too. Leave empty to share nothing yet.",
+          "secret": false,
+          "ask": true,
+          "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}/32$",
+          "pattern_hint": "An address ending in /32, such as 192.168.1.20/32."
+        },
+        {
+          "key": "TS_AUTHKEY",
+          "label": "Auth key (instead of the sign-in link)",
+          "default": "",
+          "description": "Optional, from the Tailscale admin console. Used once, kept on this NAS and not shown again.",
+          "secret": true,
+          "provided": true
         }
       ]
     }

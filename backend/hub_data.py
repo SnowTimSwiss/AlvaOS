@@ -28,12 +28,21 @@ _locks_lock = threading.Lock()
 
 
 def setup(**hooks: Callable[..., Any]) -> None:
-    """need_session(app_id), shares_for(session), as_user(session), read_json(path)."""
+    """need_session(app_id), shares_for(session), as_user(session), read_json(path), state_dir(), users_file()."""
     _hooks.update(hooks)
 
 
 def need_session(app_id: str) -> Any:
     return _hooks['need_session'](app_id)
+
+
+def state_dir() -> str:
+    return str(_hooks['state_dir']())
+
+
+def people() -> dict[str, Any]:
+    """users.json: the people of this NAS."""
+    return _hooks['read_json'](_hooks['users_file']())
 
 
 def as_user(session: dict[str, Any]) -> str | None:
@@ -50,6 +59,8 @@ class Place(NamedTuple):
     writable: bool
     own: bool
     user: str | None   # who the helper acts as (None: root, for the admin)
+    only: str = ''     # a calendar someone shared with this person: its id, nothing else of the file
+    owner: str = ''    # who shared it
 
 
 def own_place(app_id: str, session: dict[str, Any], settings: dict[str, Any] | None = None) -> Place | None:

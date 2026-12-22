@@ -16,8 +16,11 @@ Times are local times of the NAS ("2026-10-04T09:30"), whole days are dates
 repeated by the page for the days it shows.
 """
 
+import json
+import os
 import re
 import secrets
+import threading
 from datetime import date, datetime, UTC
 from typing import Any, Callable
 
@@ -149,7 +152,94 @@ def check_calendar(item: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
 def _places(session: dict[str, Any]) -> tuple[list[hub_data.Place], bool]:
     settings = hub_apps.load()
     own = hub_data.own_place('calendar', session, settings)
-    return ([own] if own else []) + hub_data.shared_places('calendar', session, settings), own is not None
+    places = ([own] if own else []) + hub_data.shared_places('calendar', session, settings)
+    return places + granted_places(session, settings), own is not None
+
+
+# ── A person's calendar shared with other people ────────────────────────────
+#
+# A person may let others see, or also change, one of their own calendars.
+# Nothing is copied: the others read and write that one calendar in the
+# owner's file, as the owner. They never get the other calendars, the tasks,
+# or the calendar's name and colour to change. The list of who may is kept by
+# the Hub (calendar_shares.json); it ends when either side removes it.
+
+ACCESS = ('read', 'write')
+_shares_lock = threading.Lock()
+
+
+def _shares_file() -> str:
+    return os.path.join(hub_data.state_dir(), 'calendar_shares.json')
+
+
+def _load_shares() -> list[dict[str, Any]]:
+    try:
+        with open(_shares_file()) as f:
+            found = json.load(f).get('shares')
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [x for x in found or [] if isinstance(x, dict) and isinstance(x.get('to'), dict)]
+
+
+def _save_shares(shares: list[dict[str, Any]]) -> None:
+    tmp = _shares_file() + '.tmp'
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f:
+        json.dump({'shares': shares}, f, indent=1)
+    os.replace(tmp, _shares_file())
+
+
+def _person(name: str, people: dict[str, Any]) -> dict[str, Any] | None:
+    """A person who can sign in and use Calendar."""
+    record = people.get(name)
+    if not isinstance(record, dict) or not record.get('files_auth') or not hub_apps.allowed('calendar', name, 'user'):
+        return None
+    return record
+
+
+def _since(record: dict[str, Any]) -> str:
+    # A new person with the name of someone removed must not inherit what was shared with them.
+    return str(record.get('created_at') or '')
+
+
+def _owner_place(owner: str, settings: dict[str, Any]) -> hub_data.Place | None:
+    place = hub_data.own_place('calendar', {'user': owner, 'role': 'user'}, settings)
+    return place._replace(user=owner) if place else None
+
+
+def granted_places(session: dict[str, Any], settings: dict[str, Any]) -> list[hub_data.Place]:
+    """The calendars other people shared with this person."""
+    if session.get('role') == 'admin':
+        return []
+    people = hub_data.people()
+    me = _person(session['user'], people)
+    if me is None:
+        return []
+    out = []
+    for share in _load_shares():
+        owner, calendar = str(share.get('owner') or ''), str(share.get('calendar') or '')
+        entry = share['to'].get(session['user'])
+        if not isinstance(entry, dict) or owner == session['user'] or _person(owner, people) is None \
+                or entry.get('since') != _since(me):
+            continue
+        base = _owner_place(owner, settings)
+        if not base or not ID_RE.match(calendar):
+            continue
+        out.append(base._replace(id=f'from:{owner}:{calendar}', name=f'from {owner}', own=False, only=calendar,
+                                 owner=owner, writable=base.writable and entry.get('access') == 'write'))
+    return out
+
+
+def view(data: dict[str, Any], place: hub_data.Place) -> dict[str, Any] | None:
+    """What this person sees of a calendar file; None when the shared calendar is not there any more."""
+    if not place.only:
+        return clean(data, place)
+    full = clean(data, place._replace(name=place.owner, own=True))
+    calendars = [c for c in full['calendars'] if c['id'] == place.only]
+    if not calendars:
+        return None
+    return {'calendars': calendars, 'events': [e for e in full['events'] if e.get('calendar') == place.only],
+            'tasks': []}
 
 
 def _stamp() -> str:
@@ -197,8 +287,11 @@ def everything():
         if data is None:
             problems.append(f'{place.name}: {error}')
             continue
+        seen = view(data, place)
+        if seen is None:
+            continue
         out.append({'id': place.id, 'name': place.name, 'own': place.own, 'writable': place.writable,
-                    **clean(data, place)})
+                    **({'from': place.owner} if place.only else {}), **seen})
     out_birthdays = birthdays(session)
     if out_birthdays:
         out.append(out_birthdays)
@@ -206,7 +299,7 @@ def everything():
                     'today': date.today().isoformat()})
 
 
-def _change(session: dict[str, Any], place_id: str, work: Callable[[dict[str, Any]], tuple[Any, str]]):
+def _change(session: dict[str, Any], place_id: str, work: Callable[[dict[str, Any], hub_data.Place], tuple[Any, str]]):
     places, _ = _places(session)
     place = next((p for p in places if p.id == place_id), None)
     if not place:
@@ -217,14 +310,18 @@ def _change(session: dict[str, Any], place_id: str, work: Callable[[dict[str, An
         data, error = hub_data.read(place, FILE)
         if data is None:
             return jsonify({'error': error}), 409
-        data = clean(data, place)
-        result, problem = work(data)
+        seen = view(data, place)
+        if seen is None:
+            return jsonify({'error': 'This calendar is not shared with you any more.'}), 404
+        data = clean(data, place._replace(name=place.owner, own=True) if place.only else place)
+        result, problem = work(data, place)
         if problem:
             return jsonify({'error': problem}), 400
         error = hub_data.write(place, FILE, data)
         if error:
             return jsonify({'error': error}), 409
-    return jsonify({'success': True, 'item': result, 'calendars': data['calendars']})
+    calendars = [c for c in data['calendars'] if not place.only or c['id'] == place.only]
+    return jsonify({'success': True, 'item': result, 'calendars': calendars})
 
 
 def _upsert(items: list[dict[str, Any]], item: dict[str, Any], limit: int) -> str:
@@ -253,7 +350,14 @@ def save_item():
     if kind not in ('event', 'task', 'calendar') or not isinstance(raw, dict):
         return jsonify({'error': 'Nothing to save.'}), 400
 
-    def work(data: dict[str, Any]) -> tuple[Any, str]:
+    def work(data: dict[str, Any], place: hub_data.Place) -> tuple[Any, str]:
+        if place.only:
+            if kind != 'event':
+                return None, f'Only {place.owner} can change that.'
+            if any(e.get('id') == raw.get('id') and e.get('calendar') != place.only for e in data['events']):
+                return None, f'Only {place.owner} can change that.'
+            item, problem = check_event({**raw, 'calendar': place.only}, [place.only])
+            return (item, problem or _upsert(data['events'], item, MAX_EVENTS)) if item else (None, problem)
         if kind == 'event':
             item, problem = check_event(raw, [c['id'] for c in data['calendars']])
             return (item, problem or _upsert(data['events'], item, MAX_EVENTS)) if item else (None, problem)
@@ -264,6 +368,78 @@ def save_item():
         return (item, problem or _upsert(data['calendars'], item, MAX_CALENDARS)) if item else (None, problem)
 
     return _change(session, str(body.get('place') or ''), work)
+
+
+def _own_calendar(session: dict[str, Any], calendar: str) -> bool:
+    """Whether this is one of the person's own calendars (only those can be shared)."""
+    place = None if session.get('role') == 'admin' else hub_data.own_place('calendar', session, hub_apps.load())
+    if not place:
+        return False
+    data, _ = hub_data.read(place, FILE)
+    return data is not None and any(c['id'] == calendar for c in clean(data, place)['calendars'])
+
+
+def _sharing(session: dict[str, Any], calendar: str) -> dict[str, Any]:
+    people = hub_data.people()
+    entry = next((x for x in _load_shares() if x.get('owner') == session['user'] and x.get('calendar') == calendar), None)
+    to = {name: v.get('access') for name, v in (entry or {}).get('to', {}).items()
+          if (record := _person(name, people)) is not None and v.get('since') == _since(record)}
+    return {'people': sorted(n for n in people if n != session['user'] and _person(n, people) is not None), 'to': to}
+
+
+@bp.get('/api/calendar/sharing')
+def sharing():
+    """Who one of the person's own calendars is shared with: ?calendar=ID."""
+    session, refused = hub_data.need_session('calendar')
+    if refused:
+        return refused
+    calendar = str(request.args.get('calendar') or '')
+    if not _own_calendar(session, calendar):
+        return jsonify({'error': 'You can only share your own calendars.'}), 403
+    return jsonify(_sharing(session, calendar))
+
+
+@bp.post('/api/calendar/sharing')
+def share_calendar():
+    """{calendar, to: {name: 'read'|'write'}}; an empty `to` stops sharing."""
+    session, refused = hub_data.need_session('calendar')
+    if refused:
+        return refused
+    body = request.get_json(silent=True) or {}
+    calendar, to = str(body.get('calendar') or ''), body.get('to')
+    if not _own_calendar(session, calendar):
+        return jsonify({'error': 'You can only share your own calendars.'}), 403
+    people = hub_data.people()
+    if not isinstance(to, dict) or len(to) > 100 or any(
+            name == session['user'] or _person(str(name), people) is None or access not in ACCESS
+            for name, access in to.items()):
+        return jsonify({'error': 'Choose people who use Calendar here, and whether they may change it.'}), 400
+    with _shares_lock:
+        shares = [x for x in _load_shares()
+                  if not (x.get('owner') == session['user'] and x.get('calendar') == calendar)]
+        if to:
+            shares.append({'owner': session['user'], 'calendar': calendar, 'to': {
+                name: {'access': access, 'since': _since(people[name])} for name, access in to.items()}})
+        _save_shares(shares)
+    return jsonify(_sharing(session, calendar))
+
+
+@bp.post('/api/calendar/leave')
+def leave_calendar():
+    """Takes a calendar someone shared with the person out of their list: {place}."""
+    session, refused = hub_data.need_session('calendar')
+    if refused:
+        return refused
+    place = str((request.get_json(silent=True) or {}).get('place') or '')
+    with _shares_lock:
+        shares = _load_shares()
+        entry = next((x for x in shares if f"from:{x.get('owner')}:{x.get('calendar')}" == place
+                      and session['user'] in x['to']), None)
+        if not entry:
+            return jsonify({'error': 'This calendar is not shared with you.'}), 404
+        del entry['to'][session['user']]
+        _save_shares([x for x in shares if x['to']])
+    return jsonify({'success': True})
 
 
 @bp.post('/api/calendar/delete')
@@ -277,12 +453,22 @@ def delete_item():
     if kind not in ('event', 'task', 'calendar'):
         return jsonify({'error': 'Nothing to delete.'}), 400
 
-    def work(data: dict[str, Any]) -> tuple[Any, str]:
+    def work(data: dict[str, Any], place: hub_data.Place) -> tuple[Any, str]:
+        if place.only:
+            if kind != 'event' or not any(e.get('id') == item_id and e.get('calendar') == place.only
+                                          for e in data['events']):
+                return None, f'Only {place.owner} can delete that.'
+            data['events'] = [e for e in data['events'] if e.get('id') != item_id]
+            return {'id': item_id}, ''
         if kind == 'calendar':
             if len(data['calendars']) < 2:
                 return None, 'Keep at least one calendar here.'
             data['calendars'] = [c for c in data['calendars'] if c['id'] != item_id]
             data['events'] = [e for e in data['events'] if e.get('calendar') != item_id]
+            if place.own:
+                with _shares_lock:
+                    _save_shares([x for x in _load_shares()
+                                  if not (x.get('owner') == session['user'] and x.get('calendar') == item_id)])
         else:
             key = 'events' if kind == 'event' else 'tasks'
             data[key] = [e for e in data[key] if e.get('id') != item_id]

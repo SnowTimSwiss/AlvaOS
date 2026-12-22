@@ -8,3 +8,4 @@ qrcode[pil]==8.0
 pyyaml==6.0.1
 cryptography==42.0.5
 h11==0.14.0
+fido2==1.2.0

@@ -22,7 +22,7 @@
             headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'That did not work.');
+        if (!res.ok) throw Object.assign(new Error(data.error || 'That did not work.'), { data });
         return data;
     }
     const icon = (name) => (window.alvaIcon ? window.alvaIcon(name, '', 'aria-hidden="true"') : '');
@@ -38,7 +38,8 @@
         $('ai-hero-title').textContent = none ? 'No AI service yet' : (on ? 'Assistant is on' : 'Assistant is off');
         $('ai-summary').textContent = none
             ? 'Connect one to ask questions about your NAS in your own words.'
-            : (on ? `Answers with ${settings.model} from ${conn.name}.` : 'Turn it on to ask about your NAS from any page.');
+            : (on ? `Answers with ${settings.model} from ${conn.name}.${settings.level === 'command' ? ' It may propose terminal commands; you run them.' : ''}`
+                : 'Turn it on to ask about your NAS from any page.');
         $('ai-toggle').hidden = none;
         $('ai-enabled').checked = on;
         $('ai-connect').hidden = !none;
@@ -117,7 +118,18 @@
                 <div class="pw-ok" id="svc-ok" role="status"></div>`;
         };
 
+        // Every service has its own fields; "Find models" adds a row of answers.
+        const sizes = () => Object.keys(settings.providers).map((provider) => {
+            const keep = [c.provider, found];
+            c.provider = provider;
+            found = { models: ['llama3.1:8b', 'qwen3:8b', 'mistral:7b', 'gemma3:12b', 'phi4:14b', 'deepseek-r1:8b'] };
+            const html = body();
+            [c.provider, found] = keep;
+            return { body: html };
+        });
+
         const dlg = openDialog({
+            steps: sizes,
             title: saved ? esc(saved.name) : 'Connect an AI service',
             form: true,
             className: 'ai-dlg',
@@ -222,8 +234,20 @@
         const conn = active();
         const options = settings.connections.filter((c) => c.models.length).map((c) => `<optgroup label="${esc(c.name)}">${
             c.models.map((m) => `<option value="${esc(`${c.id}/${m}`)}"${conn && conn.id === c.id && m === settings.model ? ' selected' : ''}>${esc(m)}</option>`).join('')}</optgroup>`).join('');
-        const ask = settings.level === 'ask';
+        const level = settings.level || 'read';
+        const choice = (value, title, hint) => `<label class="choice"><input type="radio" name="ai-level" value="${value}"${level === value ? ' checked' : ''}><div><strong>${title}</strong>${hint ? `<span>${hint}</span>` : ''}</div></label>`;
+        // What goes to which service, for the model that is chosen right now.
+        const note = (value, chosen) => {
+            const c = settings.connections.find((x) => chosen.startsWith(`${x.id}/`));
+            const outside = !!c && (c.outside || /[:-]cloud$/.test(chosen));
+            const to = c ? `${c.name}${outside ? ', outside your home network' : ''}` : 'the AI service';
+            return value === 'command'
+                ? `Your questions, and everything a command you run prints (which can include file contents), go to ${to}.`
+                : `Your questions go to ${to}. Passwords and file contents never do.`;
+        };
         const dlg = openDialog({
+            // The note about what goes where is longest for terminal commands.
+            steps: [({ $ }) => { $('#ai-dlg-note').textContent = note('command', $('#ai-model').value); }],
             title: 'Assistant',
             form: true,
             className: 'ai-dlg',
@@ -232,26 +256,83 @@
                 <label class="pw-field">Model <select id="ai-model"${options ? '' : ' disabled'}>${options || '<option>Add a model to a service first</option>'}</select></label>
                 <fieldset class="ai-level">
                     <legend>What it may do</legend>
-                    <label class="choice"><input type="radio" name="ai-level" value="read"${ask ? '' : ' checked'}><div><strong>Only look and explain</strong></div></label>
-                    <label class="choice"><input type="radio" name="ai-level" value="ask"${ask ? ' checked' : ''}><div><strong>Also suggest changes</strong><span>Nothing happens until you press “Do it”.</span></div></label>
+                    ${choice('read', 'Only look and explain', '')}
+                    ${choice('ask', 'Also suggest changes', 'Nothing happens until you press “Do it”.')}
+                    ${choice('command', 'Also run terminal commands', 'You read each command and press “Run”.')}
                 </fieldset>
-                <p class="ai-dlg-note">Your questions go to the AI service. Passwords and file contents never do.</p>
+                <p class="ai-dlg-note" id="ai-dlg-note"></p>
                 <div class="pw-error" id="ai-dlg-error" role="alert"></div>`,
             actions: `
                 <button type="button" class="btn-secondary" data-close>Cancel</button>
                 <button type="submit" class="btn-primary" id="ai-dlg-save">Save</button>`,
         });
+        const picked = () => dlg.$('input[name="ai-level"]:checked')?.value || 'read';
+        const show = () => { dlg.$('#ai-dlg-note').textContent = note(picked(), dlg.$('#ai-model').value); };
+        dlg.$$('input[name="ai-level"]').forEach((r) => r.addEventListener('change', show));
+        dlg.$('#ai-model').addEventListener('change', show);
+        show();
         dlg.form.addEventListener('submit', (e) => {
             e.preventDefault();
-            busy(dlg.$('#ai-dlg-save'), 'Saving…', dlg, async () => {
-                const body = { level: dlg.$('input[name="ai-level"]:checked')?.value || 'read' };
-                const v = dlg.$('#ai-model').value;
-                const cut = v.indexOf('/');
-                if (cut > 0) body.assistant = { connection: v.slice(0, cut), model: v.slice(cut + 1) };
-                settings = await api('/ai/settings', { method: 'POST', body: JSON.stringify(body) });
-                render();
+            const body = { level: picked() };
+            const v = dlg.$('#ai-model').value;
+            const cut = v.indexOf('/');
+            if (cut > 0) body.assistant = { connection: v.slice(0, cut), model: v.slice(cut + 1) };
+            if (body.level === 'command' && level !== 'command') {
+                const about = note('command', v);
                 dlg.close();
-                window.showToast?.('Saved.', 'success');
+                commandsDialog(body, about);
+                return;
+            }
+            busy(dlg.$('#ai-dlg-save'), 'Saving…', dlg, async () => {
+                await saveAssistant(body);
+                dlg.close();
+            });
+        }, { once: false });
+    }
+
+    async function saveAssistant(body) {
+        settings = await api('/ai/settings', { method: 'POST', body: JSON.stringify(body) });
+        render();
+        window.alvaosAssistantChanged?.(settings.enabled, settings.level);
+        window.showToast?.('Saved.', 'success');
+    }
+
+    // Terminal commands are turned on with the password, after one warning.
+    async function commandsDialog(body, about) {
+        // Asked first, so the dialog has its full size from the start.
+        const twoStep = !!(await api('/auth/2fa/status').catch(() => ({}))).enabled;
+        const dlg = openDialog({
+            title: 'Turn on terminal commands',
+            form: true,
+            className: 'ai-dlg',
+            bodyClass: 'pw-form',
+            steps: [({ $ }) => { $('#ai-code-field').hidden = false; }],
+            body: `
+                <p class="ai-dlg-note ai-dlg-risk">A wrong or manipulated command can delete files or lock you out: run only what you understand.</p>
+                <p class="ai-dlg-note">${esc(about)}</p>
+                <label class="pw-field">Your password <input type="password" id="ai-password" autocomplete="current-password"></label>
+                <label class="pw-field" id="ai-code-field"${twoStep ? '' : ' hidden'}>Code from your authenticator app <input type="text" id="ai-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label>
+                <div class="pw-error" id="ai-cmd-error" role="alert"></div>`,
+            actions: `
+                <button type="button" class="btn-secondary" data-close>Cancel</button>
+                <button type="submit" class="btn-primary" id="ai-cmd-save">Turn on commands</button>`,
+        });
+        dlg.$('#ai-password').focus();
+        dlg.form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            busy(dlg.$('#ai-cmd-save'), 'Checking…', dlg, async () => {
+                const password = dlg.$('#ai-password').value;
+                if (!password) throw new Error('Type your password to turn this on.');
+                try {
+                    await saveAssistant({ ...body, password, code: dlg.$('#ai-code').value.trim() });
+                } catch (err) {
+                    if (err.data?.require_2fa) {
+                        dlg.$('#ai-code-field').hidden = false;
+                        dlg.$('#ai-code').focus();
+                    }
+                    throw err;
+                }
+                dlg.close();
             });
         }, { once: false });
     }

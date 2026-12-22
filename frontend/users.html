@@ -34,6 +34,12 @@
         .user-name { font-size: 1.1rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
         .user-line { font-size: 0.9rem; color: var(--text-secondary); margin-top: 2px; overflow-wrap: anywhere; }
         .user-line.warn { color: var(--accent-warning); }
+        .user-space { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 4px 0; background: none; border: 0; font: inherit; font-size: 0.9rem; color: var(--text-secondary); text-align: left; cursor: pointer; }
+        .user-space-line { display: flex; justify-content: space-between; gap: 12px; }
+        .user-space-change { color: var(--accent-primary); font-weight: 600; white-space: nowrap; }
+        .user-space .ov-bar { display: block; width: 100%; }
+        .user-space:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; border-radius: 4px; }
+        @media (max-width: 760px) { .user-space { min-height: 44px; justify-content: center; } }
         .user-actions { display: flex; gap: 8px; align-items: center; margin-top: auto; }
         .user-actions .btn-secondary { font-size: 0.88rem; padding: 6px 14px; }
         .avatar {
@@ -101,6 +107,7 @@
         /* Dialogs */
         .user-modal-text { color: var(--text-secondary); margin: 0 0 1rem; }
         .user-modal-input { width: 100%; margin-top: 4px; }
+        .hub-qr { display: block; margin: 0 auto 1rem; background: #fff; border-radius: var(--radius-default); }
         .hub-address { display: flex; gap: 8px; align-items: stretch; }
         .hub-address input { flex: 1; min-width: 0; margin-top: 0; font-family: var(--font-mono); }
         #users-container .load-failure { grid-column: 1 / -1; }

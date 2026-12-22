@@ -6,6 +6,7 @@ import pytest
 
 import priv_policy as policy
 import vault_ops as vo
+from fakes import FakeSystem
 
 KEY = "ab" * 32
 BUDDY = "127.95.1.8"
@@ -190,9 +191,9 @@ def test_policy_allows_btrfs_inside_an_open_vault():
         ["/usr/bin/btrfs", "subvolume", "list", "/run/alvaos-vault/papa1234"],
         ["/usr/bin/mkdir", "-p", "/run/alvaos-vault/papa1234/src-bWVkaWE"],
     ):
-        policy.validate(argv)
+        policy.validate(argv, FakeSystem())
     with pytest.raises(policy.PolicyError):
-        policy.validate(["/usr/bin/btrfs", "receive", "/run/other"])
+        policy.validate(["/usr/bin/btrfs", "receive", "/run/other"], FakeSystem())
 
 
 def test_a_device_still_being_released_is_skipped():

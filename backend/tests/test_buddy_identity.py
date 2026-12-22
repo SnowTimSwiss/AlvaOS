@@ -169,7 +169,7 @@ def test_the_recovery_kit_carries_the_link_key(manager, link, tmp_path, monkeypa
     fresh_link = FakeLink("c3" * 32)
     fresh_link.install(monkeypatch)
     fresh = bbm.BuddyBackupManager(lambda *a, **k: (None, ""))
-    ok, result = fresh.import_recovery_kit(made["kit"], "a long password")
+    ok, result = fresh.import_recovery_kit(made["kit"], "a long password", old_nas_gone=True)
     assert ok, result
     assert result["peer_count"] == 1 and "paired again" in result["message"]
     assert fresh_link.secret == link.secret
@@ -186,3 +186,25 @@ def test_wireguard_is_retired_once(manager, tmp_path):
     assert manager.retire_wireguard() is True
     assert calls == [["/usr/bin/wg-quick", "down", str(config)]] and not config.exists()
     assert manager.retire_wireguard() is False
+
+
+def test_a_buddy_is_only_accepted_while_a_code_is_open(tmp_path, monkeypatch, manager, link):
+    other, _ = other_nas(tmp_path, monkeypatch)
+    theirs = other.generate_pairing_token()[1]["token"]
+    link.install(monkeypatch)
+    # Knowing the secret is not enough: no code was made here.
+    ok, error = manager.accept_pairing(theirs)
+    assert not ok and "No pairing code is open" in error["error"]
+    manager.generate_pairing_token()
+    assert manager.accept_pairing(theirs)[0]
+    assert manager.accept_pairing(theirs)[0] is False               # one answer per code
+
+
+def test_accepting_never_replaces_a_buddy_or_leaves_the_folder(manager, link):
+    manager._save_peers({"p1": {"node_id": "p1", "public_key": "a" * 64}})
+    manager.generate_pairing_token()
+    for node_id, why in (("p1", "paired already"), ("../../x", "node id")):
+        token = manager._token_encode({"v": 2, "node_id": node_id, "public_key": "c" * 64})
+        ok, error = manager.accept_pairing(token)
+        assert not ok and why in error["error"]
+    assert manager._load_peers()["p1"]["public_key"] == "a" * 64

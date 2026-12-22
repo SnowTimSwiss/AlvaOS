@@ -147,7 +147,6 @@
                     </div>
                     ${tree}
                     <div>${chatWho ? `${esc(chatWho)} chooses from` : 'People choose from'}: <strong>${names.length ? esc(names.join(', ')) : 'no model'}</strong></div>
-                    ${dirty ? `<div class="hub-form"><button type="button" class="btn-primary" id="chat-rule-save">Save</button><button type="button" class="btn-secondary btn-quiet" id="chat-rule-cancel">Cancel</button></div>` : ''}
                 </div>
                 ${searchHtml(app)}
                 <div class="hub-form"><label>Chats nobody used for
@@ -298,10 +297,15 @@
     // ── The dialogs: an app's own, and the Hub's "Settings" ──
     let open = null;   // {dlg, html, bind} of the dialog that is shown
 
+    // An unsaved rule for the chat models is saved or dropped from the footer.
+    const boxActions = () => (chatDraft
+        ? '<button type="button" class="btn-secondary" id="chat-rule-cancel">Cancel</button><button type="button" class="btn-primary" id="chat-rule-save">Save</button>'
+        : '<button type="button" class="btn-primary" data-close>Done</button>');
+
     function openBox(title, html, bind) {
         const dlg = window.openDialog({
             title: esc(title), className: 'hub-dialog', body: `<div class="hub-box">${html()}</div>`,
-            actions: '<button type="button" class="btn-primary" data-close>Done</button>',
+            actions: boxActions(),
             onClose: () => { open = null; chatDraft = null; chatWho = ''; },
         });
         open = { dlg, html, bind };
@@ -317,6 +321,7 @@
             `[data-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${v}"]`).join('') + (at.value ? `[value="${at.value}"]` : '')) : '';
         const top = body.scrollTop;
         body.querySelector('.hub-box').innerHTML = open.html();
+        open.dlg.$('.modal-actions').innerHTML = boxActions();
         open.bind(body);
         body.scrollTop = top;
         if (key) { try { body.querySelector(key)?.focus(); } catch (e) { /* no such place any more */ } }
@@ -458,7 +463,7 @@
                 ${small ? '<p class="hub-muted">The system disk is small. With many photos, choose a pool.</p>' : ''}
             </section>
             <section class="hub-part"><h3>Apps from the App Store</h3>${storeHtml()}</section>
-            <section class="hub-part"><button type="button" class="btn-danger-quiet" id="fl-turn-off">Turn off the Hub</button></section>`;
+            <section class="hub-part hub-off"><div><h3>Turn off</h3><span class="hub-muted">Your files stay.</span></div><button type="button" class="btn-danger-outline" id="fl-turn-off">Turn off the Hub</button></section>`;
     }
 
     function bindSettings(box) {

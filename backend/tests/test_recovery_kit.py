@@ -60,6 +60,9 @@ def test_fresh_install_becomes_the_old_node(make_node):
     new = make_node.use(make_node("new"))
     assert new._identity_public()["node_id"] != old_identity["node_id"]
     ok, result = new.import_recovery_kit(exported["kit"], PASSWORD)
+    assert not ok and result["needs_old_gone"]                   # asks whether the old NAS is really gone
+    assert new._link_key != old_key
+    ok, result = new.import_recovery_kit(exported["kit"], PASSWORD, old_nas_gone=True)
     assert ok, result
 
     restored = new._identity_private()
@@ -115,7 +118,7 @@ def test_a_kit_from_the_wireguard_days_still_gives_back_the_node_id(make_node):
                         "private_key": "x", "public_key": "y", "tunnel_ip": "100.95.95.1", "listen_port": 51820},
            "peers": {"abcdef0123456789": {"name": "Bella", "public_key": "AAAA" * 11, "tunnel_ip": "100.95.95.2"}}}
     new = make_node.use(make_node("new"))
-    ok, result = new.import_recovery_kit(buddy_crypto.seal_json(kit, PASSWORD), PASSWORD)
+    ok, result = new.import_recovery_kit(buddy_crypto.seal_json(kit, PASSWORD), PASSWORD, old_nas_gone=True)
     assert ok, result
     assert new._identity_private()["node_id"] == identity["node_id"]    # their vaults on buddies stay theirs
     assert result["peer_count"] == 0 and "paired again" in result["message"]
@@ -129,9 +132,9 @@ def test_import_does_not_silently_replace_existing_buddies(make_node):
     other = make_node("other")
     busy._save_peers({other._identity_public()["node_id"]: buddy_entry(other, make_node)})
     make_node.use(busy)
-    ok, result = busy.import_recovery_kit(exported["kit"], PASSWORD)
+    ok, result = busy.import_recovery_kit(exported["kit"], PASSWORD, old_nas_gone=True)
     assert not ok and result.get("needs_confirmation")
-    ok, result = busy.import_recovery_kit(exported["kit"], PASSWORD, replace=True)
+    ok, result = busy.import_recovery_kit(exported["kit"], PASSWORD, replace=True, old_nas_gone=True)
     assert ok, result
 
 

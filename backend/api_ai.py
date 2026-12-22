@@ -16,7 +16,9 @@ from auth_manager import require_auth
 bp = Blueprint('ai', __name__)
 
 PROPOSAL_SECONDS = 600
+COMMAND_PROPOSAL_SECONDS = 300
 _lock = threading.Lock()
+_running = threading.Lock()   # one confirmed command at a time
 _proposals: dict[str, dict[str, Any]] = {}   # id -> {'action', 'token', 'expires'}: changes waiting for the person's click
 
 
@@ -26,12 +28,44 @@ def ai_settings():
     settings = ai_assistant.load_settings()
     if request.method == 'POST':
         payload = request.get_json(silent=True) or {}
+        before = settings['level']
+        turning_on = payload.get('level') == 'command' and before != 'command'
+        if turning_on:
+            refused = _may_turn_commands_on(payload, settings)
+            if refused:
+                return refused
         if isinstance(payload.get('connections'), list):
             _ask_thinking(payload['connections'], settings)
         settings, problem = ai_assistant.save_settings(settings, payload)
         if problem:
             return jsonify({'error': problem}), 400
+        _commands_switched(before, settings['level'])
     return jsonify({'success': True, **ai_assistant.public_settings(settings)})
+
+
+def _may_turn_commands_on(payload, settings):
+    """Letting the assistant propose commands needs the admin password (and,
+    with two-step sign-in, a code), like the administrator terminal."""
+    if not payload.get('enabled', settings['enabled']):
+        return jsonify({'error': 'Turn the assistant on first.'}), 409
+    from api_auth import _confirm_admin
+    _, refused = _confirm_admin(payload.get('password'), str(payload.get('code') or '').strip())
+    return refused
+
+
+def _commands_switched(before: str, after: str) -> None:
+    if (before == 'command') == (after == 'command'):
+        return
+    if after != 'command':
+        with _lock:
+            for key in [k for k, v in _proposals.items() if v['action'].get('kind') == 'command']:
+                del _proposals[key]
+    state = 'on' if after == 'command' else 'off'
+    _audit('info', f'Assistant: running commands turned {state}', f'By {_who(request.headers.get("Authorization", ""))}.')
+
+
+def _who(token: str) -> str:
+    return str((auth_manager.SESSIONS.get(token) or {}).get('username') or 'An admin')
 
 
 def _ask_thinking(sent, settings):
@@ -87,13 +121,14 @@ def ai_chat():
                 first = next(events)
             except Exception as e:  # noqa: BLE001 - the service is outside AlvaOS
                 return jsonify({'error': f'The assistant could not answer: {e}'}), 502
-        return jsonify({'success': True, **_with_proposals(first['done'], token)})
+        return jsonify({'success': True, **_with_proposals(first['done'], token, settings)})
 
     def lines():
         event = first
         while True:
             if 'done' in event:
-                yield json.dumps({'done': {'success': True, **_with_proposals(event['done'], token)}}) + '\n'
+                done = {'success': True, **_with_proposals(event['done'], token, settings)}
+                yield json.dumps({'done': done}) + '\n'
                 return
             yield json.dumps(event) + '\n'
             try:
@@ -107,8 +142,9 @@ def ai_chat():
                     headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
 
 
-def _with_proposals(answer: dict[str, Any], token: str) -> dict[str, Any]:
-    """The answer with its proposed changes kept for the person's click (by id, for 10 minutes)."""
+def _with_proposals(answer: dict[str, Any], token: str, settings: dict[str, Any]) -> dict[str, Any]:
+    """The answer with its proposed changes kept for the person's click (by id, for 10 minutes;
+    a command for 5). The browser gets the id and what to show, never anything it could send back."""
     shown = []
     now = time.time()
     with _lock:
@@ -116,8 +152,16 @@ def _with_proposals(answer: dict[str, Any], token: str) -> dict[str, Any]:
             del _proposals[key]
         for action in answer.pop('proposals', []):
             pid = secrets.token_urlsafe(12)
-            _proposals[pid] = {'action': action, 'token': token, 'expires': now + PROPOSAL_SECONDS}
-            shown.append({'id': pid, 'title': action['title'], 'detail': action['detail']})
+            command = action.get('kind') == 'command'
+            _proposals[pid] = {'action': action, 'token': token,
+                               'expires': now + (COMMAND_PROPOSAL_SECONDS if command else PROPOSAL_SECONDS)}
+            if command:
+                chosen = settings['assistant']['connection']
+                conn: dict[str, Any] = next((c for c in settings['connections'] if c['id'] == chosen), {})
+                shown.append({'id': pid, **action, 'service': str(conn.get('name') or 'the AI service'),
+                              'outside': ai_assistant.is_outside(conn, settings.get('model', ''))})
+            else:
+                shown.append({'id': pid, 'title': action['title'], 'detail': action['detail']})
     return {**answer, 'proposals': shown}
 
 
@@ -129,17 +173,23 @@ def ai_action(proposal_id):
     if the person had pressed the button on that page."""
     token = request.headers.get('Authorization', '')
     with _lock:
-        pending = _proposals.pop(proposal_id, None)
-    if not pending or pending['expires'] < time.time() or pending['token'] != token:
+        pending = _proposals.get(proposal_id)
+        if pending and pending['token'] == token:   # only its own sign-in can use or drop it
+            del _proposals[proposal_id]
+        else:
+            pending = None
+    if not pending or pending['expires'] < time.time():
         return jsonify({'error': 'This proposal is no longer open. Ask again.'}), 404
     if (request.get_json(silent=True) or {}).get('decision') != 'run':
         return jsonify({'success': True, 'done': False, 'message': 'Left as it is.'})
     action = pending['action']
+    if action.get('kind') == 'command':
+        return _run_confirmed(proposal_id, pending)
     res = current_app.test_client().open(
         action['path'], method=action['method'], json=action['body'],
         headers={'Authorization': token, 'X-CSRF-Token': request.headers.get('X-CSRF-Token', '')})
     data = res.get_json(silent=True) or {}
-    who = str((auth_manager.SESSIONS.get(token) or {}).get('username') or 'An admin')
+    who = _who(token)
     if res.status_code >= 400:
         error = str(data.get('error') or f'That did not work ({res.status_code}).')
         _audit('warning', f'Assistant: {action["title"]} did not work', f'{who} confirmed it. {error}')
@@ -147,6 +197,35 @@ def ai_action(proposal_id):
     message = str(data.get('message') or f'Done: {action["title"]}.')
     _audit('info', f'Assistant: {action["title"]}', f'{who} confirmed it. {action["detail"]} {message}')
     return jsonify({'success': True, 'done': True, 'message': message})
+
+
+def _run_confirmed(proposal_id: str, pending: dict[str, Any]):
+    """Run exactly the command that was stored and shown; nothing from this request but the yes."""
+    settings = ai_assistant.load_settings()
+    if not settings['enabled'] or settings['level'] != 'command':
+        return jsonify({'error': 'Running commands is turned off.'}), 403
+    if not _running.acquire(blocking=False):
+        with _lock:
+            _proposals[proposal_id] = pending
+        return jsonify({'error': 'Another command is still running. Try again in a moment.', 'busy': True}), 409
+    try:
+        command = pending['action']['command']
+        who = _who(pending['token'])
+        logged = str(ai_assistant.mask_text(command))
+        print(f'Assistant command confirmed by {who}: {logged}', flush=True)
+        result = ai_assistant.run_admin_command(command)
+    finally:
+        _running.release()
+    if result['timed_out']:
+        message = f'Stopped after {ai_assistant.RUN_SECONDS} seconds.'
+    elif result['cut']:
+        message = 'Stopped or shortened: too much output.'
+    else:
+        message = 'Done.' if result['exit_code'] == 0 else f'It ended with an error (code {result["exit_code"]}).'
+    _audit('warning' if pending['action']['warnings'] else 'info', 'Assistant: command run',
+           f'{who} ran: {logged} — {message}')
+    return jsonify({'success': True, 'done': True, 'message': message, 'output': result['output'],
+                    'note': ai_assistant.command_note(command, result)})
 
 
 def _audit(severity: str, title: str, message: str) -> None:

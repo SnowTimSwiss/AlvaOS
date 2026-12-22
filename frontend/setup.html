@@ -249,6 +249,38 @@
         #protection-field { margin-top: 22px; }
         #protection-field .label { display: block; font-size: 0.95rem; font-weight: 600; margin-bottom: 10px; }
         #fresh-block { margin-top: 22px; }
+        #fresh-block > :first-child { margin-top: 0; }
+        #pool-name-field { margin: 16px 0 0; }
+        #pool-name-field[hidden] { display: none; }
+
+        /* A laptop screen: everything a step asks for, without scrolling. */
+        @media (min-width: 700px) and (max-height: 820px) {
+            body { padding: 14px 16px 12px; }
+            .wizard { max-width: 780px; }
+            .wizard-nav { display: flex; flex-direction: row-reverse; align-items: center; gap: 8px; }
+            .wizard-nav .nav-main { flex: 1; }
+            .wizard-nav .nav-quiet { margin: 0; }
+            .wizard-card:has([data-step="storage"].active) .wizard-nav { margin-top: 8px; padding: 4px 0; }
+            .wizard-brand { margin-bottom: 8px; }
+            .wizard-foot, .wizard-card:has([data-step="storage"].active) p.lead { display: none; }
+            .wizard-progress { margin-bottom: 8px; }
+            .wizard-card { padding: 18px 24px; }
+            .wizard-card p.lead { margin-bottom: 12px; }
+            #fresh-block { margin-top: 0; }
+            .disk-tiles { grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); gap: 8px; }
+            .disk-tile { padding: 8px 10px; gap: 1px; }
+            .disk-tile .tile-icon { display: none; }
+            .disk-tile .tile-size { font-size: 1.05rem; }
+            .disk-tile .tile-check { top: 8px; right: 8px; }
+            .tiles-hint { margin-top: 6px; font-size: 0.85rem; }
+            #protection-field { margin-top: 10px; }
+            #protection-field .label { margin-bottom: 6px; }
+            #protection-field .big-choices.stack { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+            #protection-field .big-choice { padding: 8px 12px; min-height: 0; flex-direction: column; align-items: flex-start; gap: 2px; }
+            #pool-name-field { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 12px; align-items: center; margin-top: 10px; }
+            #pool-name-field > label { margin: 0; }
+            #pool-name-field small { grid-column: 1 / -1; }
+        }
 
         /* Password strength: three bars and one word. */
         .meter { display: flex; gap: 4px; margin-top: 8px; }

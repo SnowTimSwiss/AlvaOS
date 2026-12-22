@@ -1,6 +1,7 @@
 // The AlvaOS assistant: a chat panel in the top bar, once it is turned on in
 // Settings › Assistant. It looks at this NAS; at the "ask" level it also
-// suggests changes, which run only when the person presses "Do it".
+// suggests changes, which run only when the person presses "Do it"; at the
+// "command" level also a terminal command, shown complete, run only by "Run".
 (function () {
     const HISTORY_KEY = 'alvaos_ai_history';
     const SUGGESTIONS = ['How is my NAS doing?', 'Are my backups working?', 'How full are my disks?'];
@@ -13,17 +14,32 @@
         .ai-hello h3 { margin: 4px 0 0; font-size: 1.15rem; color: var(--text-primary); }
         .ai-hello p { margin: 0; font-size: 0.92rem; color: var(--text-secondary); }
         .ai-hello .ai-suggestions { flex-direction: column; align-items: stretch; width: 100%; max-width: 300px; margin-top: 10px; }
-        .ai-hello .ai-chip { justify-content: center; padding: 9px 14px; font-size: 0.92rem; cursor: pointer; }`;
+        .ai-hello .ai-chip { justify-content: center; padding: 9px 14px; font-size: 0.92rem; cursor: pointer; }
+        .ai-cmd { min-width: 0; }
+        .ai-cmd.risky { border-color: var(--accent-danger); background: transparent; }
+        .ai-cmd pre { margin: 4px 0; padding: 8px 10px; border-radius: 8px; background: var(--track); color: var(--text-primary);
+            font-family: var(--font-mono); font-size: 0.84rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
+            font-variant-ligatures: none; }
+        .ai-cmd pre.ai-cmd-out { max-height: 260px; overflow: auto; font-size: 0.78rem; }
+        .ai-cmd .ai-cmd-odd { background: var(--accent-warning); color: #111; border-radius: 3px; }
+        .ai-cmd .ai-cmd-risk { margin: 0; padding-left: 18px; color: var(--accent-danger); font-size: 0.85rem; font-weight: 600; }
+        .ai-cmd.done, .ai-cmd.failed, .ai-cmd.skipped { opacity: 1; }
+        @media (max-width: 600px) { .ai-cmd .ai-proposal-actions button { min-height: 44px; flex: 1; } }`;
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     let history = [];
     let panel = null;
     let busy = false;
     let live = null;          // the answer while it is written: { text, looking: [] }
     let level = 'read';
+    let running = false;      // a confirmed command is running
 
     function loadHistory() {
         try { history = JSON.parse(sessionStorage.getItem(HISTORY_KEY) || '[]') || []; } catch (_e) { history = []; }
         if (!Array.isArray(history)) history = [];
+        history.flatMap((m) => m.proposals || []).filter((p) => p.state === 'busy').forEach((p) => {
+            p.state = 'failed';
+            p.result = 'The page was left while this ran. Notifications say whether it ran.';
+        });
     }
 
     function saveHistory() {
@@ -78,7 +94,7 @@
                 <div class="ai-welcome ai-hello">
                     <span class="ai-hello-icon">${bot}</span>
                     <h3>Hi! What would you like to know?</h3>
-                    <p>${level === 'ask' ? 'I look at your NAS and suggest fixes. You decide.' : 'I look at your NAS and explain. I change nothing.'}</p>
+                    <p>${level === 'read' ? 'I look at your NAS and explain. I change nothing.' : 'I look at your NAS and suggest fixes. You decide.'}</p>
                     <div class="ai-suggestions">${SUGGESTIONS.map((s) => `<button type="button" class="ai-chip">${esc(s)}</button>`).join('')}</div>
                 </div>`;
             list.querySelectorAll('.ai-chip').forEach((b) => b.addEventListener('click', () => ask(b.textContent)));
@@ -126,21 +142,48 @@
     // A change the assistant suggests. It runs only when the person presses
     // "Do it"; the NAS runs exactly what is described, with their session.
     function proposalsHtml(m) {
-        return (m.proposals || []).map((p) => `
+        return (m.proposals || []).map((p) => (p.kind === 'command' ? commandHtml(p) : `
             <div class="ai-proposal${p.state ? ` ${p.state}` : ''}">
                 <strong>${esc(p.title)}</strong>
                 <span>${esc(p.detail)}</span>
                 ${p.state ? `<em>${esc(p.result || '')}</em>` : `<div class="ai-proposal-actions">
                     <button type="button" class="btn-primary" data-decide="run" data-id="${esc(p.id)}">Do it</button>
                     <button type="button" class="btn-secondary" data-decide="skip" data-id="${esc(p.id)}">No</button></div>`}
-            </div>`).join('');
+            </div>`)).join('');
+    }
+
+    // Every character as it is; anything outside plain ASCII (ä, é) is marked
+    // with its code (the NAS refuses everything that could not be seen).
+    const exact = (command) => Array.from(String(command || ''), (c) => (c >= ' ' && c <= '~' ? esc(c)
+        : `<span class="ai-cmd-odd" title="U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}">${esc(c)}</span>`)).join('');
+
+    function commandHtml(p) {
+        const risky = (p.warnings || []).length > 0;
+        const where = p.outside
+            ? `The output is then sent to ${p.service}, outside your home network.`
+            : `The output is then sent to ${p.service}.`;
+        const output = p.output === undefined ? '' : `<pre class="ai-cmd-out" tabindex="0" aria-label="Output">${esc(p.output || '(no output)')}</pre>`;
+        return `
+            <div class="ai-proposal ai-cmd${risky ? ' risky' : ''}${p.state ? ` ${p.state}` : ''}">
+                <strong>Run this command?</strong>
+                <span>The assistant says: ${esc(p.explain)}</span>
+                <pre class="ai-cmd-text" dir="ltr">${exact(p.command)}</pre>
+                ${risky ? `<ul class="ai-cmd-risk">${p.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+                ${p.state ? `<em role="status">${esc(p.result || '')}</em>${output}` : `<span>Runs as the NAS service account, not as administrator. ${esc(where)}</span>
+                <div class="ai-proposal-actions">
+                    <button type="button" class="${risky ? 'btn-danger-outline' : 'btn-primary'}" data-decide="run" data-id="${esc(p.id)}">Run</button>
+                    <button type="button" class="btn-secondary" data-decide="skip" data-id="${esc(p.id)}">Don't run</button></div>`}
+            </div>`;
     }
 
     async function decide(id, decision) {
         const item = history.flatMap((m) => m.proposals || []).find((p) => p.id === id);
-        if (!item || item.state) return;
+        if (!item || item.state || (item.kind === 'command' && decision === 'run' && (busy || running))) return;
+        const command = item.kind === 'command';
         item.state = 'busy';
-        item.result = decision === 'run' ? 'Working…' : '';
+        item.result = decision === 'run' ? (command ? 'Running… (at most a minute)' : 'Working…') : '';
+        running = command && decision === 'run';
+        let note = '';
         render();
         try {
             const res = await fetch(`${API_BASE}/ai/actions/${encodeURIComponent(id)}`, {
@@ -149,27 +192,46 @@
                 body: JSON.stringify({ decision }),
             });
             const data = await res.json().catch(() => ({}));
+            if (data.busy) {                  // still open on the NAS: it can be pressed again
+                delete item.state;
+                running = false;
+                window.showToast?.(data.error, 'error');
+                render();
+                return;
+            }
             if (!res.ok) throw new Error(data.error || 'That did not work.');
             item.state = data.done ? 'done' : 'skipped';
-            item.result = data.done ? data.message : 'Not done.';
+            item.result = data.done ? data.message : (command ? 'Not run.' : 'Not done.');
+            if (command && data.done) {
+                item.output = data.output;
+                note = data.note;
+            }
         } catch (e) {
             item.state = 'failed';
             item.result = e.message;
         }
+        running = false;
         // The assistant knows what happened in the next answer.
-        history.push({ role: 'user', content: `[${item.state === 'done' ? 'Done' : item.state === 'skipped' ? 'I said no to' : 'It failed'}: ${item.title}. ${item.result}]`, note: true });
+        const what = command ? `running \`${item.command}\`` : item.title;
+        history.push({ role: 'user', content: note || `[${item.state === 'done' ? 'Done' : item.state === 'skipped' ? 'I said no to' : 'It failed'}: ${what}. ${item.result}]`, note: true });
         saveHistory();
         render();
+        // A command's output goes to the assistant, which says what it shows.
+        if (note && panel && !busy) await respond();
     }
 
     async function ask(text) {
         const question = String(text || '').trim();
-        if (!question || busy) return;
+        if (!question || busy || running) return;
         history.push({ role: 'user', content: question });
+        panel.querySelector('textarea').value = '';
+        await respond();
+    }
+
+    async function respond() {
         busy = true;
         render();
         const input = panel.querySelector('textarea');
-        input.value = '';
         try {
             const res = await fetch(`${API_BASE}/ai/chat`, {
                 method: 'POST',
@@ -296,7 +358,8 @@
     }
 
     // Settings › Assistant turns it on or off without a reload.
-    window.alvaosAssistantChanged = (enabled) => {
+    window.alvaosAssistantChanged = (enabled, newLevel) => {
+        if (newLevel) level = newLevel;
         const button = document.getElementById('ai-btn');
         if (enabled && !button) start();
         if (!enabled && button) {

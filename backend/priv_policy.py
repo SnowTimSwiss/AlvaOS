@@ -50,6 +50,11 @@ WRITE_ROOTS = ('/mnt/alvaos', '/srv', '/var/lib/alvaos', '/run/alvaos-vault')
 # below a helper-owned directory in /run.
 POOL_MOUNT_BASE = '/mnt/alvaos'
 SCAN_MOUNT_BASE = '/run/alvaos-scan'
+# SD cards and USB drives being imported from (usb_import.py). The helper
+# chooses the mount options: read only, nothing on the card can run, and no
+# journal replay, so not one byte on the card changes.
+IMPORT_MOUNT_BASE = '/mnt/alvaos-import'
+IMPORT_FILESYSTEMS = {'vfat': '', 'exfat': '', 'ntfs3': '', 'ext4': ',noload', 'hfsplus': ''}
 
 # Root-owned staging directory for files that are checked before use.
 STAGING_DIR = '/run/alvaos-priv'
@@ -218,6 +223,22 @@ class System:
                 busy.setdefault(parent, f'{name} is {busy[name]}')
         return busy
 
+    def removable(self, name: str) -> bool:
+        """Is this block device (sdb1, mmcblk1p1) on USB or an SD card?"""
+        entry = os.path.join(self.sys_block, name)
+        if not os.path.exists(entry):
+            return False
+        real = os.path.realpath(entry)
+        if any(part.startswith('usb') for part in real.split('/')):
+            return True
+        if name.startswith('mmcblk'):   # an SD card says "SD"; built-in eMMC says "MMC"
+            disk = re.sub(r'p[0-9]+$', '', name)
+            return _sysfs_text(os.path.join(self.sys_block, disk, 'device', 'type')) == 'SD'
+        return False
+
+    def is_mounted(self, path: str) -> bool:
+        return os.path.ismount(path)
+
     def uid_of(self, user: str) -> int | None:
         try:
             return pwd.getpwnam(user).pw_uid
@@ -242,6 +263,14 @@ class System:
                 return f.read()
         except FileNotFoundError:
             return b''
+
+
+def _sysfs_text(path: str) -> str:
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ''
 
 
 def _listdir(path: str) -> list[str]:
@@ -368,15 +397,17 @@ def _expect(args: Sequence[str], *patterns) -> None:
 
 # ── Content checks for config files ──────────────────────────────────────────
 
-# Samba parameters that execute programs (as root for the "root ..." variants)
-# or load code. A single injected line with one of these is a root shell.
-_SMB_EXEC_KEY = re.compile(
-    r'(command|script|exec|program|hook|panic action|vfs objects|^include$|config file|'
-    r'username map|modules|log file|lock directory|state directory|private dir)',
-    re.IGNORECASE,
-)
+# The smb.conf settings AlvaOS writes itself. Anything else that is new is
+# refused: many Samba parameters run programs or load code as root, and Samba
+# ignores blanks inside a name ("root pre exec"), so names are compared without.
+_SMB_KEYS = {
+    'path', 'comment', 'browseable', 'browsable', 'readonly', 'writeable', 'writable', 'guestok', 'createmask',
+    'directorymask', 'validusers', 'writelist', 'readlist', 'hidefiles', 'workgroup', 'serverstring', 'security',
+    'maptoguest', 'guestaccount', 'forceuser', 'forcegroup', 'vfsobjects', 'recycle:repository', 'recycle:keeptree',
+    'recycle:versions', 'recycle:touch_mtime', 'recycle:directory_mode', 'recycle:exclude', 'recycle:exclude_dir',
+}
 _SMB_VFS_ALLOWED = {'recycle', 'catia', 'fruit', 'streams_xattr', 'btrfs'}
-_SMB_ROOT_KEYS = {'force user', 'force group', 'admin users', 'valid users', 'write list', 'guest account'}
+_SMB_ROOT_KEYS = {'forceuser', 'forcegroup', 'validusers', 'writelist', 'guestaccount'}
 
 
 def _new_lines(content: bytes, current: bytes) -> list[str]:
@@ -400,15 +431,13 @@ def _data_dir_path(value: str, what: str, realpath: Callable[[str], str]) -> Non
             _fail(f'{what} outside the AlvaOS data directories: {value}')
 
 
-# Symlinks that leave the share stay closed (Samba's default); these open them.
-_SMB_WIDE_LINKS = {'wide links', 'allow insecure wide links'}
-
-
 def check_smb_conf(content: bytes, current: bytes = b'', realpath: Callable[[str], str] = os.path.realpath) -> None:
     for raw in _new_lines(content, current):
         line = raw.strip()
         if not line or line.startswith(('#', ';')):
             continue
+        if line.endswith('\\'):
+            _fail(f'smb.conf lines cannot continue on the next line: {line!r}')
         if line.startswith('['):
             if not re.match(r'^\[[A-Za-z0-9 ._$-]{1,80}\]$', line):
                 _fail(f'Invalid smb.conf section: {line!r}')
@@ -416,19 +445,15 @@ def check_smb_conf(content: bytes, current: bytes = b'', realpath: Callable[[str
         if '=' not in line:
             _fail(f'smb.conf line is not a key = value pair: {line!r}')
         key, value = (part.strip() for part in line.split('=', 1))
-        key_l = re.sub(r'\s+', ' ', key.lower())
-        if key_l == 'vfs objects':
+        name = ''.join(key.lower().split())
+        if name not in _SMB_KEYS:
+            _fail(f'smb.conf parameter "{key}" is not allowed')
+        if name == 'vfsobjects' and not set(value.split()) <= _SMB_VFS_ALLOWED:
             # Modules Samba loads: only the ones AlvaOS uses (the trash), never a path.
-            if not set(value.split()) <= _SMB_VFS_ALLOWED:
-                _fail(f'smb.conf vfs objects not allowed: {value}')
-            continue
-        if _SMB_EXEC_KEY.search(key_l):
-            _fail(f'smb.conf parameter "{key}" is not allowed')
-        if key_l in _SMB_ROOT_KEYS and re.search(r'(^|[\s,@+&])root\b', value.lower()):
+            _fail(f'smb.conf vfs objects not allowed: {value}')
+        if name in _SMB_ROOT_KEYS and re.search(r'(^|[\s,@+&])root\b', value.lower()):
             _fail(f'smb.conf parameter "{key}" cannot grant root')
-        if key_l in _SMB_WIDE_LINKS and value.lower() in ('yes', 'true', '1', 'on'):
-            _fail(f'smb.conf parameter "{key}" is not allowed')
-        if key_l == 'path':
+        if name == 'path':
             _data_dir_path(value, 'Samba share path', realpath)
 
 
@@ -480,10 +505,14 @@ def check_exports(content: bytes, current: bytes = b'', realpath: Callable[[str]
         line = raw.strip()
         if not line or line.startswith('#'):
             continue
-        path = line.split()[0].strip('"')
+        if '\\' in line:
+            # exportfs joins continued lines and reads \ooo escapes.
+            _fail(f'NFS export lines cannot hold a backslash: {line!r}')
+        quoted = re.match(r'^"([^"]*)"(\s|$)', line)
+        path = quoted.group(1) if quoted else line.split()[0]
         _data_dir_path(path, 'NFS export', realpath)
-        if re.search(r'no_root_squash|insecure_locks', line):
-            # Remote root would act as root on the NAS's files.
+        if re.search(r'no_root_squash|insecure_locks|anonuid|anongid', line):
+            # Remote root (or everybody) would act as root on the NAS's files.
             _fail(f'NFS export option not allowed: {line!r}')
 
 
@@ -518,8 +547,9 @@ def check_apt_sources(content: bytes, current: bytes = b'') -> None:
         line = raw.strip()
         if not line or line.startswith('#'):
             continue
-        if '[' in line and 'signed-by' not in line and 'trusted' in line:
-            _fail('trusted=yes apt sources are not allowed')
+        if '[' in line:
+            # trusted=yes and signed-by= would let another key vouch for packages.
+            _fail('apt source options are not allowed')
         if not _APT_SOURCE_RE.match(line):
             _fail(f'Only official Debian apt sources are allowed: {line!r}')
 
@@ -623,19 +653,19 @@ def check_wg_config(content: bytes) -> None:
             _fail(f'WireGuard config key "{key}" is not allowed')
 
 
-# Compose settings that break container isolation.
-_DANGEROUS_HOST_PATHS = (
-    '/', '/etc', '/root', '/boot', '/usr', '/bin', '/sbin', '/lib', '/lib64',
-    '/proc', '/sys', '/dev', '/var/run', '/run', '/var/lib/docker',
-    '/var/lib/alvaos', '/opt/alvaos', '/home',
-)
+# Where compose may take folders of the NAS from: where data lives. A list of
+# forbidden places is not enough (/var holds AlvaOS's state, /opt and others hold
+# programs root runs, /tmp can be swapped for a link after the check). Nothing
+# below these is run by the system, and pools are mounted nosuid.
+_COMPOSE_BIND_ROOTS = ('/mnt', '/media', '/srv')
 _ALLOWED_CAPS = {'NET_ADMIN', 'NET_RAW', 'NET_BIND_SERVICE', 'CHOWN', 'SETUID', 'SETGID',
                  'DAC_OVERRIDE', 'FOWNER', 'SYS_NICE', 'SYS_TIME', 'KILL', 'MKNOD', 'AUDIT_WRITE'}
 # /dev/kfd: AMD's compute interface, for AI models on AMD cards (Ollama).
 _ALLOWED_DEVICE_PREFIXES = ('/dev/dri', '/dev/kfd', '/dev/net/tun', '/dev/nvidia', '/dev/video', '/dev/snd')
 
 
-def _check_host_path(src: str, realpath: Callable[[str], str] = os.path.realpath) -> None:
+def _check_host_path(src: str, realpath: Callable[[str], str] = os.path.realpath,
+                     mounted: Callable[[str], bool] | None = None) -> None:
     if any(part == '..' for part in src.split('/')) or src.startswith('~'):
         _fail(f'Compose bind mount with path traversal: {src}')
     if src.startswith('.'):
@@ -646,12 +676,14 @@ def _check_host_path(src: str, realpath: Callable[[str], str] = os.path.realpath
     clean = os.path.normpath(src)
     # Docker follows symlinks in the source, so the place it really points to
     # counts too (as far as it can be known now).
-    for path in {clean, realpath(clean)}:
-        for bad in _DANGEROUS_HOST_PATHS:
-            if path == bad or (bad != '/' and _within(path, bad)):
-                # /var/lib/alvaos is the backend's own state; /run and /var/run
-                # hold the docker socket.
-                _fail(f'Compose bind mount of a protected host path: {src}')
+    for path in (clean, realpath(clean)):
+        if not any(path == root or _strictly_within(path, root) for root in _COMPOSE_BIND_ROOTS):
+            _fail(f'An app may only use folders on your storage pools, or below /mnt, /media or /srv. '
+                  f'This one is refused: {src}')
+        if mounted and _strictly_within(path, POOL_MOUNT_BASE):
+            pool = os.path.join(POOL_MOUNT_BASE, path[len(POOL_MOUNT_BASE) + 1:].split('/')[0])
+            if not mounted(pool):
+                _fail(f'The storage pool of this folder is not mounted: {src}')
 
 
 # ${VAR} or $VAR: compose fills these in from the environment and from the .env
@@ -659,10 +691,15 @@ def _check_host_path(src: str, realpath: Callable[[str], str] = os.path.realpath
 _COMPOSE_VARIABLE_RE = re.compile(r'(?<!\$)(?:\$\$)*\$(?!\$)')
 
 
-_COMPOSE_DENIED_KEYS = {'include', 'secrets', 'configs', 'extends', 'env_file', 'build', 'device_cgroup_rules'}
+_COMPOSE_DENIED_KEYS = {'include', 'secrets', 'configs', 'extends', 'env_file', 'build', 'device_cgroup_rules',
+                        # newer compose: privileged hooks, plugin programs, host files, the docker socket
+                        'post_start', 'pre_stop', 'provider', 'label_file', 'use_api_socket'}
 
 
-def check_compose(content: bytes, realpath: Callable[[str], str] = os.path.realpath) -> None:
+def check_compose(content: bytes, realpath: Callable[[str], str] = os.path.realpath,
+                  mounted: Callable[[str], bool] | None = None, binds: bool = True) -> None:
+    """binds=False: for stopping and removing, which mount nothing. An app set up
+    before folders were limited to the pools must still be removable."""
     import yaml  # python3-yaml is a hard dependency of AlvaOS
 
     try:
@@ -703,19 +740,23 @@ def check_compose(content: bytes, realpath: Callable[[str], str] = os.path.realp
             host = str(dev).split(':', 1)[0]
             if '..' in host.split('/') or not host.startswith(_ALLOWED_DEVICE_PREFIXES):
                 _fail(f'Service {name}: device {host} is not allowed')
-        for vol in svc.get('volumes') or []:
+        for vol in (svc.get('volumes') or []) if binds else []:
             if isinstance(vol, str):
-                _check_host_path(vol.split(':', 1)[0], realpath)
+                _check_host_path(vol.split(':', 1)[0], realpath, mounted)
             elif isinstance(vol, dict):
                 if vol.get('type', 'volume') == 'bind':
-                    _check_host_path(str(vol.get('source') or ''), realpath)
+                    _check_host_path(str(vol.get('source') or ''), realpath, mounted)
             else:
                 _fail(f'Service {name}: invalid volume entry')
 
     for vol in (doc.get('volumes') or {}).values():
         opts = (vol or {}).get('driver_opts') or {} if isinstance(vol, dict) else {}
-        if 'device' in opts:
-            _check_host_path(str(opts['device']), realpath)
+        if binds and 'device' in opts:
+            device = str(opts['device'])
+            if not device.startswith('/'):
+                # Not a named volume here: the kernel resolves it from Docker's folder, "/".
+                _fail(f'Compose volume devices need an absolute path: {device}')
+            _check_host_path(device, realpath, mounted)
 
 
 # ── Per-binary rules ─────────────────────────────────────────────────────────
@@ -874,8 +915,12 @@ _APT_OPTIONS = [
     re.compile(r'^Dpkg::Lock::Timeout=\d{1,5}$'),
     re.compile(r'^Dir::Etc::sourcelist=/var/lib/alvaos/updates/debian-upgrade-[0-9a-f]{8}\.list$'),
     re.compile(r'^Dir::Etc::sourceparts=-$'),
+    # Keep changed settings files during an unattended upgrade. Only these two:
+    # other Dpkg::Options values could run hooks as root.
+    re.compile(r'^Dpkg::Options::=--force-conf(def|old)$'),
 ]
-_APT_FLAGS = {'-y', '-f', '--no-install-recommends', '--allow-releaseinfo-change', '--without-new-pkgs'}
+_APT_FLAGS = {'-y', '-f', '--no-install-recommends', '--allow-releaseinfo-change', '--without-new-pkgs',
+              '--with-new-pkgs'}
 _APT_ACTIONS = {'update', 'upgrade', 'full-upgrade', 'install', 'autoremove', 'purge'}
 # The only packages "purge" may remove: what a refused NVIDIA driver install
 # leaves half unpacked (the driver stops itself on cards it no longer supports).
@@ -922,16 +967,11 @@ def _rule_apt(sys_: System, args):
 
 
 def _rule_dpkg(sys_: System, args):
-    if args == ['--configure', '-a']:
-        return Plan(argv=['--configure', '-a'])
-    _expect(args, '-i', lambda p: None)
-    path = _clean_abs_path(args[1])
-    resolved = sys_.realpath(path)
-    if not _strictly_within(resolved, UPDATE_CACHE_DIR) or not resolved.endswith('.deb'):
-        _fail('Only packages from the AlvaOS update cache can be installed')
-    # The package is copied to the staging dir and, if it is an AlvaOS package,
-    # its signature is verified there (see alvaos-priv).
-    return Plan(argv=['-i', resolved], stage={1: 'deb'})
+    # Only "finish what was interrupted". Never -i: a package runs its own
+    # scripts as root, and AlvaOS updates go through apply-update (signed).
+    if args != ['--configure', '-a']:
+        _fail('dpkg usage not allowed: ' + ' '.join(args))
+    return Plan(argv=['--configure', '-a'])
 
 
 def _rule_upsmon(sys_: System, args):
@@ -1050,22 +1090,26 @@ def _uuid_not_system_disk(sys_: System, uuid: str) -> None:
         _device(sys_, device, destructive=True)
 
 
+# Pools hold other people's files and what apps write: no setuid programs, no devices.
+POOL_MOUNT_OPTIONS = 'nosuid,nodev'
+
+
 def _rule_mount(sys_: System, args):
     if len(args) == 3 and args[0] == '-U':
         _uuid_not_system_disk(sys_, args[1])
         target = _clean_abs_path(args[2])
         _pool_mountpoint(target)
-        return Plan(argv=list(args))
+        return Plan(argv=['-o', POOL_MOUNT_OPTIONS, *args])
     if len(args) == 2:
         _device(sys_, args[0], destructive=True)
         target = _clean_abs_path(args[1])
         _pool_mountpoint(target)
-        return Plan(argv=list(args))
+        return Plan(argv=['-o', POOL_MOUNT_OPTIONS, *args])
     if len(args) == 5 and args[:3] == ['-o', 'degraded', '-U']:
         # A redundant pool with a missing disk, at startup (storage_manager decides).
         _uuid_not_system_disk(sys_, args[3])
         _pool_mountpoint(_clean_abs_path(args[4]))
-        return Plan(argv=list(args))
+        return Plan(argv=['-o', f'degraded,{POOL_MOUNT_OPTIONS}', *args[2:]])
     if len(args) == 4 and args[0] == '-o' and args[1] == 'ro':
         # Offline update scan of a USB stick: force it harmless.
         _device(sys_, args[2], destructive=True)
@@ -1073,7 +1117,30 @@ def _rule_mount(sys_: System, args):
         if not _scan_mountpoint(target):
             _fail(f'Scan mounts must live below {SCAN_MOUNT_BASE}')
         return Plan(argv=['-o', 'ro,nosuid,nodev,noexec', args[2], target], make_dirs=[target])
+    if len(args) == 5 and args[:2] == ['-r', '-t']:
+        return _import_mount(sys_, args[2], args[3], args[4])
     _fail('mount usage not allowed: ' + ' '.join(args))
+
+
+def _import_mount(sys_: System, fstype: str, device: str, target: str) -> Plan:
+    if fstype not in IMPORT_FILESYSTEMS:
+        _fail(f'Not a card filesystem: {fstype}')
+    real = sys_.realpath(_clean_abs_path(device))
+    # Never the system disk, nor anything in use (a pool, swap, already mounted).
+    _device(sys_, real, destructive=True, idle=True)
+    if not sys_.removable(os.path.basename(real)):
+        _fail(f'{device} is not a USB drive or an SD card')
+    target = _clean_abs_path(target)
+    parent, name = os.path.split(target)
+    if parent != IMPORT_MOUNT_BASE or not re.match(r'^[a-z0-9]{1,32}$', name):
+        _fail(f'Cards are mounted directly below {IMPORT_MOUNT_BASE}')
+    options = 'ro,nosuid,nodev,noexec' + IMPORT_FILESYSTEMS[fstype]
+    if fstype in ('vfat', 'exfat', 'ntfs3'):
+        # These know no owners: the NAS service may read them, nobody else.
+        uid, gid = sys_.uid_of('alvaos'), sys_.gid_of('alvaos')
+        if uid is not None and gid is not None:
+            options += f',uid={uid},gid={gid},umask=0077'
+    return Plan(argv=['-t', fstype, '-o', options, real, target], make_dirs=[IMPORT_MOUNT_BASE, target])
 
 
 def _rule_umount(sys_: System, args):
@@ -1103,6 +1170,18 @@ def _data_target(sys_: System, path: str) -> str:
     if not (_pool_mountpoint(resolved, strict=False) or any(_strictly_within(resolved, r) for r in WRITE_ROOTS)):
         _fail('btrfs target not allowed')
     return resolved
+
+
+def _receive_target(sys_: System, path: str) -> str:
+    """A received stream can hold setuid-root files, so it may only land where
+    they do not work: a mounted pool (nosuid) or an open buddy vault (nosuid)."""
+    resolved = _data_target(sys_, path)
+    for base in (POOL_MOUNT_BASE, '/run/alvaos-vault'):
+        if _strictly_within(resolved, base):
+            pool = os.path.join(base, resolved[len(base) + 1:].split('/')[0])
+            if sys_.is_mounted(pool):
+                return resolved
+    _fail(f'Restore points can only be received onto a storage pool: {path}')
 
 
 def _rule_btrfs(sys_: System, args):
@@ -1194,9 +1273,9 @@ def _rule_btrfs(sys_: System, args):
     if group == 'receive':
         if len(args) == 2:
             # Stream from stdin: restores pipe the download straight in.
-            return Plan(argv=['receive', _data_target(sys_, args[1])], background=True)
+            return Plan(argv=['receive', _receive_target(sys_, args[1])], background=True)
         _expect(args[1:], '-f', lambda p: writable_path(sys_, p), lambda p: None)
-        return Plan(argv=['receive', '-f', args[2], _data_target(sys_, args[3])], background=True)
+        return Plan(argv=['receive', '-f', args[2], _receive_target(sys_, args[3])], background=True)
     if group == 'device' and action == 'add':
         if len(rest) < 2:
             _fail('btrfs device add needs devices and a mount point')
@@ -1431,6 +1510,13 @@ def _rule_cp(sys_: System, args):
     return Plan(argv=list(args[:4]) + [src, dst], pin=True)
 
 
+def _rule_getent(sys_: System, args):
+    # Never "getent shadow": that prints the password hashes.
+    if not args or args[0] not in ('passwd', 'group'):
+        _fail('getent: only passwd and group')
+    return _rule_readonly_any(sys_, args)
+
+
 def _rule_readonly_any(sys_: System, args):
     # id, getent, df, mountpoint, blkid: pure queries.
     for arg in args:
@@ -1488,7 +1574,7 @@ RULES = {
     'ip': _rule_ip,
     'wg-quick': _rule_wg_quick,
     'id': _rule_readonly_any,
-    'getent': _rule_readonly_any,
+    'getent': _rule_getent,
     'df': _rule_readonly_any,
     'mountpoint': _rule_readonly_any,
 }

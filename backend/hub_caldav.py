@@ -335,6 +335,8 @@ def etag(item: dict[str, Any]) -> str:
 # ── Collections: one per calendar of a place, one for the place's tasks ────
 
 def _slug(place: hub_data.Place) -> str:
+    if place.only:
+        return f'from-{place.owner}'
     return 'own' if place.own else f'shared-{place.share}'
 
 
@@ -346,12 +348,16 @@ def collections(session: dict[str, Any]) -> list[dict[str, Any]]:
         data, _ = hub_data.read(place, cal.FILE)
         if data is None:
             continue
-        data = cal.clean(data, place)
+        data = cal.view(data, place)
+        if data is None:
+            continue
         for c in data['calendars']:
-            name = c['name'] if place.own else f"{place.name} · {c['name']}"
+            name = c['name'] if place.own else f"{c['name']} ({place.name})" if place.only else f"{place.name} · {c['name']}"
             out.append({'name': f"{_slug(place)}.{c['id']}", 'kind': 'event', 'place': place, 'calendar': c['id'],
                         'title': name, 'color': c['color'],
                         'items': [e for e in data['events'] if e.get('calendar') == c['id'] and e.get('id')]})
+        if place.only:          # a shared calendar has no task list
+            continue
         out.append({'name': _slug(place) + TASKS, 'kind': 'task', 'place': place, 'calendar': '',
                     'title': 'Tasks' if place.own else f'{place.name} · Tasks', 'color': cal.COLORS[0],
                     'items': [t for t in data['tasks'] if t.get('id')]})
@@ -594,7 +600,10 @@ def _write(coll: dict[str, Any], change) -> tuple[Any, Response | None]:
         data, error = hub_data.read(place, cal.FILE)
         if data is None:
             return None, Response(f'{error}\n', 409)
-        data = cal.clean(data, place)
+        if cal.view(data, place) is None:
+            return None, Response('Not found\n', 404)
+        # The whole file is written back, so work on all of it, also for one shared calendar.
+        data = cal.clean(data, place._replace(name=place.owner, own=True) if place.only else place)
         result, refused = change(data)
         if refused:
             return None, refused
@@ -697,7 +706,8 @@ def proppatch(session: dict[str, Any], parts: list[str]) -> Response:
                     asked.append((m.group(1), m.group(2)))
                     values[(m.group(1), m.group(2))] = (child.text or '').strip()
     coll = _find(session, parts[1]) if len(parts) == 2 else None
-    if coll and coll['kind'] == 'event' and coll['place'].writable:
+    # The name and colour of a shared calendar stay its owner's.
+    if coll and coll['kind'] == 'event' and coll['place'].writable and not coll['place'].only:
         name = values.get((DAV, 'displayname'))
         color = values.get((APPLE, 'calendar-color'))
 

@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from flask import Blueprint, jsonify, request
 
 # ── AlvaOS managers ───────────────────────────────────────────────────────────
+import passkeys
 from common import (
     CMD, run_sudo_command, build_privileged_cmd, ensure_directories, _utc_now,
 )
@@ -27,7 +28,7 @@ from auth_manager import (
     AUTH_FILE,
     SESSIONS, TEMP_2FA_TOKENS, TEMP_2FA_TTL_SECONDS,
     is_setup_complete, mark_setup_complete, write_auth_file,
-    _create_session, _get_current_session, _purge_expired_sessions,
+    _create_session, _get_current_session, _purge_expired_sessions, describe_device, session_public_id,
     _destroy_session, _destroy_all_sessions, require_auth,
     _check_rate_limit, _reset_rate_limit,
     totp_locked_seconds, record_totp_failure, reset_totp_failures,
@@ -258,6 +259,7 @@ def complete_setup():
 
         # Mark setup as complete
         mark_setup_complete(password, VERSION)
+        _drop_passkeys(passkeys.clear)
 
         # A freshly provisioned box must not carry any session from before it
         # had an owner.
@@ -389,6 +391,148 @@ def complete_2fa_login():
         'last_signin': record_signin(),
     })
 
+# ── Passkeys (passkeys.py) ────────────────────────────────────────────────────
+
+PASSKEY_FAILED = 'That passkey did not work. Use your password instead.'
+
+
+def _drop_passkeys(action, *args):
+    """Removing passkeys never stops the change it belongs to; a passkey left
+    over is also refused at sign-in (passkeys.password_tag)."""
+    try:
+        action(*args)
+    except OSError as e:
+        print(f'Warning: could not remove passkeys: {e}')
+
+
+def _rate_limited():
+    allowed, retry_after = _check_rate_limit(request.remote_addr or 'unknown')
+    if allowed:
+        return None
+    resp = jsonify({'error': f'Too many login attempts. Try again in {retry_after}s.'})
+    resp.headers['Retry-After'] = str(retry_after)
+    return resp, 429
+
+
+@bp.route('/api/v1/auth/passkey/status', methods=['GET'])
+def passkey_status():
+    """Whether the sign-in page may offer a passkey: only over HTTPS under the
+    NAS's name, and only when the admin has one for that name."""
+    return jsonify({'offer': passkeys.usable(passkeys.ADMIN, passkeys.context(request))})
+
+
+@bp.route('/api/v1/auth/passkey/login/begin', methods=['POST'])
+def passkey_login_begin():
+    ctx = passkeys.context(request)
+    if not is_setup_complete() or ctx is None or not passkeys.usable(passkeys.ADMIN, ctx):
+        return jsonify({'error': 'Passkeys cannot be used here.'}), 404
+    return jsonify({'options': passkeys.login_begin(passkeys.ADMIN, ctx, request.remote_addr or 'unknown')})
+
+
+@bp.route('/api/v1/auth/passkey/login/finish', methods=['POST'])
+def passkey_login_finish():
+    """Signing in with a passkey that checked the person (fingerprint, face or
+    PIN) counts as both factors: no code is asked for."""
+    ctx = passkeys.context(request)
+    if not is_setup_complete() or not ctx:
+        return jsonify({'error': 'Passkeys cannot be used here.'}), 404
+    refused = _rate_limited()
+    if refused:
+        return refused
+    data = request.get_json(silent=True) or {}
+    try:
+        passkeys.login_finish(passkeys.ADMIN, ctx, data.get('credential'))
+    except passkeys.PasskeyError as e:
+        print(f'Passkey sign-in refused: {e.reason}')
+        record_failed_signin()
+        return jsonify({'error': PASSKEY_FAILED}), 401
+    except OSError as e:
+        print(f'Passkey sign-in: {e}')
+        return jsonify({'error': 'Authentication failed'}), 500
+    _reset_rate_limit(request.remote_addr or 'unknown')
+    token = _create_session('root', role='admin')
+    return jsonify({'token': token, 'csrf_token': SESSIONS.get(token, {}).get('csrf_token', ''),
+                    'success': True, 'last_signin': record_signin()})
+
+
+@bp.route('/api/v1/auth/passkeys', methods=['GET'])
+@require_auth(require_admin=True)
+def list_passkeys():
+    """The admin's passkeys, and whether this page can add one."""
+    import tls_manager
+    name = passkeys.rp_id()
+    return jsonify({
+        'available': passkeys.available(),
+        'can_add': passkeys.context(request) is not None,
+        'address': f'https://{name}:{tls_manager.PORTS["web"]}/' if name else '',
+        'passkeys': passkeys.listing(passkeys.ADMIN),
+        'anyone': bool(passkeys.records()),         # a rename ends people's passkeys too
+    })
+
+
+def _passkey_binding():
+    return session_public_id(request.headers.get('Authorization', '').strip())
+
+
+@bp.route('/api/v1/auth/passkeys/register/begin', methods=['POST'])
+@require_auth(require_admin=True)
+def passkey_register_begin():
+    """Adding a passkey asks for the password (and 2FA code) again: a browser
+    left open must not be enough to add a lasting way in."""
+    ctx = passkeys.context(request)
+    if not ctx:
+        return jsonify({'error': 'Passkeys cannot be added here.'}), 400
+    data = request.get_json(silent=True) or {}
+    _, refused = _confirm_admin(data.get('password'), str(data.get('code') or '').strip())
+    if refused:
+        return refused
+    try:
+        options = passkeys.register_begin(passkeys.ADMIN, 'admin', ctx, _passkey_binding(),
+                                          request.remote_addr or 'unknown')
+    except passkeys.PasskeyError:
+        return jsonify({'error': 'That is as many passkeys as one account can have. Remove one first.'}), 400
+    except OSError as e:
+        return jsonify({'error': f'It could not be saved: {e.strerror or e}'}), 500
+    return jsonify({'options': options})
+
+
+@bp.route('/api/v1/auth/passkeys/register/finish', methods=['POST'])
+@require_auth(require_admin=True)
+def passkey_register_finish():
+    ctx = passkeys.context(request)
+    if not ctx:
+        return jsonify({'error': 'Passkeys cannot be added here.'}), 400
+    data = request.get_json(silent=True) or {}
+    name = str(data.get('name') or '').strip() or describe_device(request.headers.get('User-Agent', ''))
+    try:
+        record = passkeys.register_finish(passkeys.ADMIN, ctx, _passkey_binding(), data.get('credential'), name)
+    except passkeys.PasskeyError as e:
+        print(f'Passkey not added: {e.reason}')
+        if e.reason == 'already_registered':
+            return jsonify({'error': 'This passkey is already on the list.'}), 400
+        return jsonify({'error': 'The passkey could not be added. Try again.'}), 400
+    except OSError as e:
+        return jsonify({'error': f'It could not be saved: {e.strerror or e}'}), 500
+    _note_password_change('Passkey added', f'"{record["name"]}" can now sign in as admin.')
+    return jsonify({'success': True})
+
+
+@bp.route('/api/v1/auth/passkeys/<credential_id>/remove', methods=['POST'])
+@require_auth(require_admin=True)
+def passkey_remove(credential_id):
+    data = request.get_json(silent=True) or {}
+    _, refused = _confirm_admin(data.get('password'), str(data.get('code') or '').strip())
+    if refused:
+        return refused
+    try:
+        if not passkeys.remove(passkeys.ADMIN, credential_id):
+            return jsonify({'error': 'This passkey is already gone.'}), 404
+    except OSError as e:
+        return jsonify({'error': f'It could not be saved: {e.strerror or e}'}), 500
+    _note_password_change('Passkey removed', 'A passkey of the admin was removed.')
+    return jsonify({'success': True})
+
+
 @bp.route('/api/v1/auth/logout', methods=['POST'])
 @require_auth
 def logout():
@@ -502,12 +646,13 @@ def change_admin_password():
     if not _PASSWORD_CHANGE.acquire(blocking=False):
         return jsonify({'error': 'Another password change is running. Try again in a moment.'}), 409
     try:
-        return _change_admin_password(current, new, str(data.get('code') or '').strip())
+        return _change_admin_password(current, new, str(data.get('code') or '').strip(),
+                                      data.get('remove_passkeys') is True)
     finally:
         _PASSWORD_CHANGE.release()
 
 
-def _change_admin_password(current, new, code):
+def _change_admin_password(current, new, code, remove_passkeys=False):
     auth_data, refused = _confirm_admin(current, code)
     if refused:
         resp, status = refused
@@ -541,6 +686,8 @@ def _change_admin_password(current, new, code):
 
     token = request.headers.get('Authorization', '').strip()
     signed_out = revoke_other_sessions(token)
+    if remove_passkeys:
+        _drop_passkeys(passkeys.remove_account, passkeys.ADMIN)
     import admin_terminal
     admin_terminal.drop_tickets()      # a ticket still holds the old password
     _note_password_change('Admin password changed',
@@ -878,6 +1025,7 @@ def manage_users():
             if username in users_state:
                 del users_state[username]
                 save_users_state(users_state)
+            _drop_passkeys(passkeys.remove_account, f'user:{username}')
 
             kept = [s.get('name') for s in shares_state.values()
                     if isinstance(s, dict) and s.get('personal_for') == username]
@@ -930,6 +1078,7 @@ def update_user(username):
             entry['files_auth'] = hash_password(password)
             users_state[username] = entry
             save_users_state(users_state)
+            _drop_passkeys(passkeys.remove_account, f'user:{username}')
         except Exception as e:  # noqa: BLE001 - any failure becomes a JSON error for the request
             return jsonify({'error': f'Failed to update password: {str(e)}'}), 500
 

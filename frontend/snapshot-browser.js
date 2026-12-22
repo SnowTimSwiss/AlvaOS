@@ -18,6 +18,7 @@
         const dlg = openDialog({
             title: 'Get files back',
             className: 'snap-browser',
+            steps: [{ room: 600 }],   // as tall as the window allows: the list scrolls
             bodyClass: 'snap-browser-body',
             body: `
                 <p class="snap-browser-sub">${backupEscapeHtml(folderName(sourcePath))} as it was ${backupEscapeHtml(backupWhen(createdAt))}</p>

@@ -180,9 +180,9 @@
     });
 
     // ── Dialogs ────────────────────────────────────────────────────────────
-    function dialog(title, bodyHtml, actionsHtml) {
+    function dialog(title, bodyHtml, actionsHtml, steps) {
         dialogs += 1;
-        const d = openDialog({ title: esc(title), body: bodyHtml, actions: actionsHtml || ' ',
+        const d = openDialog({ title: esc(title), body: bodyHtml, actions: actionsHtml || ' ', steps,
             className: 'vm-dialog', onClose: () => { dialogs -= 1; } });
         return { el: d.dialog, close: () => d.close() };
     }
@@ -190,7 +190,8 @@
     // Restore points: the disks as they were, kept inside the disk files; taken and used while the machine is off.
     async function snapshotsDialog(vm) {
         const d = dialog(`Restore points of "${vm.name}"`, '<p class="vm-meta">Loading…</p>',
-            '<button type="button" class="btn-secondary" data-close>Close</button><button type="button" class="btn-primary" data-take>Create a restore point now</button>');
+            '<button type="button" class="btn-secondary" data-close>Close</button><button type="button" class="btn-primary" data-take>Create a restore point now</button>',
+            [{ room: 260 }]);
         const body = d.el.querySelector('.modal-body') || d.el;
         const when = (sec) => new Date(sec * 1000).toLocaleString();
         const paint = (snaps, error) => {
@@ -263,7 +264,8 @@
 
     async function newDialog() {
         const limits = state.limits;
-        const d = dialog('New virtual machine', '<div class="vm-summary">Looking for installers…</div>', '');
+        const d = dialog('New virtual machine', '<div class="vm-summary">Looking for installers…</div>', '',
+            [{ room: 450, actions: '<button type="button" class="btn-secondary">Cancel</button><button type="button" class="btn-primary">Create</button>' }]);
         await loadIsos();
         const types = state.os_types;
         const clamp = (os) => {
@@ -386,7 +388,8 @@
 
     async function settingsDialog(vm) {
         const limits = state.limits;
-        const d = dialog(`Settings of ${vm.name}`, '<div class="vm-summary">Looking for installers…</div>', '');
+        const d = dialog(`Settings of ${vm.name}`, '<div class="vm-summary">Looking for installers…</div>', '',
+            [{ room: 600, actions: '<button type="button" class="btn-secondary">Cancel</button><button type="button" class="btn-primary">Save</button>' }]);
         await loadIsos();
         let devices = { usb: [], gpus: [] };
         try { devices = await call('/devices'); } catch (_e) { devices = { usb: [], gpus: [], failed: true }; }

@@ -15,6 +15,8 @@ from auth_manager import (
 from app_services import (
     backup_manager, buddy_backup_manager,
 )
+import backup_copy
+from buddy_backup_manager import usb_copy_state
 from buddy_vault import VaultError
 
 bp = Blueprint('backup', __name__)
@@ -310,7 +312,11 @@ def buddy_pairing_status():
     """Get Buddy Backup pairing and tunnel status."""
     if buddy_backup_manager is None:
         return jsonify({'error': 'Buddy backup manager not initialized'}), 500
-    return jsonify(buddy_backup_manager.get_status())
+    status = buddy_backup_manager.get_status()
+    if backup_manager is not None:
+        status['usb_copy'] = usb_copy_state(backup_copy.load_settings(),
+                                            backup_manager.list_snapshots(snapshot_class='copy'))
+    return jsonify(status)
 
 @bp.route('/api/v1/backup/buddy/settings', methods=['GET', 'POST'])
 @require_auth(require_admin=True)
@@ -395,10 +401,7 @@ def buddy_pairing_accept():
     if not token:
         return jsonify({'error': 'token is required'}), 400
 
-    success, payload = buddy_backup_manager.validate_pairing_token(
-        token=token,
-        auto_reciprocal=False
-    )
+    success, payload = buddy_backup_manager.accept_pairing(token)
     if not success:
         return jsonify({'error': payload.get('error', 'Pairing accept failed')}), 400
     return jsonify({'success': True, **payload})
@@ -477,14 +480,12 @@ def buddy_sync_now():
     data = request.get_json() or {}
     node_id = (data.get('node_id') or '').strip()
     sources = data.get('sources')
-    include_system = bool(data.get('system'))
     if sources is not None and not isinstance(sources, list):
         return jsonify({'error': 'sources must be a list'}), 400
 
     success, payload = buddy_backup_manager.sync_to_peer(
         node_id=node_id,
         sources=sources,
-        include_system=include_system,
     )
     if not success:
         return jsonify({'error': payload.get('error', 'Buddy sync failed')}), 400
@@ -558,9 +559,39 @@ def buddy_recovery_kit_import():
         kit=str(data.get('kit') or ''),
         passphrase=str(data.get('passphrase') or ''),
         replace=bool(data.get('replace')),
+        old_nas_gone=data.get('old_nas_gone') is True,
     )
     if not success:
-        status = 409 if payload.get('needs_confirmation') else 400
+        status = 409 if payload.get('needs_confirmation') or payload.get('needs_old_gone') else 400
+        return jsonify(payload), status
+    return jsonify({'success': True, **payload})
+
+@bp.route('/api/v1/backup/buddy/config/<action>', methods=['POST'])
+@require_auth(require_admin=True)
+def buddy_config_copy(action):
+    """The NAS's settings on a buddy: `list` the copies, `preview` one, `restore` it."""
+    if buddy_backup_manager is None:
+        return jsonify({'error': 'Buddy backup manager not initialized'}), 500
+    if action not in ('list', 'preview', 'restore'):
+        return jsonify({'error': 'Not found'}), 404
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    node_id = str(data.get('node_id') or '').strip()
+    entry = str(data.get('id') or '').strip()
+    passphrase = str(data.get('encryption_passphrase') or '')
+    config = buddy_backup_manager.config_backup
+    if action == 'list':
+        success, payload = config.copies(node_id, passphrase)
+    elif action == 'preview':
+        success, payload = config.preview(node_id, entry, passphrase)
+    else:
+        success, payload = config.restore(
+            node_id, entry, passphrase,
+            old_nas_gone=data.get('old_nas_gone') is True,
+            devices=data.get('devices') is not False,
+            replace=data.get('replace') is True)
+    if not success:
+        status = 409 if payload.get('needs_confirmation') or payload.get('needs_old_gone') else 400
         return jsonify(payload), status
     return jsonify({'success': True, **payload})
 

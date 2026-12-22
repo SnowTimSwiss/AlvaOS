@@ -31,16 +31,19 @@ from buddy_vault import VaultError, VaultReplicator, VaultStore
 from buddy_vault import read_stderr as _read_stderr
 from buddy_vault import spawn_privileged as _spawn_privileged
 import buddy_crypto
+import buddy_restore
 import link_client
 import link_daemon
 
 LINK_ID_RE = re.compile(r"^[0-9a-f]{64}$")      # an AlvaOS Link address
 IPV4_RE = re.compile(r"^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$")
 
-# Marker source path for a full-system (root subvolume) buddy transfer. A stream whose
-# source_path is "/" is restored as a full system rollback (set-default + reboot) rather
-# than a data subvolume replace.
+# Source path of the full-system copies AlvaOS up to 0.3 could send. Putting one back changed
+# nothing (the NAS starts the subvolume "@" by name), so they are neither made nor restored any
+# more; those a buddy already holds are kept. The settings travel as a bundle (buddy_restore.py).
 SYSTEM_SOURCE_PATH = "/"
+OLD_SYSTEM_COPY = ("A copy of AlvaOS itself cannot be put back. Install AlvaOS again, then restore "
+                   "your settings and folders from your buddy.")
 
 DEFAULT_BUDDY_SETTINGS: dict[str, Any] = {
     "enabled": False,
@@ -54,6 +57,7 @@ DEFAULT_BUDDY_SETTINGS: dict[str, Any] = {
     "encryption_enabled": False,
     "encryption_salt": "",
     "encryption_hash": "",
+    "ask_before_restore": False,
 }
 
 DEFAULT_BUDDY_RUNTIME: dict[str, Any] = {
@@ -65,6 +69,37 @@ DEFAULT_BUDDY_RUNTIME: dict[str, Any] = {
     "last_restore_error": "",
     "per_peer": {},
 }
+
+
+# How long a copy sent or made by hand counts as current.
+MANUAL_COPY_LIMIT = timedelta(days=7)
+
+
+def usb_copy_state(settings: dict, copies: list, now: datetime | None = None) -> dict[str, str]:
+    """Whether the backup (USB) disk holds a current second copy, for the dashboard.
+
+    state: "ok" (the last copy worked, at most a week ago, as for a buddy sent to by hand),
+    "old" (the last good copy is older) or "" (nothing that can be said)."""
+    none = {"state": "", "last_copy_at": ""}
+
+    def moment(value) -> datetime | None:
+        try:
+            parsed = datetime.fromisoformat(str(value))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+    last = moment(settings.get("last_copy_at"))
+    chosen = moment(settings.get("enabled_at"))
+    # A copy older than the choice of disk went to another disk; a "success" with no
+    # folder on the disk copied nothing.
+    if not settings.get("enabled") or last is None or (chosen and last < chosen) or not copies:
+        return none
+    if (now or datetime.now(UTC)) - last > MANUAL_COPY_LIMIT:
+        return {"state": "old", "last_copy_at": last.isoformat()}
+    if settings.get("last_error"):
+        return none
+    return {"state": "ok", "last_copy_at": last.isoformat()}
 
 
 class BuddyBackupManager:
@@ -92,6 +127,8 @@ class BuddyBackupManager:
         # Encrypted vaults: the ones buddies keep here, and ours on buddies.
         self.vault_store = VaultStore(self)
         self.vault = VaultReplicator(self)
+        # The NAS's own settings, sent along with every backup.
+        self.config_backup = buddy_restore.ConfigBackup(self)
 
         self._ensure_dirs()
         self._ensure_defaults()
@@ -458,6 +495,9 @@ class BuddyBackupManager:
         merged["encryption_salt"] = str(source.get("encryption_salt", "") or "").strip()
         merged["encryption_hash"] = str(source.get("encryption_hash", "") or "").strip()
 
+        # Before this was a setting of its own, a backup password also guarded local restores.
+        merged["ask_before_restore"] = bool(source.get("ask_before_restore", merged["encryption_enabled"]))
+
         updated_at = str(source.get("updated_at", "") or "").strip()
         merged["updated_at"] = updated_at or self._now_iso()
         return merged
@@ -542,6 +582,7 @@ class BuddyBackupManager:
             "recursive_retention",
             "peer_policies",
             "encryption_enabled",
+            "ask_before_restore",
         ):
             if field in payload:
                 candidate[field] = payload.get(field)
@@ -564,6 +605,8 @@ class BuddyBackupManager:
             candidate["encryption_hash"] = ""
             candidate["encryption_salt"] = ""
 
+        # Buddies that could not be sent to until now, for want of a password.
+        waiting = self.buddies_without_password()
         merged = self._merge_settings(candidate)
         if merged.get("enabled") and not str(merged.get("incoming_path") or "").strip():
             return False, {"error": "Local incoming path is required and must be on a non-system disk"}
@@ -578,7 +621,88 @@ class BuddyBackupManager:
         elif not merged.get("encryption_enabled"):
             self._delete_encryption_material()
         self._save_json(self.settings_file, merged)
+        if waiting and new_material is not None and merged.get("encryption_enabled"):
+            self._start_background(lambda: self._send_first_copies(waiting))
         return True, self._public_settings(merged)
+
+    # ── What is really on the buddies ─────────────────────────────────────
+
+    @staticmethod
+    def _start_background(job: Callable[[], None]) -> None:
+        threading.Thread(target=job, name="buddy-first-send", daemon=True).start()
+
+    def _buddies_to_send_to(self) -> dict[str, tuple[dict, dict]]:
+        """node id -> (buddy, policy) for every buddy that has folders to get."""
+        settings = self.get_settings(include_secret=False)
+        policies = settings.get("peer_policies", {}) if isinstance(settings.get("peer_policies"), dict) else {}
+        found = {}
+        for node_id, peer in self._load_peers().items():
+            raw = policies.get(node_id)
+            policy: dict = raw if isinstance(raw, dict) else {}
+            if self._wanted_sources(settings, policy):
+                found[node_id] = (peer, policy)
+        return found
+
+    def buddies_without_password(self) -> list[str]:
+        """Buddies that should get folders, but no vault can be made: there is no backup password."""
+        if self._encryption_material() is not None:
+            return []
+        return [node_id for node_id in self._buddies_to_send_to() if not self.vault.has_local_key(node_id)]
+
+    def _send_first_copies(self, node_ids: list[str]) -> None:
+        for node_id in node_ids:
+            # Counts as the schedule's attempt, so that it does not send a second time right after.
+            self._update_runtime({"peer": {"auto_last_attempt": datetime.now().isoformat(timespec="seconds"),
+                                           "auto_failures": 0}}, node_id=node_id)
+            try:
+                ok, payload = self.sync_to_peer(node_id)
+            except Exception as exc:  # noqa: BLE001 - one buddy's failure must not stop the others
+                ok, payload = False, {"error": str(exc)}
+            if not ok:
+                print(f"Buddy backup: the first send to {node_id} failed: {payload.get('error')}")
+
+    def protection(self, now: datetime | None = None) -> dict[str, Any]:
+        """Whether a copy at a friend's really exists and is current. "ok" only when the last
+        send to every buddy with folders succeeded, and not long ago.
+
+        state: none (nothing is meant to be sent), password_missing, failed, stale, pending
+        (never sent yet) or ok; `buddies` are the names the state is about."""
+        now = now or self._now()
+        wanted = self._buddies_to_send_to()
+        if not wanted:
+            return {"state": "none", "buddies": [], "last_sent_at": ""}
+        no_password = set(self.buddies_without_password())
+        per_peer = self._load_runtime().get("per_peer", {})
+        found: dict[str, list[str]] = {}
+        sent: list[datetime] = []
+        for node_id, (peer, policy) in wanted.items():
+            raw = per_peer.get(node_id)
+            state: dict = raw if isinstance(raw, dict) else {}
+            status = str(state.get("last_sync_status") or "")
+            last = self._parse_iso(state.get("last_sync_at"))
+            if last is not None and last.tzinfo is None:
+                last = last.replace(tzinfo=UTC)
+            # Scheduled: two rounds may be missed, at least two days. By hand: a week.
+            limit = MANUAL_COPY_LIMIT
+            if policy.get("enabled") is True:
+                limit = max(timedelta(minutes=2 * int(policy.get("interval_minutes") or 1440)), timedelta(days=2))
+            if node_id in no_password:
+                kind = "password_missing"
+            elif last is None:
+                kind = "pending"
+            elif status != "success":
+                kind = "failed"
+            elif now - last > limit:
+                kind = "stale"
+            else:
+                kind = "ok"
+                sent.append(last)
+            found.setdefault(kind, []).append(str(peer.get("name") or node_id))
+        for kind in ("password_missing", "failed", "stale", "pending", "ok"):
+            if kind in found:
+                return {"state": kind, "buddies": sorted(found[kind]),
+                        "last_sent_at": min(sent).isoformat() if kind == "ok" else ""}
+        return {"state": "none", "buddies": [], "last_sent_at": ""}
 
     # ── Encryption key material ─────────────────────────────────────────────
 
@@ -722,7 +846,8 @@ class BuddyBackupManager:
 
     def requires_encryption_passphrase(self) -> bool:
         settings = self.get_settings(include_secret=True)
-        return bool(settings.get("encryption_enabled") and settings.get("encryption_hash") and settings.get("encryption_salt"))
+        return bool(settings.get("ask_before_restore") and settings.get("encryption_enabled")
+                    and settings.get("encryption_hash") and settings.get("encryption_salt"))
 
     def verify_encryption_passphrase(self, passphrase: str) -> bool:
         settings = self.get_settings(include_secret=True)
@@ -1470,7 +1595,8 @@ class BuddyBackupManager:
         return (f"Identity restored with {buddies}. Your snapshots on them now appear under "
                 "\"Restore from a buddy\".")
 
-    def import_recovery_kit(self, kit: str, passphrase: str, replace: bool = False) -> tuple[bool, dict]:
+    def import_recovery_kit(self, kit: str, passphrase: str, replace: bool = False,
+                            old_nas_gone: bool = False) -> tuple[bool, dict]:
         try:
             data = buddy_crypto.open_json(kit, passphrase)
         except buddy_crypto.BuddyCryptoError as exc:
@@ -1484,6 +1610,11 @@ class BuddyBackupManager:
             peers = self._validated_kit_peers(data.get("peers"))
         except ValueError as exc:
             return False, {"error": f"The recovery kit is not valid: {exc}"}
+
+        if old_nas_gone is not True:
+            return False, {"error": "Switch the old NAS off for good first. This NAS takes over its "
+                                    "identity, and two with the same one get in each other's way.",
+                           "needs_old_gone": True}
 
         current_peers = self._load_peers()
         current = self._load_identity()
@@ -1551,12 +1682,41 @@ class BuddyBackupManager:
         token, payload, error = self._own_token(ttl)
         if token is None:
             return False, error or {"error": "AlvaOS Link is not ready"}
+        self._open_pairing_window(str(payload["expires_at"]))
         return True, {
             "token": token,
             "expires_at": payload["expires_at"],
             "expires_mode": "until_used" if ttl == 0 else "time_limited",
             "identity": self._identity_public(),
         }
+
+    # Another NAS may only add itself (without a sign-in here) while a pairing code made
+    # here is still open: every buddy, also one removed since, keeps the secret in that code.
+    def _open_pairing_window(self, expires_at: str) -> None:
+        state = self._load_json(self.tokens_file, {"used": []})
+        state["open_until"] = expires_at or "until_used"
+        self._save_json(self.tokens_file, state)
+
+    def accept_pairing(self, token: str) -> tuple[bool, dict]:
+        """The other NAS's answer to a code made here. One answer per code; it may
+        add a buddy, never replace the key of one that is already paired."""
+        state = self._load_json(self.tokens_file, {"used": []})
+        until = str(state.get("open_until") or "")
+        expires = self._parse_iso(until) if until and until != "until_used" else None
+        if not until or (until != "until_used" and (not expires or self._now() > expires)):
+            return False, {"error": "No pairing code is open on this NAS. Make a new code and try again."}
+        payload, decode_err = self._token_decode(token)
+        if decode_err or payload is None:
+            return False, {"error": decode_err or "Invalid pairing token"}
+        known = self._load_peers().get(str(payload.get("node_id") or ""))
+        if known and str(known.get("public_key") or "") != str(payload.get("public_key") or "").strip().lower():
+            return False, {"error": "A buddy with this id is paired already. Remove it first."}
+        ok, result = self.validate_pairing_token(token=token, auto_reciprocal=False)
+        if ok:
+            state = self._load_json(self.tokens_file, {"used": []})
+            state.pop("open_until", None)
+            self._save_json(self.tokens_file, state)
+        return ok, result
 
     def _token_to_peer(self, payload: dict, name_override: str = "") -> tuple[dict | None, str | None]:
         if payload.get("v") != 2:
@@ -1567,6 +1727,9 @@ class BuddyBackupManager:
                 return None, f"Invalid pairing token: missing {field}"
         if not LINK_ID_RE.match(str(payload.get("public_key"))):
             return None, "Invalid pairing token: the Link address is not valid"
+        # The id names a folder here (the buddy's vault).
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(payload.get("node_id"))):
+            return None, "Invalid pairing token: the node id is not valid"
 
         expires_raw = payload.get("expires_at")
         if expires_raw:
@@ -1894,7 +2057,6 @@ class BuddyBackupManager:
         self,
         node_id: str,
         sources: list[str] | None = None,
-        include_system: bool = False,
     ) -> tuple[bool, dict]:
         target = str(node_id or "").strip()
         if not target:
@@ -1909,9 +2071,6 @@ class BuddyBackupManager:
             settings = self.get_settings(include_secret=True)
             policies = settings.get("peer_policies", {})
             policy = policies.get(target, {}) if isinstance(policies, dict) else {}
-            if policy.get("enabled") is False:
-                return False, {"error": "Peer sync is disabled by policy"}
-
             selected_sources = []
             if isinstance(sources, list) and sources:
                 selected_sources = [str(path or "").strip() for path in sources if str(path or "").strip().startswith("/")]
@@ -1919,12 +2078,6 @@ class BuddyBackupManager:
                 selected_sources = [str(path or "").strip() for path in policy.get("outgoing_sources", []) if str(path or "").strip().startswith("/")]
             else:
                 selected_sources = [str(path or "").strip() for path in settings.get("outgoing_sources", []) if str(path or "").strip().startswith("/")]
-
-            # Full-system transfer is an explicit, manual choice only. Scheduled/policy
-            # sources stay data-only (system paths are stripped when saved), so a full
-            # root copy is never sent automatically without the user asking for it.
-            if include_system:
-                selected_sources = [SYSTEM_SOURCE_PATH] + selected_sources
 
             deduped = []
             seen = set()
@@ -1938,12 +2091,14 @@ class BuddyBackupManager:
             if not selected_sources:
                 return False, {"error": "No outgoing sources configured for this peer"}
 
-            if SYSTEM_SOURCE_PATH in selected_sources and not self._path_is_btrfs_subvolume(SYSTEM_SOURCE_PATH):
-                return False, {"error": "Full system transfer requires a Btrfs root subvolume"}
+            if SYSTEM_SOURCE_PATH in selected_sources:
+                return False, {"error": OLD_SYSTEM_COPY}
 
             created = []
             failed = []
             vault_info: dict[str, Any] = {}
+            settings_sent = False
+            settings_error = ""
             try:
                 with self.vault.session(peer, "rw") as mountpoint:
                     for source_path in selected_sources:
@@ -1951,6 +2106,11 @@ class BuddyBackupManager:
                             created.append(self.vault.replicate_source(peer, mountpoint, source_path))
                         except VaultError as exc:
                             failed.append({"source_path": source_path, "error": str(exc)})
+                    try:
+                        self.config_backup.store(peer, mountpoint, self._retention_for(policy))
+                        settings_sent = True
+                    except VaultError as exc:
+                        settings_error = str(exc)
                     try:
                         bases = {str(entry.get("snapshot_name") or "")
                                  for entry in self._load_send_state().get(target, {}).values()}
@@ -1966,6 +2126,11 @@ class BuddyBackupManager:
 
             status = "success" if not failed else ("partial" if created else "error")
             sync_error = "; ".join(item.get("error", "") for item in failed if item.get("error"))
+            if not settings_sent and status == "success":
+                status = "partial"
+            if settings_error:
+                sync_error = "; ".join(x for x in (sync_error, "Your settings were not saved to the buddy: "
+                                                   + settings_error) if x)
             now_iso = self._now_iso()
             self._update_runtime(
                 {
@@ -2006,6 +2171,8 @@ class BuddyBackupManager:
                 "status": status,
                 "created": created,
                 "failed": failed,
+                "settings_sent": settings_sent,
+                "settings_error": settings_error,
                 "encryption_enabled": True,
             }
 
@@ -2195,6 +2362,8 @@ class BuddyBackupManager:
         restore_source = str(source_path or "").strip() or (source_from_dir(folder) or "")
         if not restore_source.startswith("/") or snapshot_time(name) is None:
             return False, {"error": "Unknown snapshot"}
+        if SYSTEM_SOURCE_PATH in (os.path.normpath(restore_source), source_from_dir(folder)):
+            return False, {"error": OLD_SYSTEM_COPY}
 
         with self._transfer_lock:
             try:
@@ -2632,6 +2801,9 @@ class BuddyBackupManager:
             restore_source = source_override or str(stream_entry.get("source_path") or "").strip()
             if not restore_source.startswith("/"):
                 return False, {"error": "Invalid restore source path in remote snapshot"}
+            if SYSTEM_SOURCE_PATH in (os.path.normpath(restore_source),
+                                      str(stream_entry.get("source_path") or "").strip()):
+                return False, {"error": OLD_SYSTEM_COPY}
 
             # No local password check here: on a freshly installed machine there
             # are no local settings yet. Decryption itself proves the password.
@@ -2827,6 +2999,7 @@ class BuddyBackupManager:
             "settings": settings,
             "transfer": runtime_state,
             "mode": "transfer-ready",
+            "protection": self.protection(),
             "requirements": {"linux": platform.system() == "Linux", "link": bool(identity.get("public_key"))},
         }
 

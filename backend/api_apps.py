@@ -215,7 +215,9 @@ def uninstall_app(app_id):
 @require_auth
 def get_installed_apps():
     """Get list of installed apps"""
-    apps = app_store.get_installed_apps()
+    # The settings typed at install time hold passwords and tokens: they stay
+    # on the NAS and are never sent back to a browser.
+    apps = [{k: v for k, v in a.items() if k != 'environment_vars'} for a in app_store.get_installed_apps()]
     return jsonify({'apps': apps})
 
 @bp.route('/api/v1/apps/<app_id>/update-status', methods=['GET'])
@@ -275,7 +277,7 @@ def restart_container(container_id):
     return jsonify({'success': True, 'message': 'Container restarted'})
 
 @bp.route('/api/v1/containers/<container_id>/logs', methods=['GET'])
-@require_auth
+@require_auth(require_admin=True)   # logs can hold sign-in links and passwords
 def get_container_logs(container_id):
     """Get container logs"""
     lines = request.args.get('lines', 100, type=int)

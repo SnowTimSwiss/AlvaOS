@@ -197,8 +197,30 @@
         if (window.renderAlvaIcons) window.renderAlvaIcons(nav);
     }
 
+    // Restart and Shut down sit in the account menu of every page, above "Log out".
+    function ensurePowerItems() {
+        const menu = $('account-menu');
+        const logout = menu?.querySelector('[onclick="alvaosLogout()"]');
+        if (!logout || !window.alvaosPower || menu.querySelector('[data-power]')) return;
+        [['reboot', 'Restart…'], ['shutdown', 'Shut down…']].forEach(([action, label]) => {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.setAttribute('role', 'menuitem');
+            item.dataset.power = action;
+            item.textContent = label;
+            item.addEventListener('click', () => {
+                menu.hidden = true;
+                $('account-btn').setAttribute('aria-expanded', 'false');
+                $('account-btn').focus();   // where focus returns when the question closes
+                window.alvaosPower(action);
+            });
+            menu.insertBefore(item, logout);
+        });
+    }
+
     function start() {
         ensureUsersLink();
+        ensurePowerItems();
         setupTheme();
         setupDrawer();
         setupAccount();

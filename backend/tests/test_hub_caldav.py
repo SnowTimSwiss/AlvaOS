@@ -3,6 +3,8 @@
 import base64
 import json
 
+import time
+
 import pytest
 
 import files_dav
@@ -38,9 +40,10 @@ PHONE_EVENT = (
 def dav(store, monkeypatch):  # noqa: F811 - the fixture
     files_dav._good_credentials.clear()
     monkeypatch.setenv("TZ", "Europe/Zurich")
-    import time
     time.tzset()
-    return store
+    yield store
+    monkeypatch.undo()      # TZ back first, then tell the C library
+    time.tzset()
 
 
 def ok(response, code=207):

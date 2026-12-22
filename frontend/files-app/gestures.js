@@ -67,6 +67,79 @@
         }
     });
 
+    // ── Zooming into a picture ──────────────────────────────────────────────
+    // Two fingers or a double tap (mouse: wheel or double click) zoom, one finger then moves the
+    // picture. The original is fetched the first time someone zooms in. Zoomed, a swipe moves the
+    // picture and does not turn the page (the "zoomed" class says so).
+    let zoom = null;
+    function attach(img, original) {
+        reset();
+        const z = { img, scale: 1, x: 0, y: 0, pointers: new Map(), original, loaded: false, tap: 0, moved: false };
+        zoom = z;
+        const apply = () => {
+            const box = img.parentElement.getBoundingClientRect();
+            // The picture inside its element (it is fitted, with bars left and right or above and below).
+            const fit = img.naturalWidth ? Math.min(img.offsetWidth / img.naturalWidth, img.offsetHeight / img.naturalHeight) : 0;
+            const maxX = Math.max(0, ((fit ? img.naturalWidth * fit : img.offsetWidth) * z.scale - box.width) / 2);
+            const maxY = Math.max(0, ((fit ? img.naturalHeight * fit : img.offsetHeight) * z.scale - box.height) / 2);
+            z.x = Math.max(-maxX, Math.min(maxX, z.x));
+            z.y = Math.max(-maxY, Math.min(maxY, z.y));
+            img.style.transform = z.scale === 1 ? '' : `translate(${z.x}px, ${z.y}px) scale(${z.scale})`;
+            img.style.cursor = z.scale === 1 ? '' : 'grab';
+            $('viewer')?.classList.toggle('zoomed', z.scale > 1.01);
+            if (z.scale > 1.2 && z.original && !z.loaded) {
+                z.loaded = true;
+                z.original().then((url) => {
+                    const big = new Image();
+                    big.onload = () => { if (zoom === z) { img.src = big.src; img.dataset.state = 'original'; } };
+                    big.src = url;
+                }).catch(() => { z.loaded = false; });
+            }
+        };
+        // Zoom to `scale`, keeping the point (cx, cy) of the screen where it is.
+        const to = (scale, cx, cy) => {
+            const next = Math.max(1, Math.min(8, scale));
+            const r = img.parentElement.getBoundingClientRect();
+            const px = cx - (r.left + r.width / 2);
+            const py = cy - (r.top + r.height / 2);
+            const k = next / z.scale;
+            z.x = next === 1 ? 0 : px - (px - z.x) * k;
+            z.y = next === 1 ? 0 : py - (py - z.y) * k;
+            z.scale = next;
+            apply();
+        };
+        const centre = () => { const [a, b] = [...z.pointers.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }; };
+        img.addEventListener('pointerdown', (e) => {
+            z.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (z.pointers.size === 1) z.moved = false;
+            try { img.setPointerCapture(e.pointerId); } catch (_e) { /* fine without */ }
+        });
+        img.addEventListener('pointermove', (e) => {
+            const p = z.pointers.get(e.pointerId);
+            if (!p) return;
+            const before = z.pointers.size === 2 ? centre() : null;
+            const dx = e.clientX - p.x;
+            const dy = e.clientY - p.y;
+            if (Math.hypot(dx, dy) > 4) z.moved = true;
+            z.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (before) {
+                const now = centre();
+                z.moved = true;
+                if (before.d > 0) { z.x += now.x - before.x; z.y += now.y - before.y; to(z.scale * (now.d / before.d), now.x, now.y); }
+            } else if (z.scale > 1) { z.x += dx; z.y += dy; apply(); }
+        });
+        const up = (e) => {
+            if (!z.pointers.delete(e.pointerId) || z.pointers.size || z.moved || e.type !== 'pointerup') return;
+            const now = Date.now();
+            if (now - z.tap < 320) { z.tap = 0; to(z.scale > 1.01 ? 1 : 3, e.clientX, e.clientY); } else z.tap = now;
+        };
+        img.addEventListener('pointerup', up);
+        img.addEventListener('pointercancel', up);
+        img.addEventListener('wheel', (e) => { e.preventDefault(); to(z.scale * Math.exp(-e.deltaY / 300), e.clientX, e.clientY); }, { passive: false });
+    }
+    function reset() { zoom = null; $('viewer')?.classList.remove('zoomed'); }
+    window.hubZoom = { attach, reset };
+
     // ── Swipes ──────────────────────────────────────────────────────────────
     if (!window.matchMedia('(pointer: coarse)').matches) return;
     let t = null;
@@ -118,6 +191,7 @@
         }
         const viewer = $('viewer');
         if (viewer && !viewer.hidden && start.target.closest('#viewer')) {
+            if (viewer.classList.contains('zoomed')) return;
             if (horizontal && Math.abs(dx) > 60) (dx < 0 ? $('viewer-next') : $('viewer-prev'))?.click();
             else if (vertical && dy > 90) $('viewer-close')?.click();
             return;
@@ -127,7 +201,7 @@
         const menu = $('menu-btn');
         if (start.edge && horizontal && dx > 60 && menu && menu.offsetParent !== null && !openOverlays().length) { menu.click(); return; }
         const body = $('cal-body');
-        if (body && body.contains(start.target) && start.target.closest('.mo-grid, .mo-week, .sch') && horizontal && Math.abs(dx) > 70) {
+        if (body && body.contains(start.target) && Date.now() - start.at < 340 && start.target.closest('.mo-grid, .mo-week, .sch') && horizontal && Math.abs(dx) > 70) {
             (dx < 0 ? $('cal-next') : $('cal-prev'))?.click();
         }
     }, { passive: true });

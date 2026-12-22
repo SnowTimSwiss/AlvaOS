@@ -79,12 +79,14 @@ function closePanel() {
     panelDialog?.close();
 }
 
-function openPanel(id, title, actions) {
+// `room`: how tall the panel's list may get once it is loaded.
+function openPanel(id, title, actions, room = 0) {
     closePanel();
     const panel = $(`upd-panel-${id}`);
     panelDialog = window.openDialog({
         title,
         actions: actions || '<button type="button" class="btn-primary" data-close>Done</button>',
+        steps: room ? [{ room }] : [],
         onClose: () => { $('upd-stash').appendChild(panel); panelDialog = null; },
     });
     panelDialog.body.appendChild(panel);
@@ -94,15 +96,15 @@ function openPanel(id, title, actions) {
 const PANELS = {
     usb: () => {
         const dlg = openPanel('usb', 'Install from a USB stick',
-            '<button type="button" class="btn-secondary" data-close>Close</button><button type="button" class="btn-primary" id="upd-offline-scan">Look for packages</button>');
+            '<button type="button" class="btn-secondary" data-close>Close</button><button type="button" class="btn-primary" id="upd-offline-scan">Look for packages</button>', 300);
         dlg.$('#upd-offline-scan').addEventListener('click', scanOffline);
     },
-    history: () => { openPanel('history', 'Update history'); loadHistory(); },
-    rollback: () => openPanel('rollback', 'Go back to an earlier version', '<button type="button" class="btn-secondary" data-close>Close</button>'),
+    history: () => { openPanel('history', 'Update history', '', 300); loadHistory(); },
+    rollback: () => openPanel('rollback', 'Go back to an earlier version', '<button type="button" class="btn-secondary" data-close>Close</button>', 260),
     settings: () => openPanel('settings', 'Update settings'),
     packages: () => {
         const dlg = openPanel('packages', 'Choose packages',
-            '<button type="button" class="btn-secondary" data-close>Cancel</button><button type="button" class="btn-primary" id="upd-system-install-selected">Install selected</button>');
+            '<button type="button" class="btn-secondary" data-close>Cancel</button><button type="button" class="btn-primary" id="upd-system-install-selected">Install selected</button>', 360);
         dlg.$('#upd-system-install-selected').addEventListener('click', () => {
             const packages = dlg.$$('.upd-pkg-box:checked').map((b) => b.value);
             if (!packages.length) {
@@ -660,40 +662,35 @@ async function scanOffline() {
         }
         const packages = Array.isArray(data.packages) ? data.packages : [];
         if (!packages.length) {
-            list.innerHTML = '<div class="metric-sub">No packages found. The .deb file has to be in the top folder of the stick.</div>';
+            list.innerHTML = '<div class="metric-sub">No AlvaOS update found. The signed package has to be in the top folder of the stick.</div>';
             return;
         }
         list.innerHTML = packages.map((pkg) => `
             <div class="upd-row">
-                <div><strong>${escapeHtml(pkg.name)}</strong><small>${pkg.type === 'alvaos' ? 'AlvaOS update' : 'System package'} &middot; ${escapeHtml(pkg.path)}</small></div>
-                <button type="button" class="btn-secondary" data-offline="${escapeHtml(pkg.path)}" data-type="${escapeHtml(pkg.type)}">Install</button>
+                <div><strong>${escapeHtml(pkg.name)}</strong><small>AlvaOS update &middot; ${escapeHtml(pkg.path)}</small></div>
+                <button type="button" class="btn-secondary" data-offline="${escapeHtml(pkg.path)}">Install</button>
             </div>`).join('');
-        list.querySelectorAll('[data-offline]').forEach((btn) => btn.addEventListener('click', () => applyOffline(btn.dataset.offline, btn.dataset.type)));
+        list.querySelectorAll('[data-offline]').forEach((btn) => btn.addEventListener('click', () => applyOffline(btn.dataset.offline)));
     } catch (_err) {
         list.innerHTML = '<div class="metric-sub">Could not read the USB stick.</div>';
     }
 }
 
-async function applyOffline(path, type) {
-    const ok = await window.showConfirm('Install this package?\nAlvaOS packages are checked for a valid signature before they are installed.', { confirmLabel: 'Install' });
+async function applyOffline(path) {
+    const ok = await window.showConfirm('Install this AlvaOS update?\nIts signature is checked before it is installed.', { confirmLabel: 'Install' });
     if (!ok) return;
     try {
         const res = await apiFetch('/updates/offline/apply', { method: 'POST', json: { path } });
         if (!res) return;
         const data = (await readJson(res)) || {};
         if (!res.ok || !data.success) {
-            window.showToast(apiErrorMessage(res, data, 'The package did not install'), 'error');
+            window.showToast(apiErrorMessage(res, data, 'The update did not install'), 'error');
             return;
         }
-        if (type === 'alvaos') {
-            closePanel();
-            startTransition('Installing AlvaOS from the USB stick');
-        } else {
-            window.showToast('Package installed', 'success');
-            loadHistory();
-        }
+        closePanel();
+        startTransition('Installing AlvaOS from the USB stick');
     } catch (_err) {
-        window.showToast('The package did not install', 'error');
+        window.showToast('The update did not install', 'error');
     }
 }
 

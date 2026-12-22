@@ -159,7 +159,12 @@
 
     function open() {
         if (dlg && !dlg.closed) return;
-        dlg = openDialog({ title: 'USB backup disk', className: 'bk-settings', body: bodyHtml(), actions: actionsHtml(), onClose: () => { dlg = null; } });
+        dlg = openDialog({
+            title: 'USB backup disk', className: 'bk-settings', body: bodyHtml(), actions: actionsHtml(),
+            // What is shown depends on the disk; this is room for the longest view.
+            steps: [{ room: 260, actions: '<button type="button" class="bk-danger-link">Stop using it</button><button type="button" class="btn-secondary">Close</button>' }],
+            onClose: () => { dlg = null; },
+        });
         renderDialog();
         load();
     }

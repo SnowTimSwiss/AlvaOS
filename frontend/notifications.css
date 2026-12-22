@@ -106,8 +106,8 @@
     border: 1px solid var(--bg-border);
     border-radius: 12px;
     padding: 2rem;
-    max-width: 500px;
-    width: 90%;
+    /* One width per dialog, whatever it is showing. */
+    width: min(500px, 92vw);
     max-height: min(90vh, 720px);
     display: flex;
     flex-direction: column;
@@ -115,6 +115,18 @@
     transform: scale(0.95);
     animation: zoomIn 0.2s ease-out forwards;
 }
+
+.modal-content.modal-narrow { width: min(440px, 92vw); }
+.modal-content.modal-wide { width: min(660px, 92vw); }
+
+/* openDialog() gives a dialog the height of its largest step from the start, so
+   nothing moves while it is open. Its error line has its room beforehand. */
+.modal-content [role="alert"]:not(.modal-warning),
+.modal-content [data-form-error] { min-height: 1.5em; }
+.modal-content [role="alert"]:not(.modal-warning):empty { display: block; }
+.modal-content.flow .flow-done { margin-block: auto; }
+.modal-content.flow > .modal-body { display: flex; flex-direction: column; }
+.modal-content.flow > .modal-body > * { flex-shrink: 0; }
 
 .modal-content details > summary { cursor: pointer; }
 
@@ -204,29 +216,30 @@ html.modal-open { overflow: hidden; }
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
+    width: 34px;
+    height: 34px;
     margin: -4px -6px -4px 0;
     background: transparent;
-    border: none;
-    border-radius: 50%;
+    border: 1px solid var(--border-default);
+    border-radius: 8px;
     color: var(--text-secondary);
     cursor: pointer;
-    font-size: 1.5rem;
+    font-size: 1.4rem;
     line-height: 1;
     padding: 0 0 2px;
     flex-shrink: 0;
-    transition: background-color 0.15s, color 0.15s;
+    transition: background-color 0.15s, color 0.15s, border-color 0.15s;
 }
 
 .modal-close-x:hover {
     background: var(--bg-hover);
+    border-color: var(--border-hover);
     color: var(--text-primary);
 }
 
 .modal-close-x:focus-visible {
     outline: 2px solid var(--accent-primary);
-    outline-offset: 1px;
+    outline-offset: 2px;
 }
 
 .modal-body {
@@ -524,9 +537,16 @@ html.modal-open { overflow: hidden; }
         padding: 0.85rem 1rem;
     }
 
-    .modal-content {
+    .modal-content,
+    .modal-content.modal-narrow,
+    .modal-content.modal-wide {
         width: 95%;
         padding: 1rem;
+    }
+
+    .modal-close-x {
+        width: 44px;
+        height: 44px;
     }
 
     .modal-body {

@@ -174,7 +174,54 @@
     }
 
     // ── Talking to the NAS ─────────────────────────────────────────────────
+    // What the calendar widget of the AlvaOS app asks for waits until the calendars are here.
+    let asked = null;
+    let loading = 0;
+    function runAsked() {
+        if (!asked || loading || !loaded || !root || root.hidden) return;
+        const todo = asked;
+        asked = null;
+        todo();
+    }
+    function fromOutside(todo) {
+        asked = todo;
+        if (built && root && !root.hidden) runAsked();
+        else window.Hub.open('calendar');
+    }
+    function goTo(day) {
+        cursor = day0(parse(day) || new Date());
+        miniMonth = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
+        closePop();
+        render();
+    }
+    function createOn(day) {
+        fromOutside(() => {
+            goTo(day);
+            const start = new Date(cursor);
+            start.setHours(sameDay(cursor, new Date()) ? new Date().getHours() + 1 : 9, 0);
+            quickCreate($c('#cal-create'), start, addMin(start, 60), false);
+        });
+    }
+    function openEvent(id, day) {
+        fromOutside(() => {
+            goTo(day);
+            // Also one of a calendar that is switched off here: it was asked for by name.
+            for (const place of places) {
+                const ev = place.events.find((x) => x.id === id);
+                if (!ev) continue;
+                const cal = calOf(place, ev.calendar);
+                const [start, end] = occurrences(ev, cursor, addDays(cursor, 1))[0] || occurrences({ ...ev, repeat: '' }, new Date(0), new Date(9e12))[0] || [];
+                if (!start) break;
+                details($c('#cal-create'), { kind: 'event', item: ev, place, cal, start, end, allDay: !!ev.all_day,
+                    color: ev.color || cal.color, title: ev.title || '(No title)' });
+                return;
+            }
+            toast('That event is not there any more.', 'error');
+        });
+    }
+
     async function refresh() {
+        loading += 1;
         try {
             const got = await api('calendar');
             places = got.places || [];
@@ -188,7 +235,9 @@
             loaded = true;
             toast(err.message, 'error');
         }
+        loading -= 1;
         render();
+        runAsked();
     }
 
     async function save(placeId, kind, item) {
@@ -267,6 +316,8 @@
         $c('#cal-lists').addEventListener('click', onListClick);
         $c('#cal-body').addEventListener('pointerdown', onPointerDown);
         $c('#cal-body').addEventListener('click', onBodyClick);
+        $c('#cal-body').addEventListener('touchmove', (e) => { if (drag && drag.held && e.cancelable) e.preventDefault(); }, { passive: false });
+        $c('#cal-body').addEventListener('contextmenu', (e) => { if (e.target.closest('.ev, .chip, .mo-cell, .wk-col, .wk-allday-grid')) e.preventDefault(); });
         $c('#cal-tasks').addEventListener('click', onTasksClick);
         $c('#cal-tasks').addEventListener('keydown', onTasksKey);
         document.addEventListener('keydown', onKey);
@@ -357,6 +408,10 @@
                 <input type="checkbox" data-key="${esc(key)}"${hidden.has(key) ? '' : ' checked'}>
                 <span class="cal-box">${icon('check')}</span><span class="cal-name">${esc(name)}</span>${extra || ''}
             </label>`;
+        const shared = places.filter((p) => p.from);
+        const sharedHtml = shared.length ? `<section class="cal-group"><div class="cal-group-head"><span>${icon('users')}Shared with me</span></div>
+            ${shared.map((p) => p.calendars.map((c) => item(calKey(p, c), c.name.toLowerCase() === p.from.toLowerCase() ? c.name : `${c.name} · ${p.from}`, c.color,
+                `<button type="button" class="cal-more" data-from="${esc(p.id)}" aria-label="More for ${esc(c.name)}">${icon('more')}</button>`)).join('')).join('')}</section>` : '';
         const section = (place) => `
             <section class="cal-group">
                 <div class="cal-group-head"><span>${place.own ? 'My calendars' : `${icon('users')}${esc(place.name)}`}</span>
@@ -366,7 +421,7 @@
                         : place.id === 'birthdays' ? `<button type="button" class="cal-more" data-bday-color aria-label="Change the colour of ${esc(c.name)}">${icon('more')}</button>` : '')).join('')}
                 ${place.writable || place.tasks.length ? item(`${place.id}|tasks`, place.own ? 'Tasks' : `Tasks of ${place.name}`, TASK_COLOR) : ''}
             </section>`;
-        $c('#cal-lists').innerHTML = places.map(section).join('')
+        $c('#cal-lists').innerHTML = (places.filter((p) => !p.from).map(section).join('') + sharedHtml)
             || (loaded ? '<p class="cal-empty-side">No calendars yet.</p>' : '');
     }
 
@@ -384,6 +439,8 @@
         renderBody();
     }
     function onListClick(e) {
+        const from = e.target.closest('[data-from]');
+        if (from) { e.preventDefault(); sharedDialog(placeOf(from.dataset.from)); return; }
         const add = e.target.closest('[data-add-cal]');
         if (add) { e.preventDefault(); calendarDialog(placeOf(add.dataset.addCal), null); return; }
         if (e.target.closest('[data-bday-color]')) { e.preventDefault(); birthdayColorDialog(); return; }
@@ -425,12 +482,16 @@
         return `${done}${withTime && !x.allDay ? `<span class="chip-time">${hm(x.start)}</span> ` : ''}<span class="chip-title">${esc(x.title)}</span>`;
     }
 
+    // Shown as one bar across its days: whole days, and timed events a day long or longer.
+    // (A night shift is not: it shows where it starts.)
+    const isBar = (x) => x.allDay || x.end - x.start >= 24 * 3600000;
+
     // Lanes for things that span days: [{x, from, to, lane}] for a row of n days.
     function lanes(items, rowStart, n) {
         const used = [];
         return items.map((x) => {
             const from = Math.max(0, daysBetween(rowStart, x.start));
-            const to = Math.min(n - 1, daysBetween(rowStart, addMin(x.end, -1)));
+            const to = isBar(x) ? Math.min(n - 1, daysBetween(rowStart, addMin(x.end, -1))) : Math.min(n - 1, from);
             let lane = 0;
             while ((used[lane] || []).some(([a, b]) => !(to < a || from > b))) lane += 1;
             (used[lane] = used[lane] || []).push([from, to]);
@@ -447,6 +508,11 @@
         return `${left ? '<span class="grip l" data-grip="start" aria-hidden="true"></span>' : ''}${right ? '<span class="grip r" data-grip="end" aria-hidden="true"></span>' : ''}`;
     }
 
+    // Flat ends where a bar comes from the row before or goes on into the next.
+    function runsOn(x, rowStart, n) {
+        return `${daysBetween(rowStart, x.start) < 0 ? ' from-before' : ''}${daysBetween(rowStart, addMin(x.end, -1)) > n - 1 ? ' goes-on' : ''}`;
+    }
+
     let shownItems = new Map();
     let scrollTop = null;   // kept while moving through weeks
     function remember(list) { list.forEach((x) => shownItems.set(x.key, x)); }
@@ -459,8 +525,8 @@
         shownItems = new Map();
         remember(list);
         const todayKey = ymd(new Date());
-        const allDay = list.filter((x) => x.allDay);
-        const timed = list.filter((x) => !x.allDay);
+        const allDay = list.filter(isBar);
+        const timed = list.filter((x) => !isBar(x));
         const placed = lanes(allDay, start, n);
         const laneCount = placed.reduce((m, p) => Math.max(m, p.lane + 1), 0);
         const head = Array.from({ length: n }, (_, i) => {
@@ -468,8 +534,8 @@
             return `<div class="wk-day${ymd(d) === todayKey ? ' today' : ''}"><span class="dow">${esc(fmt(d, { weekday: 'short' }).toUpperCase())}</span>
                 <button type="button" class="dnum" data-goto="${ymd(d)}" aria-label="${esc(longDay(d))}">${d.getDate()}</button></div>`;
         }).join('');
-        const allDayHtml = placed.map((p) => `<button type="button" class="chip solid${p.x.done ? ' done' : ''}" data-key="${esc(p.x.key)}"
-            style="grid-column:${p.from + 1} / ${p.to + 2};grid-row:${p.lane + 1};--c:${esc(p.x.color)}">${chipText(p.x, false)}${grips(p, start, n)}</button>`).join('');
+        const allDayHtml = placed.map((p) => `<button type="button" class="chip solid${p.x.done ? ' done' : ''}${runsOn(p.x, start, n)}" data-key="${esc(p.x.key)}"
+            style="grid-column:${p.from + 1} / ${p.to + 2};grid-row:${p.lane + 1};--c:${esc(p.x.color)}">${chipText(p.x, !p.x.allDay)}${grips(p, start, n)}</button>`).join('');
         const cols = Array.from({ length: n }, (_, i) => {
             const d = addDays(start, i);
             const dayStart = day0(d);
@@ -555,9 +621,9 @@
             const ws = addDays(start, w * 7);
             const we = addDays(ws, 7);
             const inWeek = list.filter((x) => x.start < we && x.end > ws);
-            // Whole days and longer first, as bars; the rest as dots.
-            const spanning = inWeek.filter((x) => x.allDay || daysBetween(x.start, addMin(x.end, -1)) > 0);
-            const single = inWeek.filter((x) => !spanning.includes(x));
+            // Whole days and longer first, as bars; the rest as dots on the day they start.
+            const spanning = inWeek.filter(isBar);
+            const single = inWeek.filter((x) => !spanning.includes(x) && x.start >= ws);
             const placed = lanes([...spanning, ...single], ws, 7);
             const hiddenPerDay = Array(7).fill(0);
             const cells = placed.filter((p) => {
@@ -567,10 +633,10 @@
             });
             const chips = cells.map((p) => {
                 const solid = spanning.includes(p.x);
-                return `<button type="button" class="chip${solid ? ' solid' : ''}${p.x.done ? ' done' : ''}" data-key="${esc(p.x.key)}"
-                    style="grid-column:${p.from + 1} / ${p.to + 2};grid-row:${p.lane + 2};--c:${esc(p.x.color)}">${solid ? '' : '<span class="dot"></span>'}${chipText(p.x, !solid)}${solid ? grips(p, ws, 7) : ''}</button>`;
+                return `<button type="button" class="chip${solid ? ' solid' : ''}${p.x.done ? ' done' : ''}${solid ? runsOn(p.x, ws, 7) : ''}" data-key="${esc(p.x.key)}"
+                    style="grid-column:${p.from + 1} / ${p.to + 2};grid-row:${p.lane + 2};--c:${esc(p.x.color)}">${solid ? '' : '<span class="dot"></span>'}${chipText(p.x, !p.x.allDay)}${solid ? grips(p, ws, 7) : ''}</button>`;
             }).join('');
-            const more = hiddenPerDay.map((c, d) => (c ? `<button type="button" class="more" data-goto="${ymd(addDays(ws, d))}" style="grid-column:${d + 1};grid-row:${fit + 1}">${c} more</button>` : '')).join('');
+            const more = hiddenPerDay.map((c, d) => (c ? `<button type="button" class="more" data-goto="${ymd(addDays(ws, d))}" style="grid-column:${d + 1};grid-row:${fit + 1}">+${c} more</button>` : '')).join('');
             const cellsBg = Array.from({ length: 7 }, (_, d) => {
                 const day = addDays(ws, d);
                 return `<div class="mo-cell${day.getMonth() !== first.getMonth() ? ' out' : ''}" data-date="${ymd(day)}" style="grid-column:${d + 1};grid-row:1 / -1"></div>
@@ -664,18 +730,30 @@
         return el && el.closest ? el.closest('.wk-col') : null;
     }
 
+    // On touch a swipe scrolls as always. Holding a finger still for a moment picks up what is under
+    // it (an event to move or stretch it, an empty slot to draw a new one); a tap opens or adds.
+    const HOLD_MS = 350;
     function onPointerDown(e) {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || drag || !e.isPrimary) return;
+        const touch = e.pointerType !== 'mouse';
         const evEl = e.target.closest('.ev');
         const col = e.target.closest('.wk-col');
         const chip = e.target.closest('.mo-week .chip, .wk-allday-grid .chip');
-        const grip = chip && e.target.closest('[data-grip]');
+        // By touch the ends of a bar are generous: hold near an end to stretch it.
+        let grip = chip && e.target.closest('[data-grip]');
+        if (chip && touch) {
+            const r = chip.getBoundingClientRect();
+            const edge = Math.min(22, r.width / 3);
+            grip = (e.clientX - r.left < edge && chip.querySelector('[data-grip="start"]'))
+                || (r.right - e.clientX < edge && chip.querySelector('[data-grip="end"]')) || null;
+        }
         const cell = !chip && !evEl && e.target.closest('.mo-cell');
         const allday = !chip && !evEl && e.target === $c('.wk-allday-grid') ? e.target : null;
         if (evEl) {
             const x = shownItems.get(evEl.dataset.key);
             if (!x) return;
-            drag = { kind: e.target.closest('[data-resize]') ? 'resize' : 'move', x, el: evEl, startX: e.clientX, startY: e.clientY, moved: false,
+            const low = touch && x.kind === 'event' && !x.item.all_day && evEl.getBoundingClientRect().bottom - e.clientY < 18 && evEl.offsetHeight > 36;
+            drag = { kind: e.target.closest('[data-resize]') || low ? 'resize' : 'move', x, el: evEl, startX: e.clientX, startY: e.clientY, moved: false,
                 col: evEl.closest('.wk-col') };
         } else if (chip) {
             const x = shownItems.get(chip.dataset.key);
@@ -692,18 +770,44 @@
             const m = minutesAt(col, e.clientY);
             drag = { kind: 'new', col, a: m, b: m + 60, startY: e.clientY, startX: e.clientX, moved: false };
         } else return;
-        e.preventDefault();
         const body = $c('#cal-body');
-        body.setPointerCapture(e.pointerId);
-        const up = (ev) => {
-            body.removeEventListener('pointermove', onDragMove);
-            body.removeEventListener('pointerup', up);
-            body.removeEventListener('pointercancel', up);
+        const d = drag;
+        d.pointer = e.pointerId;
+        d.held = !touch;
+        if (!touch) e.preventDefault();
+        const move = (ev) => {
+            if (ev.pointerId !== d.pointer) return;
+            if (!d.held) {
+                // Moved before the hold was over: this is scrolling or a swipe, not a drag.
+                if (Math.hypot(ev.clientX - d.startX, ev.clientY - d.startY) > 8) finish(null);
+                return;
+            }
+            onDragMove(ev);
+        };
+        const finish = (ev, cancelled) => {
+            if (ev && ev.pointerId !== d.pointer) return;
+            clearTimeout(d.timer);
+            body.removeEventListener('pointermove', move);
+            body.removeEventListener('pointerup', finish);
+            body.removeEventListener('pointercancel', cancel);
+            if (d.el) d.el.classList.remove('picked');
+            if (drag !== d) return;
+            if (!ev || cancelled) { drag = null; if (d.moved) renderBody(); return; }
+            if (touch && d.held && !d.moved) { drag = null; lastDrag = Date.now(); if (d.kind === 'span') { quickCreate(null, d.anchor, addDays(d.anchor, 1), true, { x: ev.clientX, y: ev.clientY }); } return; }
             onDragEnd(ev);
         };
-        body.addEventListener('pointermove', onDragMove);
-        body.addEventListener('pointerup', up);
-        body.addEventListener('pointercancel', up);
+        const cancel = (ev) => finish(ev, true);
+        if (touch) {
+            d.timer = setTimeout(() => {
+                d.held = true;
+                if (d.el) d.el.classList.add('picked');
+                try { navigator.vibrate?.(15); } catch (_e) { /* none */ }
+                try { body.setPointerCapture(d.pointer); } catch (_e) { /* gone */ }
+            }, HOLD_MS);
+        } else body.setPointerCapture(e.pointerId);
+        body.addEventListener('pointermove', move);
+        body.addEventListener('pointerup', finish);
+        body.addEventListener('pointercancel', cancel);
     }
 
     function onDragMove(e) {
@@ -713,35 +817,38 @@
             drag.moved = true;
             closePop();
             if (drag.x && !drag.x.place.writable) { toast(`You can only look at "${drag.x.place.name}".`, 'error'); drag = null; return; }
-            if (drag.kind === 'new') {
-                drag.ghost = document.createElement('div');
-                drag.ghost.className = 'ev ghost';
-                drag.col.appendChild(drag.ghost);
-            } else if (drag.kind !== 'month' && drag.kind !== 'span' && drag.kind !== 'grip') {
+            if (drag.kind !== 'new' && drag.kind !== 'month' && drag.kind !== 'span' && drag.kind !== 'grip') {
                 drag.el.classList.add('dragging');
             }
         }
         if (drag.kind === 'new') {
-            const m = minutesAt(drag.col, e.clientY);
-            const a = Math.min(drag.a, m);
-            const b = Math.max(drag.a + SNAP, m);
-            drag.range = [a, b];
-            Object.assign(drag.ghost.style, { top: `${(a / 60) * HOUR}px`, height: `${((b - a) / 60) * HOUR - 2}px`, left: '1px', width: 'calc(100% - 8px)' });
-            drag.ghost.innerHTML = `<div class="ev-title">(No title)</div><div class="ev-time">${pad(Math.floor(a / 60))}:${pad(a % 60)} – ${pad(Math.floor(b / 60) % 24)}:${pad(b % 60)}</div>`;
+            // Across to another day makes one event over those days.
+            const col = colAt(e.clientX, e.clientY) || drag.col;
+            const first = parse(drag.col.dataset.date);
+            const there = addMin(parse(col.dataset.date), minutesAt(col, e.clientY));
+            let from = addMin(first, drag.a);
+            let to = there;
+            if (sameDay(first, there) || col === drag.col) {
+                from = addMin(first, Math.min(drag.a, minutesAt(drag.col, e.clientY)));
+                to = addMin(first, Math.max(drag.a + SNAP, minutesAt(drag.col, e.clientY)));
+            } else if (there < from) { to = addMin(from, 60); from = there; }
+            if (to <= from) to = addMin(from, SNAP);
+            drag.range = [from, to];
+            drawGhosts(from, to);
         } else if (drag.kind === 'move') {
             const col = colAt(e.clientX, e.clientY) || drag.col;
             const minutes = Math.round((((e.clientY - drag.startY) / HOUR) * 60) / SNAP) * SNAP;
             const dayShift = daysBetween(parse(drag.col.dataset.date), parse(col.dataset.date));
-            drag.shift = dayShift * 1440 + minutes;
+            drag.days = dayShift;
+            drag.minutes = minutes;
             if (col !== drag.el.parentElement) col.appendChild(drag.el);
             const top = parseFloat(drag.el.dataset.top || drag.el.style.top);
             drag.el.dataset.top = drag.el.dataset.top || String(top);
             drag.el.style.top = `${Number(drag.el.dataset.top) + (minutes / 60) * HOUR}px`;
             drag.el.style.left = '1px';
             drag.el.style.width = 'calc(100% - 8px)';
-            const s = addMin(drag.x.start, drag.shift);
             const t = drag.el.querySelector('.ev-time');
-            if (t) t.textContent = `${hm(s)} – ${hm(addMin(drag.x.end, drag.shift))}`;
+            if (t) t.textContent = `${hm(addMin(drag.x.start, minutes))} – ${hm(addMin(drag.x.end, minutes))}`;
         } else if (drag.kind === 'resize') {
             // The end may be in a later day: the column under the pointer says which.
             const col = colAt(e.clientX, e.clientY) || drag.col;
@@ -799,6 +906,22 @@
         }
     }
 
+    function drawGhosts(from, to) {
+        root.querySelectorAll('.wk-col .ev.ghost').forEach((g) => g.remove());
+        root.querySelectorAll('.wk-col').forEach((col) => {
+            const day = parse(col.dataset.date);
+            const next = addDays(day, 1);
+            if (from >= next || to <= day) return;
+            const a = from > day ? from.getHours() * 60 + from.getMinutes() : 0;
+            const b = to < next ? to.getHours() * 60 + to.getMinutes() : 1440;
+            const g = document.createElement('div');
+            g.className = 'ev ghost';
+            Object.assign(g.style, { top: `${(a / 60) * HOUR}px`, height: `${Math.max(12, ((b - a) / 60) * HOUR - 2)}px`, left: '1px', width: 'calc(100% - 8px)' });
+            g.innerHTML = `<div class="ev-title">(No title)</div><div class="ev-time">${from >= day ? hm(from) : '…'} – ${to <= next ? hm(to) : '…'}</div>`;
+            col.appendChild(g);
+        });
+    }
+
     async function onDragEnd(e) {
         const d = drag;
         drag = null;
@@ -815,9 +938,8 @@
         lastDrag = Date.now();
         try {
             if (d.kind === 'new') {
-                const day = parse(d.col.dataset.date);
-                const [a, b] = d.range;
-                quickCreate(null, addMin(day, a), addMin(day, b), false, { x: e.clientX, y: e.clientY, ghost: d.ghost });
+                if (!d.range) return;
+                quickCreate(null, d.range[0], d.range[1], false, { x: e.clientX, y: e.clientY, keepGhosts: true });
                 return;
             }
             if (d.kind === 'span') {
@@ -837,6 +959,7 @@
                 if (d.side === 'start') next.start = write(addDays(parse(ev.start), delta));
                 else next.end = write(addDays(parse(ev.end), delta));
                 if (!ev.all_day && parse(next.end) <= parse(next.start)) next.end = stamp(addMin(parse(next.start), 60));
+                if (!(await allRepeats(ev, 'Change'))) { renderBody(); return; }
                 await save(d.x.place.id, 'event', next);
                 return;
             }
@@ -844,14 +967,17 @@
                 root.querySelectorAll('.mo-cell.drop').forEach((c) => c.classList.remove('drop'));
                 if (!d.target) { renderBody(); return; }
                 const shift = daysBetween(d.grab || day0(d.x.start), parse(d.target));
-                if (shift) await shiftItem(d.x, shift * 1440); else renderBody();
+                if (shift) await shiftItem(d.x, shift, 0); else renderBody();
                 return;
             }
-            if (d.kind === 'move' && d.shift) await shiftItem(d.x, d.shift);
+            if (d.kind === 'move' && (d.days || d.minutes)) await shiftItem(d.x, d.days, d.minutes);
             else if (d.kind === 'resize' && d.newEnd) {
                 const ev = d.x.item;
-                const length = d.newEnd - d.x.start;
-                await save(d.x.place.id, 'event', { ...ev, end: stamp(new Date(parse(ev.start).getTime() + length)) });
+                const end = addDays(parse(ev.start), daysBetween(d.x.start, d.newEnd));
+                end.setHours(d.newEnd.getHours(), d.newEnd.getMinutes());
+                if (stamp(end) === ev.end) { renderBody(); return; }
+                if (!(await allRepeats(ev, 'Change'))) { renderBody(); return; }
+                await save(d.x.place.id, 'event', { ...ev, end: stamp(end) });
             } else renderBody();
         } catch (err) {
             toast(err.message, 'error');
@@ -859,19 +985,34 @@
         }
     }
 
-    // Moving one repeat moves them all (the whole series), as the editor says.
-    async function shiftItem(x, minutes) {
+    // A repeating event is stored once, so moving one of its days moves them all: ask first.
+    function allRepeats(ev, verb) {
+        if (!ev.repeat) return Promise.resolve(true);
+        return new Promise((done) => {
+            const d = dialog(`<h2>${verb} every repeat?</h2><p>“${esc(ev.title || '(No title)')}” repeats. This changes all its dates, past ones too.</p>
+                <div class="dlg-actions"><button type="button" class="btn ghost" data-no data-close>Cancel</button><button type="button" class="btn primary" data-yes>${verb} all</button></div>`);
+            const answer = (yes) => { watch.disconnect(); d.close(); done(yes); };
+            // Closed with Escape, the back gesture or a click beside it: no.
+            const watch = new MutationObserver(() => { if (!d.el.isConnected) { watch.disconnect(); done(false); } });
+            watch.observe(document.body, { childList: true, subtree: true });
+            d.el.querySelector('[data-yes]').addEventListener('click', () => answer(true));
+            d.el.querySelector('[data-no]').addEventListener('click', () => answer(false));
+        });
+    }
+
+    async function shiftItem(x, byDays, minutes) {
+        const later = (v) => addMin(addDays(v, byDays), minutes);
         if (x.kind === 'task') {
             const t = x.item;
-            const s = addMin(x.start, minutes);
+            const s = later(x.start);
             return save(x.place.id, 'task', { ...t, date: ymd(s), time: t.time ? hm(s) : '' });
         }
         const ev = x.item;
-        if (ev.all_day) {
-            const daysShift = Math.round(minutes / 1440);
-            return save(x.place.id, 'event', { ...ev, start: ymd(addDays(parse(ev.start), daysShift)), end: ymd(addDays(parse(ev.end), daysShift)) });
-        }
-        return save(x.place.id, 'event', { ...ev, start: stamp(addMin(parse(ev.start), minutes)), end: stamp(addMin(parse(ev.end), minutes)) });
+        if (!(await allRepeats(ev, 'Move'))) return renderBody();
+        const write = (v) => (ev.all_day ? ymd(v) : stamp(v));
+        // The last day of a repeat moves with it, else the last repeats would be lost.
+        const until = ev.until ? ymd(addDays(parse(ev.until), byDays)) : ev.until;
+        return save(x.place.id, 'event', { ...ev, start: write(later(parse(ev.start))), end: write(later(parse(ev.end))), until });
     }
 
     // ── Little cards: details and quick create ─────────────────────────────
@@ -892,8 +1033,9 @@
         vv.addEventListener('scroll', lift);
         lift();
     }
-    function place(card, anchor, at) {
+    function place(card, anchor, at, steps) {
         document.body.appendChild(card);
+        if (steps) window.hubDialog.hold(card, steps);
         if (phone.matches) { sheet(card); pop = card; return; }
         const w = card.offsetWidth;
         const h = card.offsetHeight;
@@ -958,7 +1100,7 @@
     }
 
     function targetOptions(selected, forTasks) {
-        return writable().map((p) => (forTasks
+        return writable().filter((p) => !forTasks || !p.from).map((p) => (forTasks
             ? `<option value="${esc(p.id)}"${selected === p.id ? ' selected' : ''}>${esc(p.own ? 'My tasks' : `Tasks of ${p.name}`)}</option>`
             : p.calendars.map((c) => `<option value="${esc(calKey(p, c))}"${selected === calKey(p, c) ? ' selected' : ''}>${esc(c.name)}${p.own ? '' : ` (${esc(p.name)})`}</option>`).join(''))).join('');
     }
@@ -1045,9 +1187,9 @@
 
     function quickCreate(anchor, start, end, allDay, at) {
         closePop(true);
-        root.querySelectorAll('.ev.ghost').forEach((g) => { if (!at || g !== at.ghost) g.remove(); });
+        root.querySelectorAll('.ev.ghost').forEach((g) => { if (!at || !at.keepGhosts) g.remove(); });
         if (!writable().length) { toast('There is no calendar here you may change.', 'error'); return; }
-        if (at && at.col && !at.ghost) {
+        if (at && at.col && !at.keepGhosts) {
             const g = document.createElement('div');
             g.className = 'ev ghost';
             Object.assign(g.style, { top: `${(at.a / 60) * HOUR}px`, height: `${((at.b - at.a) / 60) * HOUR - 2}px`, left: '1px', width: 'calc(100% - 8px)' });
@@ -1068,7 +1210,7 @@
             <div class="pop-tabs" role="tablist"><button type="button" role="tab" data-kind="event" aria-selected="true">Event</button><button type="button" role="tab" data-kind="task" aria-selected="false">Task</button><button type="button" role="tab" data-kind="birthday" aria-selected="false">Birthday</button></div>
             <div class="pop-row">${icon('clock')}<div class="pop-when">${esc(whenLine())}</div></div>
             <div class="pop-row" data-for="event">${icon('calendar')}<select class="pop-select" data-target aria-label="Calendar">${targetOptions(defaultTarget(), false)}</select></div>
-            <div class="pop-row" data-for="task" hidden>${icon('tasks')}<select class="pop-select" data-task-target aria-label="Task list">${targetOptions((writable().find((p) => p.own) || writable()[0]).id, true)}</select></div>
+            <div class="pop-row" data-for="task" hidden>${icon('tasks')}<select class="pop-select" data-task-target aria-label="Task list">${targetOptions((writable().find((p) => p.own) || writable().find((p) => !p.from) || writable()[0]).id, true)}</select></div>
             <div class="pop-row" data-for="birthday" hidden>${icon('clock')}<input class="pop-select" data-born type="number" min="1900" max="2100" placeholder="Year born (optional)" aria-label="Year born"></div>
             <div class="pop-row" data-for="birthday" hidden>${icon('users')}<select class="pop-select" data-bday-how aria-label="Where to keep it"><option value="event">Only in the calendar</option>${hasContacts() ? '<option value="new">And make a new contact</option>' : ''}</select></div>
             <div class="pop-actions"><button type="button" class="btn ghost" data-act="more">More options</button><button type="button" class="btn primary" data-act="save">Save</button></div>`;
@@ -1118,12 +1260,16 @@
             }
         });
         title.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } if (e.key === 'Escape') closePop(); });
-        place(card, anchor, at);
+        // As tall as its largest tab, so that switching tabs moves nothing.
+        place(card, anchor, at, ['task', 'birthday'].map((k) => (copy) => {
+            copy.querySelectorAll('[data-for]').forEach((r) => { r.hidden = r.dataset.for !== k; });
+            copy.querySelector('[data-act=more]').hidden = k === 'birthday';
+        }));
         title.focus();
     }
 
     // ── Dialogs: the whole event, a task, a calendar ───────────────────────
-    function dialog(html, wide) {
+    function dialog(html, wide, steps) {
         const wrap = document.createElement('div');
         wrap.className = 'dialog-wrap cal-dialog-wrap';
         wrap.innerHTML = `<div class="dialog cal-dialog${wide ? ' wide' : ''}" role="dialog" aria-modal="true">${html}</div>`;
@@ -1133,6 +1279,8 @@
         document.addEventListener('keydown', onEsc, true);
         wrap.addEventListener('pointerdown', (e) => { if (e.target === wrap) close(); });
         wrap.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
+        // Once the caller has filled it: one height for the whole visit.
+        queueMicrotask(() => { if (wrap.isConnected) window.hubDialog.hold(wrap.firstElementChild, steps); });
         return { el: wrap.firstElementChild, close };
     }
 
@@ -1167,7 +1315,9 @@
             <div class="ed-field top">${icon('notes')}<textarea name="notes" placeholder="Add description" rows="4" maxlength="8000">${esc(ev.notes || '')}</textarea></div>
             ${existing && ev.repeat ? '<p class="ed-hint">Changes apply to every repeat of this event.</p>' : ''}
             <div class="actions">${existing ? '<button type="button" class="btn ghost danger" data-del>Delete</button><span class="grow"></span>' : ''}
-                <button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" data-save>Save</button></div>`, true);
+                <button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" data-save>Save</button></div>`, true,
+        // With times and an end of the repeat it is at its tallest.
+        [(copy) => copy.querySelectorAll('[name="st"], [name="et"], .ed-until').forEach((el) => { el.hidden = false; })]);
         const f = (n) => d.el.querySelector(`[name="${n}"]`);
         let wasAllDay = !!ev.all_day;
         const sync = () => {
@@ -1234,7 +1384,7 @@
 
     function taskDialog(placeObj, task, isNew) {
         const existing = !isNew && task.id;
-        const own = placeObj || writable().find((p) => p.own) || writable()[0];
+        const own = placeObj || writable().find((p) => p.own) || writable().find((p) => !p.from) || writable()[0];
         const d = dialog(`
             <input class="ed-title" name="title" placeholder="Add title" value="${esc(task.title || '')}" maxlength="300" aria-label="Title">
             <div class="ed-when">
@@ -1285,7 +1435,8 @@
             <details class="sync-how"><summary>Thunderbird and Outlook</summary>
                 <p>Thunderbird: New Calendar › On the Network, location <code>https://${esc(server)}/dav/${esc(user)}/</code>. Outlook needs a CalDAV add-in.</p></details>
             <p class="sync-note">The phone has to trust this NAS once: open <a href="/alvaos-ca.crt">its certificate</a> on the phone and install it (on an iPhone also turn it on under Settings › General › About › Certificate Trust Settings). Away from home, the calendar syncs through the AlvaOS app; other apps need the home network.</p>
-            <div class="actions"><span class="grow"></span><button type="button" class="btn primary" data-close>Done</button></div>`);
+            <div class="actions"><span class="grow"></span><button type="button" class="btn primary" data-close>Done</button></div>`, false,
+        [(copy) => copy.querySelectorAll('details').forEach((el) => { el.open = true; })]);
         d.el.querySelector('[data-close]').focus();
     }
 
@@ -1295,10 +1446,12 @@
             <p>${placeObj.own ? 'Only you see your calendars.' : `Everyone who may open “${esc(placeObj.name)}” sees it.`}</p>
             <input name="name" placeholder="Name, like Work or Sport" value="${esc(cal ? cal.name : '')}" maxlength="80" aria-label="Name">
             ${swatches('color', cal ? cal.color : colors[(placeObj.calendars.length * 3) % colors.length], false)}
+            ${cal && placeObj.own ? `<button type="button" class="btn" data-share-with>${icon('users')}Share with…</button>` : ''}
             <div class="actions">${cal && placeObj.calendars.length > 1 ? '<button type="button" class="btn ghost danger" data-del>Delete</button><span class="grow"></span>' : ''}
                 <button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" data-save>Save</button></div>`);
         const name = d.el.querySelector('[name="name"]');
         name.focus();
+        d.el.querySelector('[data-share-with]')?.addEventListener('click', () => { d.close(); shareDialog(cal); });
         const del = d.el.querySelector('[data-del]');
         if (del) del.addEventListener('click', async () => {
             const count = placeObj.events.filter((e) => e.calendar === cal.id).length;
@@ -1315,6 +1468,39 @@
         };
         name.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
         d.el.querySelector('[data-save]').addEventListener('click', submit);
+    }
+
+    // A calendar someone else shared: what one may do with it, and taking it off the list.
+    function sharedDialog(placeObj) {
+        const cal = placeObj.calendars[0];
+        const d = dialog(`<h2>${esc(cal.name)}</h2>
+            <p>${esc(placeObj.from)} shared this calendar with you. You can ${placeObj.writable ? 'see and change it' : 'see it, not change it'}.</p>
+            <div class="actions"><button type="button" class="btn ghost danger" data-leave>Remove from my list</button><span class="grow"></span><button type="button" class="btn" data-close>Close</button></div>`);
+        d.el.querySelector('[data-leave]').addEventListener('click', async () => {
+            try { await api('calendar/leave', { method: 'POST', json: { place: placeObj.id } }); d.close(); await refresh(); render(); } catch (err) { toast(err.message, 'error'); }
+        });
+    }
+
+    // Who may see or change one of the person's own calendars.
+    async function shareDialog(cal) {
+        let info;
+        try { info = await api(`calendar/sharing?calendar=${encodeURIComponent(cal.id)}`); } catch (err) { toast(err.message, 'error'); return; }
+        const row = (name) => `<label class="share-row"><span>${esc(name)}</span>
+            <select class="sel" data-person="${esc(name)}" aria-label="What ${esc(name)} may do">
+                ${[['', 'No access'], ['read', 'Can see'], ['write', 'Can edit']].map(([v, label]) => `<option value="${v}"${(info.to[name] || '') === v ? ' selected' : ''}>${label}</option>`).join('')}
+            </select></label>`;
+        const d = dialog(`<h2>Share “${esc(cal.name)}”</h2>
+            ${info.people.length ? `<p>It shows up in their calendar.</p><div class="share-rows">${info.people.map(row).join('')}</div>` : '<p>There is nobody else who uses Calendar on this NAS yet.</p>'}
+            <div class="actions"><button type="button" class="btn" data-close>${info.people.length ? 'Cancel' : 'Close'}</button>${info.people.length ? '<button type="button" class="btn primary" data-save>Share calendar</button>' : ''}</div>`);
+        d.el.querySelector('[data-save]')?.addEventListener('click', async () => {
+            const to = {};
+            d.el.querySelectorAll('[data-person]').forEach((s) => { if (s.value) to[s.dataset.person] = s.value; });
+            try {
+                await api('calendar/sharing', { method: 'POST', json: { calendar: cal.id, to } });
+                d.close();
+                toast(Object.keys(to).length ? `Shared with ${Object.keys(to).join(', ')}.` : 'Only you see it now.');
+            } catch (err) { toast(err.message, 'error'); }
+        });
     }
 
     // The colour of the read-only Birthdays calendar is the person's own choice, kept in this browser.
@@ -1341,7 +1527,7 @@
         panel.hidden = !tasksOpen;
         root.classList.toggle('with-tasks', tasksOpen);
         if (!tasksOpen) return;
-        const lists = places.filter((p) => p.writable || p.tasks.length);
+        const lists = places.filter((p) => !p.from && (p.writable || p.tasks.length));
         const current = placeOf(taskPlace) || lists.find((p) => p.own) || lists[0];
         if (!current) {
             panel.innerHTML = `<header class="tk-head"><h2>Tasks</h2><button type="button" class="icon-btn" data-tk="close" aria-label="Close">${icon('x')}</button></header><p class="tk-empty">There is no task list for you yet.</p>`;
@@ -1434,5 +1620,7 @@
             render();
             refresh();
         },
+        create: createOn,
+        openEvent,
     };
 })();

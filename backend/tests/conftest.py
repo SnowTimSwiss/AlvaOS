@@ -35,6 +35,9 @@ def _private_sessions_file(tmp_path, monkeypatch):
     hub_albums._shared_cache.clear()
     monkeypatch.setattr(hub_activity, "ACTIVITY_FILE", str(tmp_path / "files_activity.jsonl"))
     monkeypatch.setattr(hub_lists, "LISTS_FILE", str(tmp_path / "hub_lists.json"))
+    import passkeys
+    monkeypatch.setattr(passkeys, "PASSKEYS_FILE", str(tmp_path / "passkeys.json"))
+    passkeys._challenges.clear()
     try:
         import auth_manager
     except ImportError:  # Flask missing: those tests are skipped anyway

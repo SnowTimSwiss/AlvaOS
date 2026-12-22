@@ -10,23 +10,12 @@
     <link rel="stylesheet" href="notifications.css">
     <style>
         /* Dashboard: calm. Big numbers, few words, nothing under 0.85rem, no monospace. */
-        .live-strip { align-items: center; padding: 18px 22px; gap: 20px; }
+        .live-strip { align-items: center; padding: 18px 22px; gap: 20px; color: inherit; text-decoration: none; }
+        a.live { background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); margin-bottom: 8px; transition: border-color .15s; }
+        a.live:hover { border-color: var(--border-hover); }
         .live-cell { display: flex; flex-direction: column; gap: 2px; }
         .live-name { font-size: 0.9rem; color: var(--text-secondary); }
         .live-value { font-size: 1.7rem; font-weight: 650; text-align: left; line-height: 1.15; }
-        .live-details { padding: 18px 22px 16px; }
-        .live-history { gap: 22px; margin-bottom: 20px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-        .spark-top { font-size: 0.9rem; margin-bottom: 6px; }
-        .spark-top span:last-child { font-family: inherit; font-weight: 600; }
-        .spark svg { height: 56px; }
-        .about-title { font-size: 1rem; font-weight: 650; margin: 0 0 8px; }
-        .about-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 28px; margin: 0; }
-        .about-list > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-        .about-list dt { font-size: 0.9rem; color: var(--text-secondary); }
-        .about-list dd { margin: 0; font-size: 0.95rem; word-break: break-word; }
-        .about-more { margin-top: 10px; }
-        .about-more summary { font-size: 0.9rem; color: var(--text-secondary); cursor: pointer; padding: 4px 0; }
-        .about-more .about-list { margin-top: 8px; }
         .status-line p, .status-more-item { font-size: 0.95rem; }
         .overview-grid { gap: 14px; }
         .overview-card { min-height: 0; gap: 8px; padding: 18px 20px; }
@@ -46,7 +35,6 @@
         @media (max-width: 760px) {
             .live-value { font-size: 1.4rem; }
             .live-strip { row-gap: 16px; }
-            .live-history, .about-list { grid-template-columns: 1fr; }
         }
     </style>
 </head>
@@ -125,61 +113,27 @@
             <ul class="status-more" id="status-more" hidden></ul>
             <section class="getting-started" id="getting-started" aria-label="Getting started" hidden></section>
 
-            <!-- Live resources: four big numbers. History and "About this NAS" on request. -->
-            <details class="live" id="live-resources">
-                <summary class="live-strip">
-                    <span class="live-cell">
-                        <span class="live-name">CPU</span>
-                        <span class="live-value" id="live-cpu">-</span>
-                    </span>
-                    <span class="live-cell">
-                        <span class="live-name">Memory</span>
-                        <span class="live-value" id="live-mem">-</span>
-                    </span>
-                    <span class="live-cell">
-                        <span class="live-name">Network</span>
-                        <span class="live-value" id="live-net">-</span>
-                    </span>
-                    <span class="live-cell">
-                        <span class="live-name">Disks</span>
-                        <span class="live-value" id="live-disk">-</span>
-                    </span>
-                    <span class="live-toggle" aria-hidden="true"><i data-lucide="chevron-down"></i></span>
-                    <span class="sr-only">Show details</span>
-                </summary>
-                <div class="live-details">
-                    <div class="live-history">
-                        <div class="spark">
-                            <div class="spark-top"><span>CPU</span><span id="history-cpu-current">-</span></div>
-                            <svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path id="history-cpu-path" d=""/></svg>
-                        </div>
-                        <div class="spark">
-                            <div class="spark-top"><span>Memory</span><span id="history-mem-current">-</span></div>
-                            <svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path id="history-mem-path" d=""/></svg>
-                        </div>
-                        <div class="spark">
-                            <div class="spark-top"><span>Network</span><span id="history-net-current">-</span></div>
-                            <svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path id="history-net-path" d=""/></svg>
-                        </div>
-                    </div>
-                    <h2 class="about-title">About this NAS</h2>
-                    <dl class="about-list">
-                        <div><dt>Name</dt><dd id="hostname">-</dd></div>
-                        <div><dt>Address</dt><dd id="ip-address">-</dd></div>
-                        <div><dt>AlvaOS version</dt><dd id="alvaos-version">-</dd></div>
-                        <div><dt>Processor</dt><dd id="cpu-model">-</dd></div>
-                        <div><dt>Memory</dt><dd id="mem-detail">-</dd></div>
-                    </dl>
-                    <details class="about-more">
-                        <summary>More</summary>
-                        <dl class="about-list">
-                            <div><dt>Running for</dt><dd id="uptime">-</dd></div>
-                            <div><dt>Cores / threads</dt><dd id="cpu-cores">-</dd></div>
-                            <div><dt>Operating system</dt><dd id="os-version">-</dd></div>
-                        </dl>
-                    </details>
-                </div>
-            </details>
+            <!-- Live resources: four big numbers. Everything else is on the Monitoring page. -->
+            <a class="live live-strip" id="live-resources" href="monitoring.html">
+                <span class="live-cell">
+                    <span class="live-name">CPU</span>
+                    <span class="live-value" id="live-cpu">-</span>
+                </span>
+                <span class="live-cell">
+                    <span class="live-name">Memory</span>
+                    <span class="live-value" id="live-mem">-</span>
+                </span>
+                <span class="live-cell">
+                    <span class="live-name">Network</span>
+                    <span class="live-value" id="live-net">-</span>
+                </span>
+                <span class="live-cell">
+                    <span class="live-name">Disks</span>
+                    <span class="live-value" id="live-disk">-</span>
+                </span>
+                <span class="live-toggle" aria-hidden="true"><i data-lucide="chevron-right"></i></span>
+                <span class="sr-only">Open Monitoring</span>
+            </a>
 
             <div class="overview-grid">
                 <a class="overview-card" id="card-storage" href="storage.html" data-state="loading">

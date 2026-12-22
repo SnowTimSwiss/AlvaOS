@@ -45,17 +45,21 @@ import api_backup
 import api_ai
 import api_files
 import api_link
+import api_qr
 import api_gpu
 import api_jobs
 import api_vms
 import api_shares
 import api_storage
 import api_system
+import api_tailscale
 import api_updates
 import api_ups
+import api_usb
 
 for _module in (api_auth, api_system, api_updates, api_storage, api_shares, api_backup, api_apps, api_files, api_ai,
-                api_link, api_gpu, api_vms, api_ups, api_jobs):
+                api_link, api_gpu, api_vms, api_ups, api_jobs, api_qr,
+                api_usb, api_tailscale):
     app.register_blueprint(_module.bp)
 
 # ── Frontend serving ──────────────────────────────────────────────────────────
@@ -249,6 +253,12 @@ if __name__ == '__main__':
         threading.Thread(target=make_health_scheduler().serve_forever,
                          kwargs={'smart': make_smart_scheduler()}, name='health-checks',
                          daemon=True).start()
+
+    # Load and temperature of the last hours, for the Monitoring page.
+    import monitor_history
+    from api_system import _io_counters
+    threading.Thread(target=monitor_history.serve_forever, args=(_io_counters,),
+                     name='monitor-history', daemon=True).start()
 
     # Hard disks forget their sleep timer when they lose power.
     if platform.system() == 'Linux':

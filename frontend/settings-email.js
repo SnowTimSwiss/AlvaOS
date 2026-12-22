@@ -81,6 +81,11 @@
             title: 'Email notifications',
             form: true,
             bodyClass: 'pw-form',
+            // The longest hint; "Mail server" scrolls inside when it is open.
+            steps: [({ $ }) => {
+                $('#mail-hint').textContent = `${PROVIDERS.map((entry) => entry[2]).sort((a, b) => b.length - a.length)[0]} Get an app password`;
+                $('#mail-adv').open = false;
+            }],
             actions: `
                 ${email.enabled ? '<button type="button" class="btn-secondary" id="mail-off">Turn off</button>' : ''}
                 <button type="button" class="btn-secondary" id="mail-test">Send test email</button>

@@ -14,9 +14,8 @@ def read(path):
 def test_a_fresh_install_has_every_package_the_update_package_needs():
     depends = re.search(r"^Depends: (.*)$", read("scripts/package/build-deb.sh"), re.M).group(1)
     needed = {d.strip().split()[0] for d in depends.split(",")} - {"systemd"}
-    script = read("installer/install-system.sh")
-    first = script.index("linux-image-amd64")
-    installed = set(script[first:script.index(">>", first)].replace("\\", " ").split())
+    listed = read("installer/packages.list").splitlines()
+    installed = {name for line in listed if not line.startswith("#") for name in line.split()}
     assert needed <= installed, sorted(needed - installed)
 
 

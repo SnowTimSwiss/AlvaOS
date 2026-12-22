@@ -1,7 +1,9 @@
 """AlvaOS Files as its own app (backend/files_server.py)."""
 
+import gzip
 import io
 import json
+import re
 import time
 
 import pytest
@@ -17,6 +19,7 @@ SHARES = {
     "3": {"name": "Backups", "path": "/mnt/alvaos/main/Backups", "protocol": "nfs"},
 }
 H = {"X-AlvaOS-Files": "1"}
+real_make_ahead = fs._make_ahead
 
 
 @pytest.fixture
@@ -38,6 +41,8 @@ def client(tmp_path, monkeypatch):
     import photo_dates
     monkeypatch.setattr(fs, "_photo_dates", photo_dates.DateCache(lambda: str(tmp_path)))
     monkeypatch.setattr(fs, "_in_background", lambda work: work())
+    monkeypatch.setattr(fs, "THUMB_DIR", str(tmp_path / "thumbs"))
+    monkeypatch.setattr(fs, "_make_ahead", lambda folder, items, user: None)
     monkeypatch.setattr(files_manager, "open_stream", lambda path, part=None, user=None: (None, "not in tests"))
     calls = []
     monkeypatch.setattr(files_manager, "run_helper",
@@ -475,7 +480,7 @@ def test_the_hub_shows_each_person_their_apps_and_closes_files_when_it_is_off(cl
     import hub_apps
     sign_in(client, "ben", "ben-pass")
     me = client.get("/api/me").get_json()
-    assert me["hub"]["name"] == "AlvaOS Hub" and [a["id"] for a in me["hub"]["apps"]] == ["files", "photos", "calendar", "contacts"]
+    assert me["hub"]["name"] == "AlvaOS Hub" and [a["id"] for a in me["hub"]["apps"]] == ["files", "photos", "calendar", "contacts", "media"]
     hub_apps.save({"apps": {"files": {"people": ["anna"]}, "calendar": {"enabled": False},
                            "contacts": {"enabled": False}}}, ["anna", "ben"])
     me = client.get("/api/me").get_json()
@@ -945,3 +950,57 @@ def test_sign_in_and_uploads_work_over_the_local_name(client, monkeypatch):
     assert client.post("/api/upload/piece", query_string={**what, "offset": "0"}, data=b"x", headers=H,
                        content_type="application/octet-stream", **at).status_code < 300
     assert client.post("/api/upload/finish", json={**what, "size": 1}, headers=H, **at).status_code == 201
+
+
+def test_a_folder_that_is_opened_has_its_thumbnails_made_ahead(client, monkeypatch):
+    queued = []
+    monkeypatch.setattr(fs, "_make_ahead", real_make_ahead)
+    monkeypatch.setattr(fs.hub_thumbs, "make_ahead", lambda files, user, folder: queued.append((files, user)))
+    monkeypatch.setattr(files_manager, "list_entries", lambda path, user=None: ([
+        {"name": "a.jpg", "type": "file", "size_bytes": 10, "modified_at": "d"},
+        {"name": "Sub", "type": "folder"}], ""))
+    sign_in(client, "ben", "ben-pass")
+    client.get("/api/list?share=Family&path=Trip")
+    assert queued == [([("/mnt/alvaos/main/Family/Trip/a.jpg", "d")], "ben")]
+
+
+def test_the_app_and_long_answers_travel_compressed(client):
+    plain = client.get("/app.js")
+    packed = client.get("/app.js", headers={"Accept-Encoding": "gzip"})
+    assert packed.headers["Content-Encoding"] == "gzip" and len(packed.data) * 3 < len(plain.data)
+    assert gzip.decompress(packed.data) == plain.data
+    again = client.get("/app.js", headers={"Accept-Encoding": "gzip", "If-None-Match": packed.headers["ETag"]})
+    assert again.status_code == 304
+
+
+def test_the_persons_app_bar_order_is_also_the_order_of_their_apps(client, monkeypatch, tmp_path):
+    import hub_prefs
+    monkeypatch.setattr(hub_prefs, "PREFS_FILE", str(tmp_path / "prefs.json"))
+    sign_in(client, "anna", "anna-pass")
+    default = [a["id"] for a in client.get("/api/me").get_json()["hub"]["apps"]]
+    chosen = list(reversed(default))[:2]
+    assert client.post("/api/prefs", json={"bar": chosen}, headers=H).status_code == 200
+    got = [a["id"] for a in client.get("/api/me").get_json()["hub"]["apps"]]
+    assert got[:2] == chosen and sorted(got) == sorted(default)
+
+
+def test_scripts_are_kept_for_good_only_under_the_version_the_page_names(client):
+    page = client.get("/")
+    assert page.headers["Cache-Control"] == "no-cache"
+    version = re.search(r'src="app\.js\?v=([0-9a-f]{12})"', page.text).group(1)
+    assert f'src="/passkey-client.js?v={version}"' in page.text and f'href="app.css?v={version}"' in page.text
+    assert "immutable" in client.get(f"/app.js?v={version}").headers["Cache-Control"]
+    assert "immutable" in client.get(f"/passkey-client.js?v={version}").headers["Cache-Control"]
+    for stale in ("/app.js", "/app.js?v=000000000000"):
+        assert "immutable" not in client.get(stale).headers.get("Cache-Control", "")
+    worker = client.get("/sw.js")
+    assert worker.headers["Cache-Control"] == "no-cache" and f"const VERSION = '{version}';" in worker.text
+    assert client.get("/", headers={"If-None-Match": page.headers["ETag"]}).status_code == 304
+
+
+def test_an_own_sign_in_gives_no_fresh_tries_at_another_password(client):
+    for _ in range(fs.LOGIN_MAX_ATTEMPTS):
+        client.post("/api/login", json={"username": "admin", "password": "wrong"})
+    assert client.post("/api/login", json={"username": "anna", "password": "anna-pass"}).status_code == 200
+    assert client.post("/api/login", json={"username": "admin", "password": "wrong"}).status_code == 429
+

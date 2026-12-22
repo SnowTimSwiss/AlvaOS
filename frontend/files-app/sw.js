@@ -1,12 +1,14 @@
 // AlvaOS Hub as an installed app (PWA). Keeps the app itself (not your
 // files) so it opens fast and shows a clear message when the NAS is away.
 // Everything under /api/, /s/ and /dav goes straight to the NAS.
-const SHELL = 'alvaos-hub-v11';
-const FILES = ['/', '/demo.js', '/gestures.js', '/app.js', '/app.css', '/calendar.js', '/calendar.css', '/contacts.js', '/contacts.css', '/chat.js', '/chat.css', '/icon.svg',
+// The NAS puts the version of the app's files here when it sends this file.
+const VERSION = '';
+const SHELL = `alvaos-hub-v15-${VERSION}`;
+const FILES = ['/', '/demo.js', '/dialogs.js', '/passkey-client.js', '/gestures.js', '/app.js', '/app.css', '/calendar.js', '/calendar.css', '/contacts.js', '/contacts.css', '/chat.js', '/chat.css', '/player.js', '/player.css', '/icon.svg',
     '/hub.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
-    event.waitUntil(caches.open(SHELL).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting()));
+    event.waitUntil(caches.open(SHELL).then((cache) => cache.addAll(FILES.map((f) => (f === '/' || !VERSION ? f : `${f}?v=${VERSION}`)))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {

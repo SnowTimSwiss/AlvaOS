@@ -104,6 +104,9 @@
             font-size: 0.98rem;
         }
 
+        .signin #passkey-btn { width: 100%; margin-top: 10px; justify-content: center; }
+        .signin #passkey-btn[hidden] { display: none; }
+
         .linklike {
             display: block;
             margin: 14px auto 0;
@@ -166,10 +169,11 @@
                 <input type="text" name="username" value="admin" autocomplete="username" hidden>
                 <div class="field">
                     <label for="password">Password</label>
-                    <input type="password" id="password" name="password" required autofocus autocomplete="current-password">
+                    <input type="password" id="password" name="password" required autofocus autocomplete="current-password webauthn">
                     <small class="caps-hint" id="caps-hint" hidden>Caps Lock is on.</small>
                 </div>
                 <button type="submit" class="btn-primary" id="login-btn">Sign in</button>
+                <button type="button" class="btn-secondary" id="passkey-btn" hidden>Sign in with a passkey</button>
             </form>
 
             <!-- Step 2: code from the authenticator app -->
@@ -187,6 +191,7 @@
     </main>
 
     <script src="password-toggle.js"></script>
+    <script src="passkey-client.js"></script>
     <script>
         (function () {
             const $ = (id) => document.getElementById(id);
@@ -323,6 +328,14 @@
                 const reason = new URLSearchParams(window.location.search).get('reason');
                 if (reason === 'expired') notice('You were signed out after a while without activity. Sign in again.', 'info');
                 if (reason === 'signed-out') notice('You are signed out.', 'info');
+                window.AlvaPasskeys.setupSignIn({
+                    statusUrl: '/api/v1/auth/passkey/status',
+                    beginUrl: '/api/v1/auth/passkey/login/begin',
+                    finishUrl: '/api/v1/auth/passkey/login/finish',
+                    button: $('passkey-btn'),
+                    onSuccess: (data) => { storeAuth(data); goInside(); },
+                    onError: (message) => notice(message),
+                });
             }
 
             start();

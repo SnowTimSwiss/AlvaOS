@@ -84,7 +84,7 @@
 .wk-col { position: relative; border-left: 1px solid var(--line); background: repeating-linear-gradient(to bottom, var(--line) 0, var(--line) 1px, transparent 1px, transparent var(--hour)); cursor: default; touch-action: pan-y; }
 .wk-col::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--hour) / 2), color-mix(in srgb, var(--line) 45%, transparent) calc(var(--hour) / 2), color-mix(in srgb, var(--line) 45%, transparent) calc(var(--hour) / 2 + 1px), transparent calc(var(--hour) / 2 + 1px), transparent var(--hour)); }
 
-.ev { position: absolute; z-index: 1; border-radius: 6px; padding: 3px 7px; background: var(--c, var(--accent)); color: #fff; font-size: 0.76rem; line-height: 1.25; overflow: hidden; cursor: pointer; box-shadow: 0 0 0 1px var(--panel); user-select: none; touch-action: none; }
+.ev { position: absolute; z-index: 1; border-radius: 6px; padding: 3px 7px; background: var(--c, var(--accent)); color: #fff; font-size: 0.76rem; line-height: 1.25; overflow: hidden; cursor: pointer; box-shadow: 0 0 0 1px var(--panel); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-y; }
 .ev:hover { filter: brightness(1.05); box-shadow: 0 0 0 1px var(--panel), 0 2px 6px rgba(15, 23, 42, .25); z-index: 2; }
 .ev-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .ev.short .ev-title { white-space: nowrap; }
@@ -102,7 +102,7 @@
 .now::before { content: ""; position: absolute; left: -6px; top: -5px; width: 12px; height: 12px; border-radius: 50%; background: #ea4335; }
 
 /* Chips: whole days (and in the month) */
-.chip { display: flex; align-items: center; gap: 4px; min-width: 0; margin: 0 4px 0 2px; height: 22px; padding: 0 6px; border: none; border-radius: 5px; background: none; color: var(--text); font: inherit; font-size: 0.76rem; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; user-select: none; touch-action: none; }
+.chip { display: flex; align-items: center; gap: 4px; min-width: 0; margin: 0 4px 0 2px; height: 22px; padding: 0 6px; border: none; border-radius: 5px; background: none; color: var(--text); font: inherit; font-size: 0.76rem; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-y; }
 .chip:hover { background: var(--hover); }
 .chip.solid { background: var(--c); color: #fff; font-weight: 600; }
 .chip.solid:hover { filter: brightness(1.06); }
@@ -298,7 +298,19 @@
 .chip:hover .grip, .chip.dragging .grip { opacity: 1; }
 .chip.dragging { opacity: .85; z-index: 3; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
 .chip.ghost { background: color-mix(in srgb, var(--accent, #1f5fd1) 35%, transparent); border: 1px dashed var(--accent, #1f5fd1); pointer-events: none; }
-@media (pointer: coarse) { .grip { opacity: 1; width: 14px; } }
+/* By touch nothing sits on the bars until one is held. */
+@media (pointer: coarse) {
+    .grip { width: 14px; }
+    .chip:hover .grip { opacity: 0; }
+    .chip.picked .grip, .chip.dragging .grip { opacity: 1; }
+    .ev-resize { height: 18px; }
+    .ev-resize::after { content: ''; display: block; width: 24px; height: 3px; margin: 10px auto 0; border-radius: 2px; background: rgba(255, 255, 255, .75); }
+}
+.chip.picked, .ev.picked { z-index: 4; box-shadow: 0 0 0 2px var(--text), 0 6px 18px rgba(15, 23, 42, .3); }
+.chip.from-before { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: 0; }
+.chip.goes-on { border-top-right-radius: 0; border-bottom-right-radius: 0; margin-right: 0; }
+.mo-week, .wk-allday-grid { -webkit-user-select: none; user-select: none; }
+.mo-week .more { white-space: nowrap; }
 
 /* Round and pill backgrounds hold their text in the middle on every system's fonts (a plain button
    centres the line box, and numbers sit high in it); bars keep a gap to the bar next to them. */
@@ -309,3 +321,21 @@
 .mo-week .chip { margin-top: 0; }
 .ev.short { display: flex; flex-direction: column; justify-content: center; padding-top: 0; padding-bottom: 0; }
 .pop-tabs button { line-height: 1.2; }
+
+/* The month on a phone: every entry a small coloured tag with as much title as fits. */
+@media (max-width: 760px) {
+    .mo-week .chip { text-overflow: clip; }
+    .mo-week .chip:not(.solid) { background: color-mix(in srgb, var(--c) 20%, var(--panel)); }
+    .mo-week .chip .dot, .mo-week .chip .chip-task { display: none; }
+    .mo-week .chip-title { text-overflow: clip; }
+    .mo-week .more { padding: 2px 3px; margin: 0; }
+}
+
+.share-rows { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow-y: auto; }
+.share-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.share-row select { width: auto; min-width: 150px; min-height: 44px; margin-top: 0; }
+
+/* One size while open (dialogs.js): the buttons stay at the bottom. */
+.cal-dialog.held > .actions { margin-top: auto; padding-top: 14px; }
+.cal-pop.create.held > .pop-actions { margin-top: auto; }
+.cal-pop.sheet.held { max-height: 80vh; }

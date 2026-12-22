@@ -58,7 +58,6 @@ except ImportError:
 
 CMD = {
     'DPKG_DEB': '/usr/bin/dpkg-deb',
-    'DPKG': '/usr/bin/dpkg',
     'APT': '/usr/bin/apt',
     'APT_GET': '/usr/bin/apt-get',
     'LSBLK': '/usr/bin/lsblk',
@@ -74,7 +73,10 @@ SCAN_MOUNT_BASE = '/run/alvaos-scan'
 DEFAULT_SETTINGS = {
     "auto_check": True,
     "auto_apply": False,
-    "auto_apply_debian": False,
+    # Fixes for the system underneath, installed by the daily check. It never
+    # restarts the NAS. A NAS where someone saved the update settings keeps what
+    # they saved; one that never did has no settings file and follows this.
+    "auto_apply_debian": True,
     "channel": "stable"
 }
 
@@ -294,7 +296,7 @@ class UpdateManager:
             merged["channel"] = "stable"
         merged["auto_check"] = bool(merged.get("auto_check", True))
         merged["auto_apply"] = bool(merged.get("auto_apply", False))
-        merged["auto_apply_debian"] = bool(merged.get("auto_apply_debian", False))
+        merged["auto_apply_debian"] = bool(merged.get("auto_apply_debian", True))
         self.save_json(self.settings_file, merged)
         return merged
 
@@ -966,39 +968,29 @@ class UpdateManager:
             result["message"] = f"Going back to AlvaOS {wanted}"
         return result
 
-    def apply_offline_system_package(self, package_path):
+    def make_restore_point(self):
+        """A system restore point before an update (the boot menu's "Go back to
+        before the last update"). The update goes on when there is none."""
+        cmd = [PRIV_HELPER, "system-restore-point"]
+        if not self.is_root_user():
+            cmd = ["sudo", "-n"] + cmd
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env={"LC_ALL": "C"})
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"Warning: no restore point before the update: {e}")
+            return False
+        if res.returncode != 0:
+            print(f"Warning: no restore point before the update: {(res.stderr or res.stdout or '').strip()}")
+        return res.returncode == 0
+
+    def refresh_debian_index(self):
+        """Ask the Debian servers what is new. Without this the list of updates
+        is only as fresh as the last time somebody pressed a button."""
         if platform.system() != "Linux":
-            return {"success": False, "error": "Updates are only supported on Linux"}
-        ok, err = self.validate_deb(package_path)
-        if not ok:
-            self.set_update_state("error", "Package validation failed", {"error": err})
-            return {"success": False, "error": err}
-
-        if self.classify_offline_package(package_path) == "alvaos":
-            return {"success": False, "error": "This is an AlvaOS package; use the AlvaOS update flow instead"}
-
-        self.set_update_state("installing", "Installing offline package", {"package": package_path})
-        res, run_err = self.run_command([CMD['DPKG'], "-i", package_path], timeout=600)
-        if run_err or not res or res.returncode != 0:
-            # Missing dependencies are common for standalone .deb files; try to resolve them.
-            fix_res, fix_err = self.run_command(
-                [CMD['APT_GET'], "-o", "Dpkg::Lock::Timeout=120", "install", "-f", "-y"],
-                timeout=600, extra_env={"DEBIAN_FRONTEND": "noninteractive"}
-            )
-            if fix_err or not fix_res or fix_res.returncode != 0:
-                error_msg = run_err or (res.stderr if res else "dpkg failed")
-                self.set_update_state("error", "Install failed", {"error": error_msg})
-                return {"success": False, "error": error_msg}
-
-        entry = {
-            "type": "offline-system",
-            "package": package_path,
-            "timestamp": datetime.now(UTC).isoformat(),
-            "stdout": res.stdout[-2000:] if res and res.stdout else ""
-        }
-        self.append_history(entry)
-        self.set_update_state("idle", "Install complete", {"package": package_path})
-        return {"success": True}
+            return False
+        res, err = self.run_command([CMD['APT_GET'], "-o", "Dpkg::Lock::Timeout=120", "update"],
+                                    timeout=180, extra_env={"DEBIAN_FRONTEND": "noninteractive"})
+        return not err and bool(res) and res.returncode == 0
 
     def check_debian_updates(self):
         if platform.system() != "Linux":
@@ -1058,6 +1050,7 @@ class UpdateManager:
                     selected_packages.append(pkg)
 
         self.set_update_state("installing", "Applying Debian updates")
+        self.make_restore_point()
         apt_env = {"DEBIAN_FRONTEND": "noninteractive"}
         apt_base = [CMD['APT_GET'], "-o", "Dpkg::Lock::Timeout=120"]
 
@@ -1067,9 +1060,12 @@ class UpdateManager:
             self.set_update_state("error", "Debian updates failed", {"error": error_msg})
             return {"success": False, "error": error_msg}
 
-        cmd = apt_base + ["upgrade", "-y"]
+        # Never stop at "keep your changed settings file?": nobody is there to
+        # answer. --with-new-pkgs: a fixed kernel comes as a new package.
+        keep = ["-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+        cmd = apt_base + keep + ["upgrade", "-y", "--with-new-pkgs"]
         if selected_packages:
-            cmd = apt_base + ["install", "-y"] + selected_packages
+            cmd = apt_base + keep + ["install", "-y"] + selected_packages
 
         res, err = self.run_command(cmd, timeout=1800, extra_env=apt_env)
         if err or not res or res.returncode != 0:
@@ -1123,6 +1119,7 @@ class UpdateManager:
             "to": {"codename": final_target, "version": DEBIAN_CODENAME_TO_VERSION.get(final_target, "")}
         })
         self.update_progress("installing", "Preparing Debian OS upgrade", 5, {"target": final_target})
+        self.make_restore_point()
 
         self.ensure_dirs()
         sources_path = os.path.join(self.cache_dir, f"debian-upgrade-{secrets.token_hex(4)}.list")

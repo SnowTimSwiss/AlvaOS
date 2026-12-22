@@ -159,6 +159,7 @@
             title: 'Graphics card',
             className: 'gpu-dialog',
             body: bodyHtml(),
+            steps: [{ room: 300 }],
             actions: '<button type="button" class="btn-secondary" data-close>Close</button>',
             onClose: () => {
                 if (location.hash === '#graphics') history.replaceState(null, '', location.pathname + location.search);

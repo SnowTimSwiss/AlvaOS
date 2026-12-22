@@ -40,7 +40,7 @@ um = UpdateManager()
 settings = um.get_settings()
 auto_check = bool(settings.get("auto_check", True))
 auto_apply = bool(settings.get("auto_apply", False))
-auto_apply_debian = bool(settings.get("auto_apply_debian", False))
+auto_apply_debian = bool(settings.get("auto_apply_debian", True))
 channel = settings.get("channel", "stable")
 
 if not auto_check:
@@ -48,6 +48,7 @@ if not auto_check:
     sys.exit(0)
 
 alvaos = um.check_alvaos_updates(channel)
+um.refresh_debian_index()
 debian = um.check_debian_updates()
 
 details = {
@@ -97,17 +98,21 @@ debian_updates = debian.get("updates") if isinstance(debian, dict) else None
 if isinstance(debian_updates, list) and debian_updates:
     package_names = ", ".join(u.get("package", "") for u in debian_updates[:5] if u.get("package"))
     more = f" and {len(debian_updates) - 5} more" if len(debian_updates) > 5 else ""
-    push_notification(
-        severity="info",
-        title="Debian updates available",
-        message=f"{len(debian_updates)} Debian package update(s) available: {package_names}{more}.",
-        source="updates",
-        dismissible=True,
-        link="updates.html",
-        fingerprint="debian-updates-available",
-    )
+    # Not at the same time as an AlvaOS update that was just started: both need
+    # the package system. Tomorrow's check installs them.
+    install_now = auto_apply_debian and not details.get("auto_applied")
+    if not auto_apply_debian:
+        push_notification(
+            severity="info",
+            title="Debian updates available",
+            message=f"{len(debian_updates)} Debian package update(s) available: {package_names}{more}.",
+            source="updates",
+            dismissible=True,
+            link="updates.html",
+            fingerprint="debian-updates-available",
+        )
 
-    if auto_apply_debian:
+    if install_now:
         print(f"Auto-applying {len(debian_updates)} Debian update(s)")
         try:
             apply_res = um.apply_debian_updates()

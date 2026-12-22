@@ -87,8 +87,9 @@ def scan_offline_updates():
         real = os.path.realpath(str(path))
         if not any(real == root or real.startswith(root + '/') for root in OFFLINE_SCAN_ROOTS):
             return jsonify({'error': 'Only removable media and mounted disks can be scanned.'}), 400
-    packages = []
-    packages = update_manager.scan_offline_packages(path).get('packages', [])
+    # Only AlvaOS itself is installed from a stick, never other packages.
+    packages = [p for p in update_manager.scan_offline_packages(path).get('packages', [])
+                if p.get('type') == 'alvaos']
     return jsonify({'packages': packages})
 
 @bp.route('/api/v1/updates/offline/apply', methods=['POST'])
@@ -98,10 +99,9 @@ def apply_offline_update():
     package_path = data.get('path')
     if not package_path:
         return jsonify({'success': False, 'error': 'path required'}), 400
-    if update_manager.classify_offline_package(package_path) == 'alvaos':
-        result = update_manager.apply_alvaos_update(package_path)
-    else:
-        result = update_manager.apply_offline_system_package(package_path)
+    if update_manager.classify_offline_package(package_path) != 'alvaos':
+        return jsonify({'success': False, 'error': 'Only AlvaOS updates can be installed from a USB stick'}), 400
+    result = update_manager.apply_alvaos_update(package_path)
     status = 200 if result.get('success') else 500
     return jsonify(result), status
 
@@ -146,7 +146,8 @@ def save_update_settings():
     settings = {
         "auto_check": bool(data.get("auto_check", True)),
         "auto_apply": bool(data.get("auto_apply", False)),
-        "auto_apply_debian": bool(data.get("auto_apply_debian", False)),
+        "auto_apply_debian": bool(data.get("auto_apply_debian",
+                                           update_manager.get_settings().get("auto_apply_debian", True))),
         "channel": data.get("channel", "stable")
     }
     saved = update_manager.save_settings(settings)
