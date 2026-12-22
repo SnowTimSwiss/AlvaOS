@@ -72,7 +72,7 @@ def disks(setup: bool = False) -> dict[str, Any]:
         _disk("nvme0n1", "Samsung SSD 980 250GB", 250 * 10**9, "233 GB", "S64DNX0R812345A", "nvme", 38, system),
         _disk("sda", "WDC WD40EFPX-68C6CN0", 4 * 10**12, "3.6 TB", "WD-WX12D4512345", "sata", 34, free if setup else in_pool),
         _disk("sdb", "WDC WD40EFPX-68C6CN0", 4 * 10**12, "3.6 TB", "WD-WX12D4598765", "sata", 35, free if setup else in_pool),
-        _disk("sdc", "Crucial MX500 1TB", 10**12, "931.5 GB", "2147E5F1A0B2", "sata", 31, free),
+        {**_disk("sdc", "Crucial MX500 1TB", 10**12, "931.5 GB", "2147E5F1A0B2", "sata", 31, free), "asleep": True},
     ] + (_setup_extra_disks() if setup else [])}
 
 
@@ -354,6 +354,23 @@ def system_info() -> dict[str, Any]:
     }
 
 
+def system_history() -> dict[str, Any]:
+    """Three hours of made-up load for the Monitoring page."""
+    t = time.time()
+    samples = []
+    for i in range(360, 0, -1):
+        at_time = t - i * 30
+        busy = max(0.0, math.sin(at_time / 900)) ** 6
+        samples.append({"ts": int(at_time * 1000), "cpu": round(7 + 4 * math.sin(at_time / 200) + 55 * busy + _rng.uniform(-2, 2), 1),
+                        "mem": round(33 + 3 * math.sin(at_time / 1500) + 9 * busy, 1),
+                        "net_rx": round(90_000 + 22_000_000 * busy + _rng.uniform(0, 60_000)),
+                        "net_tx": round(40_000 + 3_000_000 * busy + _rng.uniform(0, 30_000)),
+                        "disk_read": round(60_000 + 5_000_000 * busy + _rng.uniform(0, 40_000)),
+                        "disk_write": round(120_000 + 19_000_000 * busy + _rng.uniform(0, 80_000)),
+                        "temp": round(44 + 2 * math.sin(at_time / 500) + 14 * busy + _rng.uniform(-0.5, 0.5), 1)})
+    return {"success": True, "interval": 30, "samples": samples}
+
+
 def alerts() -> dict[str, Any]:
     return {"alerts": [], "summary": {"critical": 0, "warning": 0, "info": 0, "total": 0}, "generated_at": iso()}
 
@@ -441,6 +458,21 @@ def link() -> dict[str, Any]:
             "peers": [{"kind": "phone", "name": "Anna's iPhone", "user": "anna", "connected": True, "last_seen": int(time.time())},
                       {"kind": "phone", "name": "Ben's Pixel", "user": "ben", "connected": False,
                        "last_seen": int(time.time()) - 6 * 3600}]}
+
+
+def hub_qr() -> str:
+    """A real code for a made-up address; '' without python3-qrcode, as on the NAS."""
+    try:
+        import base64
+        import io
+
+        import qrcode
+        import qrcode.image.svg
+    except ImportError:
+        return ""
+    buf = io.BytesIO()
+    qrcode.make("http://192.168.1.20:8090/", image_factory=qrcode.image.svg.SvgPathFillImage, border=4).save(buf)
+    return "data:image/svg+xml;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
 def hub() -> dict[str, Any]:
@@ -644,3 +676,13 @@ def updating_job() -> dict[str, Any]:
     return {"id": "job-update", "kind": "update", "title": "Updating AlvaOS", "state": "running", "progress": None,
             "step": "Installing", "link": "updates.html", "done_text": "AlvaOS is up to date.", "error": "",
             "started_at": iso(-timedelta(minutes=1)), "updated_at": iso(), "finished_at": ""}
+
+
+def disk_temps() -> list[dict[str, Any]]:
+    return [{"name": "sda", "model": "WD Red Plus 4TB", "temp": 34, "asleep": False},
+            {"name": "sdb", "model": "WD Red Plus 4TB", "temp": None, "asleep": True}]
+
+
+def usb_import() -> dict[str, Any]:
+    """Nothing plugged in."""
+    return {"success": True, "volumes": [], "run": {"phase": "idle"}, "destination": None, "destinations": []}

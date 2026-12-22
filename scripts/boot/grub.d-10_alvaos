@@ -1,0 +1,5 @@
+#!/bin/sh
+# Debian's menu entries (10_linux), named "AlvaOS" instead of "AlvaOS GNU/Linux".
+# 10_linux itself is made non-executable (dpkg-statoverride) so it runs only once.
+set -e
+sh /etc/grub.d/10_linux | sed 's,AlvaOS GNU/Linux,AlvaOS,g'

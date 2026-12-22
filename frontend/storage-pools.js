@@ -566,6 +566,23 @@ async function mirrorPoolMetadata(poolId) {
     loadPools();
 }
 
+// One line about the automatic data checks: how often, when last, what it found.
+function checkLine(scrub) {
+    const how = healthSettings.scrub === 'off' ? 'Automatic checks are off'
+        : `Checked every ${healthSettings.scrub === 'weekly' ? 'week' : 'month'}`;
+    if (!scrub.state || scrub.state === 'never') {
+        return { tone: '', text: healthSettings.scrub === 'off' ? `${how}.` : `${how}. The first check runs at night.` };
+    }
+    const at = new Date(scrub.started || '');
+    const day = Number.isNaN(at.getTime()) ? (scrub.started || 'an unknown date')
+        : at.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    const last = `${how}, last on ${day}`;
+    if (scrub.uncorrectable) return { tone: 'bad', text: `${last}: ${scrub.uncorrectable} problem(s) could not be repaired. Restore those files from a backup.` };
+    if (scrub.errors) return { tone: 'warn', text: `${last}: ${scrub.errors} problem(s) found and repaired.` };
+    if (scrub.state !== 'finished') return { tone: '', text: `${last}. That check was stopped before the end.` };
+    return { tone: '', text: `${last}. No problems found.` };
+}
+
 function renderActivitySection(pool, act) {
     const id = jsArg(pool.id);
     const rows = [];
@@ -581,19 +598,13 @@ function renderActivitySection(pool, act) {
     if (scrub.state === 'running') {
         rows.push(progressRow('Checking data', scrub.percent, scrub.time_left ? `About ${scrub.time_left} left.` : 'Every file is read and compared with its checksum.')
             + `<div class="pool-actions" style="margin-top: 8px;"><button type="button" class="btn-secondary btn-quiet" onclick="cancelScrub('${id}')">Stop check</button></div>`);
-    } else if (scrub.state === 'never') {
-        rows.push(`<div class="pool-line">${icon('info')}<span>The data has not been checked yet.</span></div>`);
-    } else if (scrub.state) {
-        const found = scrub.errors ? `${scrub.errors} problem(s) found${scrub.uncorrectable ? `, ${scrub.uncorrectable} could not be repaired. Restore the affected files from a backup.` : ', all repaired.'}` : 'no problems found.';
-        const tone = scrub.uncorrectable ? 'bad' : scrub.errors ? 'warn' : '';
-        const verb = scrub.state === 'finished' ? 'Last data check' : `Last data check (${scrub.state})`;
-        rows.push(`<div class="pool-line ${tone}">${icon(tone ? 'triangle-alert' : 'circle-check')}<span>${escapeHtml(`${verb}: ${scrub.started || 'unknown date'}, ${found}`)}</span></div>`);
     }
     if (!Object.keys(act).length) {
         rows.push(`<div class="pool-line">${icon('info')}<span>Health checks are shown once the pool is mounted.</span></div>`);
+    } else if (scrub.state !== 'running') {
+        const line = checkLine(scrub);
+        rows.push(`<div class="pool-line ${line.tone}">${icon(line.tone ? 'triangle-alert' : 'circle-check')}<span>${escapeHtml(line.text)}</span></div>`);
     }
-    const auto = healthSettings.scrub === 'off' ? 'Automatic checks are off.' : `Checked automatically every ${healthSettings.scrub === 'weekly' ? 'week' : 'month'}.`;
-    rows.push(`<div class="pool-line">${icon('clock-3')}<span>${escapeHtml(auto)}</span></div>`);
     rows.push(`<div class="pool-actions">
         ${scrub.state !== 'running' ? `<button type="button" class="btn-secondary" onclick="startScrub('${id}')" ${isJobRunning(act) ? 'disabled title="Wait until the current job is done"' : ''}>Check data now</button>` : ''}
         <button type="button" class="btn-quiet" onclick="showHealthScheduleDialog()">Automatic checks…</button></div>`);
@@ -687,6 +698,7 @@ function renderMemberRow(pool, member, running) {
     const failing = !!problem || errors > 0;
     const pills = [
         problem ? diskHealthPill(disk) : '',
+        diskAsleepPill(disk),
         errors ? `<span class="pill warn">${plural(errors, 'I/O error')}</span>` : ''
     ].join('');
     // One line per disk: health dot, name, and "Health details" for the rest.

@@ -135,9 +135,88 @@ window.attachModalDismiss = function (overlay, closeFn) {
 //   size: 'wide' | 'narrow'   danger: true   form: true (body and actions in a <form>)
 //   bodyClass, className      dismissable: false (no Escape or click beside it)
 //   onClose(value)            called once, with what close(value) got
+//   steps: [step…] | () => [step…]   what the dialog can show later, so that it is tall
+//                             enough from the start. A step is { title, body, actions } or a
+//                             { room: pixels } for a list loaded later, or a function that
+//                             changes the copy it gets ({ dialog, body, $, $$ }).
 // Buttons with data-close close the dialog.
 let dialogCount = 0;
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+// A dialog takes the height of its largest step when it opens and keeps it: going
+// through steps, tabs or loaded lists never moves the frame. The steps are tried on
+// an invisible copy that is gone again before anything is painted; only a turned or
+// resized window measures again. What does not fit scrolls in the middle part.
+function stepHeight(dlg, step) {
+    const overlay = dlg.overlay.cloneNode(true);
+    overlay.style.visibility = 'hidden';
+    overlay.inert = true;
+    const dialog = overlay.firstElementChild;
+    dialog.style.height = '';
+    // The copy must not take over radio buttons, the focus, or load anything.
+    overlay.querySelectorAll('input[type="radio"]').forEach((el) => el.removeAttribute('name'));
+    overlay.querySelectorAll('[autofocus]').forEach((el) => el.removeAttribute('autofocus'));
+    overlay.querySelectorAll('iframe, video, audio').forEach((el) => el.removeAttribute('src'));
+    if (typeof step === 'function') {
+        step({
+            dialog,
+            body: dialog.querySelector('.modal-body'),
+            title: dialog.querySelector('.modal-title span'),
+            $: (selector) => dialog.querySelector(selector),
+            $$: (selector) => [...dialog.querySelectorAll(selector)],
+        });
+    } else if (step) {
+        if (step.title !== undefined) dialog.querySelector('.modal-title span').textContent = step.title;
+        if (step.body !== undefined) dialog.querySelector('.modal-body').innerHTML = step.body;
+        // `room`: just the space a list or report will need, in pixels.
+        if (step.room) {
+            const room = document.createElement('div');
+            room.style.cssText = `height:${step.room}px;flex-shrink:0`;
+            dialog.querySelector('.modal-body').replaceChildren(room);
+        }
+        if (step.actions !== undefined) {
+            let actions = dialog.querySelector('.modal-actions');
+            if (!actions) {
+                actions = document.createElement('div');
+                actions.className = 'modal-actions';
+                (dialog.querySelector('.modal-form') || dialog).appendChild(actions);
+            }
+            actions.innerHTML = step.actions;
+            actions.hidden = !step.actions;
+        }
+    }
+    document.body.appendChild(overlay);
+    if (step && window.renderAlvaIcons) window.renderAlvaIcons(overlay);
+    const height = dialog.offsetHeight;   // the opening zoom does not count
+    overlay.remove();
+    return height;
+}
+
+function fixHeight(dlg, steps) {
+    let size = '';
+    const measure = () => {
+        if (dlg.closed) return;
+        dlg.dialog.style.height = '';
+        let height = stepHeight(dlg);
+        const list = (typeof steps === 'function' ? steps() : steps) || [];
+        list.forEach((step) => { height = Math.max(height, stepHeight(dlg, step)); });
+        dlg.dialog.style.height = `${height}px`;   // the style sheet caps it at the window
+    };
+    const onResize = () => {
+        const now = `${window.innerWidth}x${window.innerHeight}`;
+        // A phone keyboard shrinks the height only: that is not a new window.
+        if (now === size || (window.matchMedia('(max-width: 760px)').matches && now.split('x')[0] === size.split('x')[0])) return;
+        size = now;
+        measure();
+    };
+    // Before the first paint, after the caller has filled the dialog.
+    requestAnimationFrame(() => {
+        size = `${window.innerWidth}x${window.innerHeight}`;
+        measure();
+    });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+}
 
 window.openDialog = function (options = {}) {
     const id = `dlg-${++dialogCount}`;
@@ -160,6 +239,7 @@ window.openDialog = function (options = {}) {
     document.documentElement.classList.add('modal-open');
 
     let closed = false;
+    let stopSizing = null;
     const dlg = {
         overlay,
         dialog,
@@ -171,6 +251,7 @@ window.openDialog = function (options = {}) {
         close(value) {
             if (closed) return;
             closed = true;
+            stopSizing?.();
             overlay.remove();
             if (!document.querySelector('.modal-overlay')) document.documentElement.classList.remove('modal-open');
             if (opener && typeof opener.focus === 'function' && document.contains(opener)) opener.focus();
@@ -201,6 +282,7 @@ window.openDialog = function (options = {}) {
         }
     });
     if (window.renderAlvaIcons) window.renderAlvaIcons(dialog);
+    stopSizing = fixHeight(dlg, options.steps);
     const start = dialog.querySelector('[autofocus]')
         || dialog.querySelector('.modal-body input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([disabled]), .modal-body select, .modal-body textarea')
         || dialog.querySelector('.modal-body input[type="radio"]:checked, .modal-body input[type="checkbox"]')
@@ -223,12 +305,21 @@ window.openDialog = function (options = {}) {
 //       make: ({ go, close, data }) => ({ title: 'Send a code', body: '…', actions: '<button class="btn-primary" data-act="x">' }) } })
 //
 // A screen gets { go(id, data), close(value), data, dlg } and returns { title, body, actions, mount(dlg) }.
+// `measure` lists what to size the dialog for: a screen id, [id, data] (the screen function is
+// called, not mounted) or a ready { title, body, actions } for what a screen loads later.
 // Elements with data-go="id" move on, with data-back go to where they came from; a back link is added
 // to every screen but the first.
 window.openFlow = function (options = {}) {
     const history = [];
+    const footer = (actions, back) => `${back ? '<button type="button" class="btn-secondary btn-quiet" data-back>Back</button>' : ''}<span class="flow-spacer"></span>${actions || ''}`;
+    const sizes = () => (typeof options.measure === 'function' ? options.measure() : options.measure || []).map((entry) => {
+        const [id, data] = Array.isArray(entry) ? entry : [entry];
+        const view = typeof id === 'string' ? options.screens[id]({ go() {}, back() {}, close() {}, data, dlg }) : id;
+        const back = view.back ?? id !== options.start;
+        return { title: view.title || options.title || '', body: view.body || '', actions: back || view.actions ? footer(view.actions, back) : '' };
+    });
     const dlg = window.openDialog({ title: options.title || '', body: '', actions: ' ', size: options.size || 'narrow',
-        className: 'flow', onClose: options.onClose });
+        className: 'flow', onClose: options.onClose, steps: sizes });
     const actionsEl = dlg.dialog.querySelector('.modal-actions');
     const titleEl = dlg.dialog.querySelector('.modal-title span');
     let current = null;
@@ -238,17 +329,21 @@ window.openFlow = function (options = {}) {
         go: (id, data) => { if (current) history.push(current); show(id, data); },
         back: () => { const last = history.pop(); if (last) show(last.id, last.data); },
     };
+    // The footer's buttons; also for a screen that only knows them after loading.
+    function setActions(actions) {
+        actionsEl.innerHTML = footer(actions, history.length > 0);
+        actionsEl.hidden = !(history.length || actions);
+        if (window.renderAlvaIcons) window.renderAlvaIcons(dlg.dialog);
+        actionsEl.querySelector('[data-back]')?.addEventListener('click', api.back);
+    }
+    api.actions = setActions;
     function show(id, data) {
         current = { id, data };
         const screen = options.screens[id]({ ...api, data });
         titleEl.textContent = screen.title || options.title || '';
         dlg.body.innerHTML = screen.body || '';
-        actionsEl.innerHTML = `${history.length ? '<button type="button" class="btn-secondary btn-quiet" data-back>Back</button>' : ''}<span class="flow-spacer"></span>${screen.actions || ''}`;
-        actionsEl.hidden = !(history.length || screen.actions);
-        if (window.renderAlvaIcons) window.renderAlvaIcons(dlg.dialog);
+        setActions(screen.actions);
         dlg.body.querySelectorAll('[data-go]').forEach((el) => el.addEventListener('click', () => api.go(el.dataset.go)));
-        const back = actionsEl.querySelector('[data-back]');
-        if (back) back.addEventListener('click', api.back);
         if (screen.mount) screen.mount(dlg);
         const first = dlg.body.querySelector('[autofocus], textarea, input:not([type=hidden]), select');
         if (first) first.focus();
@@ -1054,3 +1149,12 @@ if (document.readyState === 'loading') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();
 })();
+
+// SD cards and USB drives to import photos from: its own file, on every page.
+if (document.getElementById('main-content') && !window.alvaosUsbImport) {
+    window.alvaosUsbImport = true;
+    const usbScript = document.createElement('script');
+    usbScript.src = 'usb-import.js';
+    usbScript.async = false;
+    document.body.appendChild(usbScript);
+}

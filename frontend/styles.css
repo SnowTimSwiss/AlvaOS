@@ -783,6 +783,8 @@ button {
 /* A button that cannot be pressed right now has to look like it. */
 .btn-danger-quiet { background: none; border: 1px solid transparent; color: var(--accent-danger); padding: 0.5rem 0.8rem; border-radius: var(--radius-btn); cursor: pointer; font-size: 0.9rem; }
 .btn-danger-quiet:hover { background: color-mix(in srgb, var(--accent-danger) 10%, transparent); }
+.btn-danger-outline { background: none; border: 1px solid color-mix(in srgb, var(--accent-danger) 60%, transparent); color: var(--accent-danger); padding: 0.5rem 1rem; border-radius: var(--radius-btn); cursor: pointer; font: inherit; font-size: 0.9rem; font-weight: 600; }
+.btn-danger-outline:hover { background: color-mix(in srgb, var(--accent-danger) 10%, transparent); border-color: var(--accent-danger); }
 
 .btn-primary:disabled,
 .btn-secondary:disabled {
@@ -1590,13 +1592,6 @@ option {
 .ov-bar > span.warn { background: var(--accent-warning); }
 .ov-bar > span.bad { background: var(--accent-danger); }
 
-details.live {
-    background: var(--bg-card);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-lg);
-    margin-bottom: 8px;
-}
-
 .live-strip {
     list-style: none;
     display: grid;
@@ -1606,8 +1601,6 @@ details.live {
     padding: 14px 18px;
     cursor: pointer;
 }
-
-.live-strip::-webkit-details-marker { display: none; }
 
 .live-cell {
     display: grid;
@@ -1631,98 +1624,16 @@ details.live {
     white-space: nowrap;
 }
 
-.live-bar,
-.live-meta {
-    grid-column: 1 / -1;
-}
-
-.live-bar {
-    height: 3px;
-    border-radius: 999px;
-    background: var(--track);
-    overflow: hidden;
-}
-
-.live-bar > span {
-    display: block;
-    height: 100%;
-    width: 0;
-    background: var(--text-secondary);
-    transition: width 0.4s ease;
-}
-
-.live-meta {
-    font-size: 0.74rem;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-tertiary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
 .live-toggle {
     color: var(--text-secondary);
     display: inline-flex;
     align-self: center;
 }
 
-.live-toggle svg { width: 16px; height: 16px; transition: transform 0.15s ease; }
-details.live[open] .live-toggle svg { transform: rotate(180deg); }
+.live-toggle svg { width: 16px; height: 16px; }
 
-.live-details {
-    border-top: 1px solid var(--border-subtle);
-    padding: 14px 18px 4px;
-}
 
-.live-history-head {
-    display: flex;
-    justify-content: space-between;
-    font-size: 0.78rem;
-    color: var(--text-secondary);
-    margin-bottom: 10px;
-}
 
-.live-history {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
-    margin-bottom: 14px;
-}
-
-.spark-top {
-    display: flex;
-    justify-content: space-between;
-    font-size: 0.76rem;
-    color: var(--text-secondary);
-    margin-bottom: 4px;
-}
-
-.spark-top span:last-child {
-    font-family: var(--font-mono);
-    color: var(--text-primary);
-}
-
-.spark svg {
-    width: 100%;
-    height: 38px;
-    display: block;
-    background: var(--track-soft);
-    border-radius: 4px;
-}
-
-.spark path {
-    fill: none;
-    stroke: var(--accent-primary);
-    stroke-width: 1.5;
-    vector-effect: non-scaling-stroke;
-}
-
-.live-details .sysinfo-grid {
-    padding: 4px 0 16px;
-    margin: 0;
-}
-
-.live-details .sysinfo-grid dd { margin: 0; word-break: break-word; }
 
 .dash-footer {
     margin-top: 1.5rem;
@@ -1761,8 +1672,6 @@ details.live[open] .live-toggle svg { transform: rotate(180deg); }
 
     .live-toggle { grid-row: 1; grid-column: 3; }
 
-    .live-history { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .live-meta { display: none; }
 }
 
 /* ── Updates page ─────────────────────────────────────────────────────────── */
@@ -2377,22 +2286,6 @@ body:has(#getting-started:not([hidden]) .gs-head) #status-line[data-level="setup
 .tab-btn { display: inline-flex; align-items: center; gap: 8px; }
 .tab-btn svg { width: 16px; height: 16px; flex: none; }
 
-/* Graphics cards under the live strip: one row per card, each number under its label. */
-.gpu-live { display: flex; flex-direction: column; gap: 10px; margin: 12px 0 0; }
-.gpu-row { display: grid; grid-template-columns: minmax(170px, 1.4fr) repeat(auto-fit, minmax(110px, 1fr)); align-items: start; gap: 10px 22px;
-    padding: 12px 18px; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); }
-.gpu-name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 0.9rem; min-width: 0; padding-top: 2px; }
-.gpu-name svg { width: 16px; height: 16px; flex: none; color: var(--text-secondary); }
-.gpu-name span { overflow: hidden; text-overflow: ellipsis; }
-.gpu-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.gpu-k { font-size: 0.75rem; color: var(--text-secondary); }
-.gpu-v { font-variant-numeric: tabular-nums; font-size: 0.88rem; font-weight: 600; white-space: nowrap; }
-.gpu-cell .live-bar { margin-top: 2px; }
-@media (max-width: 700px) { .gpu-row { grid-template-columns: 1fr 1fr; } .gpu-name { grid-column: 1 / -1; } }
-.gpu-row.needs { border-color: color-mix(in srgb, var(--accent-warning) 50%, var(--border-default)); }
-.gpu-note { grid-column: 2 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--text-secondary); font-size: 0.88rem; }
-.gpu-note a { text-decoration: none; }
-
 /* The version line stays at the bottom of the window on a short page, and follows the content on a long one. */
 .content-scroll { display: flex; flex-direction: column; }
 .content-scroll > * { flex-shrink: 0; }
@@ -2424,13 +2317,6 @@ body:has(#getting-started:not([hidden]) .gs-head) #status-line[data-level="setup
 .overview-sub:empty { display: none; }
 .overview-card .overview-sub { margin-top: auto; padding-top: 2px; }
 .overview-card .ov-bar { margin: 4px 0 6px; }
-/* The live strip opens on a click: say so on hover. */
-details.live > summary { border-radius: var(--radius-lg); transition: background 0.15s; }
-details.live > summary:hover { background: var(--bg-hover); }
-details.live[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-#live-gpus-more { margin: 0 0 14px; }
-#live-gpus-more .gpu-row { background: var(--bg-raised); border-color: transparent; }
-
 /* ── Power screen (restarting, shutting down, connection lost) ───────────── */
 .power-screen { position: fixed; inset: 0; z-index: 30000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; background: var(--bg-body, var(--bg-card)); }
 .power-screen h2 { margin: 0; font-size: 1.3rem; color: var(--text-primary); }
@@ -2453,10 +2339,23 @@ body .app-card .app-name, body .disk-row-name, body .ov-row-name, body .pool-nam
 
 /* Fingers: quiet and "⋯" buttons are at least 44px on phones. */
 @media (max-width: 760px) {
-    body .btn-quiet, body .btn-danger-quiet, body .menu-btn, body .icon-btn,
+    body .btn-quiet, body .btn-danger-quiet, body .btn-danger-outline, body .menu-btn, body .icon-btn,
     body .menu-wrap > button, body .more-menu > summary, body .vm-menu > summary, body .upd-menu > summary {
         min-height: 44px; min-width: 44px;
     }
     body .btn-quiet, body .btn-danger-quiet { display: inline-flex; align-items: center; justify-content: center; }
     body .btn-quiet[hidden], body .btn-danger-quiet[hidden] { display: none; }
 }
+
+/* SD card and USB import (usb-import.js) */
+.usb-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem;
+    padding: 0.75rem 1rem; margin-bottom: 1rem; border: 1px solid var(--hairline); border-radius: var(--radius-btn);
+    background: var(--bg-card); }
+.usb-banner-actions, .usb-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; }
+.usb-folder { display: grid; gap: 0.35rem; }
+.usb-hint { color: var(--text-secondary); font-size: 0.875rem; }
+.usb-warning, .usb-error { color: var(--accent-warning); }
+.usb-error:empty { display: none; }
+.usb-progress { height: 6px; border: 1px solid var(--hairline); border-radius: 3px; overflow: hidden; }
+.usb-progress span { display: block; height: 100%; background: var(--accent-solid, var(--accent-primary)); }
+@media (max-width: 600px) { .usb-banner button, .usb-actions button { min-height: 44px; } }

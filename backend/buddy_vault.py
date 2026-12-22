@@ -377,8 +377,8 @@ class VaultReplicator:
         if not create:
             raise VaultError("There is no backup on this buddy yet")
         if material is None:
-            raise VaultError("Set an encryption password in the Buddy Backup settings first; "
-                             "backups on a buddy are always encrypted")
+            raise VaultError("Set a backup password first (At a friend's, Settings): the encryption password "
+                             "that keeps your buddy from reading the copies")
         key = secrets.token_bytes(32)
         # The sealed key is on the buddy before the vault is formatted with it,
         # so no vault can exist whose key is lost.
@@ -455,6 +455,8 @@ class VaultReplicator:
         snapshots = self.list_snapshots(mountpoint)
         by_source: dict[str, list[dict[str, Any]]] = {}
         for item in snapshots:
+            if item["source_path"] == "/":
+                continue          # old copies of AlvaOS itself: never sent again, so never thinned out
             by_source.setdefault(item["id"].split("/")[0], []).append(item)
 
         deleted = []
@@ -469,7 +471,7 @@ class VaultReplicator:
                     self._delete(os.path.join(mountpoint, item["id"]))
                     deleted.append(item["id"])
 
-        remaining = [item for item in snapshots if item["id"] not in deleted]
+        remaining = [item for item in snapshots if item["id"] not in deleted and item["source_path"] != "/"]
         newest = {items[0]["id"] for items in by_source.values()}
         candidates = sorted((item for item in remaining
                              if item["id"] not in newest and item["snapshot_name"] not in keep_all),

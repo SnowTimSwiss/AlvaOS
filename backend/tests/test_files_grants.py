@@ -104,3 +104,15 @@ def test_webdav_shows_it_too_and_acts_as_the_owner(client, monkeypatch):  # noqa
     assert "Holiday%20%28from%20anna%29" in root
     assert dav.open("/Holiday (from anna)/", method="PROPFIND", headers=ben).status_code == 207
     assert ("/mnt/alvaos/main/Anna/Photos/Holiday", "anna") in seen
+
+
+def test_a_new_person_with_an_old_name_does_not_get_what_was_shared(client):  # noqa: F811
+    import json
+
+    import files_server as fs
+    share_holiday(client)
+    users = json.loads(open(fs.USERS_FILE).read())
+    users["ben"]["created_at"] = "later"
+    open(fs.USERS_FILE, "w").write(json.dumps(users))
+    sign_in(client, "ben", "ben-pass")
+    assert HOLIDAY not in [s["name"] for s in client.get("/api/me").get_json()["shares"]]

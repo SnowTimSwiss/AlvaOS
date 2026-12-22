@@ -2,7 +2,7 @@
 //
 // One status line answers "is it fine, and what do I do next?". Four cards
 // (storage, backup, apps, updates) each lead to their page. Live resources are
-// small and quiet, with history and hardware details one click away.
+// small and quiet; a click on them opens monitoring.html.
 //
 // Everything the status line says comes from a list of "issues" that the cards
 // report. Each issue has a level, one sentence and the page where it is fixed:
@@ -16,8 +16,6 @@
     const SYSTEM_POLL_HIDDEN_MS = 30000;
     const SLOW_POLL_MS = 30000;
     const SLOW_POLL_HIDDEN_MS = 120000;
-    const HISTORY_KEY = 'alvaos_dashboard_history_v2';
-    const HISTORY_MAX = 120;
     const LEVEL_ORDER = { bad: 0, warn: 1, setup: 2, info: 3 };
 
     const esc = (v) => window.escapeHtml(v);
@@ -31,7 +29,6 @@
     setInterval(showUpdated, 30000);
     let lastSystem = null;      // last /system/info payload
     let lastCounters = null;    // { ts, net, disk } for rate calculation
-    let history = [];
     let systemTimer = null;
     let slowTimer = null;
     let systemBusy = false;
@@ -68,15 +65,6 @@
         if (bytesPerSec === null) return '-';
         if (bytesPerSec < 1000) return 'idle';
         return `${formatBytes(bytesPerSec)}/s`;
-    }
-
-    function formatUptime(hours) {
-        const total = Math.max(0, Number(hours) || 0);
-        const days = Math.floor(total / 24);
-        const rest = Math.floor(total % 24);
-        if (days > 0) return `${plural(days, 'day')}${rest ? `, ${plural(rest, 'hour')}` : ''}`;
-        if (rest > 0) return plural(rest, 'hour');
-        return 'less than an hour';
     }
 
     // "2 hours ago", "yesterday at 02:00", "on 3 Sep"
@@ -279,8 +267,18 @@
         const error = String(status.pool_last_error || '').trim();
         const found = [];
 
+        // "Protected" only for a copy at a friend's that is known to be there (the backend judges).
+        const friend = buddyPayload?.protection || { state: 'none', buddies: [] };
+        const who = (friend.buddies || []).join(', ') || 'your buddy';
+        const usb = buddyPayload?.usb_copy || { state: '' };
+        const friendIssue = {
+            password_missing: { state: 'bad', label: 'Not sent', value: `${who} has no copy: a backup password is missing`, title: 'Your buddy has no copy of your files', detail: 'Choose a backup password, then the first copy is sent.', action: 'Choose password' },
+            failed: { state: 'warn', label: 'Not sent', value: `The last copy to ${who} did not work`, title: `The last copy to ${who} did not work`, detail: 'Your files here are not affected.', action: 'Open backup' },
+            stale: { state: 'warn', label: 'Out of date', value: `${who} has had no new copy for a while`, title: `${who} has had no new copy for a while`, detail: 'Check that the other NAS is on.', action: 'Open backup' },
+        }[friend.state];
+
         let state = 'ok';
-        let label = 'Protected';
+        let label = 'On this NAS';
         let value;
         let sub;
         let action;
@@ -291,6 +289,29 @@
             value = lastRun ? `Last backup failed ${timeAgo(lastRun)}` : 'The last backup failed';
             sub = '';
             found.push({ level: 'bad', title: 'The last backup did not finish', detail: 'Your files are not protected until it runs again.', href: 'backup.html', action: 'Open backup' });
+        } else if (friendIssue) {
+            ({ state, label, value } = friendIssue);
+            sub = '';
+            found.push({ level: state === 'bad' ? 'bad' : 'warn', title: friendIssue.title, detail: friendIssue.detail, href: 'backup.html', action: friendIssue.action });
+        } else if (friend.state === 'ok') {
+            label = 'Protected';
+            value = `Copied to ${who} ${timeAgo(friend.last_sent_at)}`;
+            sub = nextRun ? `Next restore point ${whenNext(nextRun)}` : '';
+        } else if (usb.state === 'ok') {
+            label = 'Copied to USB disk';
+            value = `Copied to the USB disk ${timeAgo(usb.last_copy_at)}`;
+            sub = nextRun ? `Next restore point ${whenNext(nextRun)}` : '';
+        } else if (usb.state === 'old') {
+            state = 'warn';
+            label = 'USB copy is old';
+            value = `Last copy to the USB disk ${timeAgo(usb.last_copy_at)}`;
+            sub = '';
+            found.push({ level: 'warn', title: 'The copy on the USB disk is old', detail: 'Connect the disk to copy again.', href: 'backup.html', action: 'Open backup' });
+        } else if (friend.state === 'pending') {
+            state = 'neutral';
+            label = 'Waiting';
+            value = `The first copy to ${who} has not been sent yet`;
+            sub = '';
         } else if (!lastRun && !nextRun) {
             state = 'setup';
             label = 'Not set up';
@@ -466,9 +487,9 @@
             const severity = String(a.severity || '').toLowerCase();
             let href = safeRoute(a.route);
             let action = a.action_label || 'Open';
-            // Load alerts point at the dashboard itself: open the details instead.
+            // Load alerts point at the dashboard itself: show the graphs instead.
             if (href === 'index.html') {
-                href = '#live-resources';
+                href = 'monitoring.html';
                 action = 'Show details';
             }
             return {
@@ -559,52 +580,6 @@
 
     // ── Live resources ───────────────────────────────────────────────────────
 
-    function loadHistory() {
-        try {
-            const parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
-            const cutoff = Date.now() - 4 * 3600 * 1000;
-            history = Array.isArray(parsed) ? parsed.filter((s) => s && s.ts >= cutoff).slice(-HISTORY_MAX) : [];
-        } catch (_error) {
-            history = [];
-        }
-    }
-
-    function saveHistory() {
-        try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(-HISTORY_MAX))); } catch (_error) { /* quota */ }
-    }
-
-    function sparkPath(values, min, max) {
-        const pts = values.map((v, i) => [i, v]).filter(([, v]) => Number.isFinite(v));
-        if (pts.length < 2) return '';
-        const span = Math.max(max - min, 0.0001);
-        const xDiv = Math.max(values.length - 1, 1);
-        return pts.map(([i, v], n) => {
-            const x = (i / xDiv) * 100;
-            const y = 30 - Math.max(0, Math.min(1, (v - min) / span)) * 28 - 1;
-            return `${n ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`;
-        }).join(' ');
-    }
-
-    function renderSpark(key, values, { min, max, format }) {
-        const finite = values.filter(Number.isFinite);
-        const latest = finite.length ? finite[finite.length - 1] : null;
-        setText(`history-${key}-current`, latest === null ? 'n/a' : format(latest));
-        const lo = min ?? (finite.length ? Math.min(...finite) : 0);
-        const hi = max ?? (finite.length ? Math.max(...finite, lo + 1) : 1);
-        const path = $(`history-${key}-path`);
-        if (path) path.setAttribute('d', sparkPath(values, lo, hi));
-    }
-
-    function renderHistory() {
-        if (!$('live-resources')?.open) return;
-        const s = history.slice(-HISTORY_MAX);
-        renderSpark('cpu', s.map((x) => x.cpu), { min: 0, max: 100, format: (v) => `${v.toFixed(0)} %` });
-        renderSpark('mem', s.map((x) => x.mem), { min: 0, max: 100, format: (v) => `${v.toFixed(0)} %` });
-        const net = s.map((x) => x.net);
-        const netPeak = Math.max(0, ...net.filter(Number.isFinite));
-        renderSpark('net', net, { min: 0, max: Math.max(netPeak * 1.25, 100000), format: (v) => formatRate(v) });
-    }
-
     function rate(prev, next, seconds) {
         if (prev === null || next === null || seconds <= 0 || next < prev) return null;
         return (next - prev) / seconds;
@@ -613,7 +588,6 @@
     function renderLive(data) {
         const cpu = num(data?.cpu?.usage_percent) || 0;
         const mem = num(data?.memory?.percent) || 0;
-        const temp = num(data?.cpu?.temperature_c);
 
         setText('live-cpu', `${cpu.toFixed(0)} %`);
         setText('live-mem', `${mem.toFixed(0)} %`);
@@ -642,21 +616,7 @@
         }
         lastCounters = counters;
 
-        history.push({ ts: now, cpu, mem, net: netRate, temp });
-        if (history.length > HISTORY_MAX) history = history.slice(-HISTORY_MAX);
-        saveHistory();
-        renderHistory();
-
-        // Details
-        setText('hostname', data?.network?.hostname || '-');
         if (window.alvaosBrandName) window.alvaosBrandName(data?.network?.hostname);
-        setText('ip-address', data?.network?.ip_address || '-');
-        setText('uptime', formatUptime(data?.system?.uptime_hours));
-        setText('cpu-model', String(data?.cpu?.model || '-').replace(/\((R|TM)\)/gi, '').replace(/\s+/g, ' ').trim());
-        setText('cpu-cores', `${data?.cpu?.cores ?? '-'} / ${data?.cpu?.threads ?? '-'}`);
-        setText('mem-detail', formatGb(data?.memory?.total_gb));
-        setText('os-version', data?.system?.os || '-');
-        setText('alvaos-version', data?.version || '-');
         lastUpdated = Date.now();
         showUpdated();
     }
@@ -763,17 +723,11 @@
         if (!$('status-line')) return;
         if (!localStorage.getItem('alvaos_token')) return; // app.js redirects to login
 
-        loadHistory();
-        const live = $('live-resources');
-        live.addEventListener('toggle', renderHistory);
-        // Alerts about load link to "#live-resources": open the details there.
-        const openFromHash = () => {
-            if (window.location.hash === '#live-resources') {
-                live.open = true;
-                live.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
-        };
-        window.addEventListener('hashchange', openFromHash);
+        // Old links to the details that used to open here.
+        if (window.location.hash === '#live-resources') {
+            window.location.replace('monitoring.html');
+            return;
+        }
 
         // Until notifications.js reports, assume the cached answer.
         renderUpdates(localStorage.getItem('alvaos_update_available') === 'true',
@@ -787,7 +741,6 @@
         renderUpdates(localStorage.getItem('alvaos_update_available') === 'true',
             localStorage.getItem('alvaos_update_version') || '');
         await pollSlow();
-        openFromHash();
         scheduleSystem();
         scheduleSlow();
 

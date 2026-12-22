@@ -8,6 +8,90 @@ The automatic tests (`pytest`, the browser checks) cannot do some of this:
 they have no real disks, no Btrfs, no WireGuard and no router. Those steps
 are marked **(only on a real machine)**.
 
+## Before 1.0: on real hardware
+
+The list for the last round before 1.0, in the order to work through it. Tick
+a line when the thing described after the arrow happened; otherwise write down
+what happened instead. **[must]** lines block the release, because data or
+access could be lost or the NAS could not be used. All other lines are nice to
+have: if one fails, say so in the release notes. The numbered sections further
+down have the longer walk-throughs.
+
+Automated tests and virtual machines have covered much of this. None of the
+lines below counts as tried on real hardware until it is ticked.
+
+### 1. First: where data or access could be lost
+
+Before you start, keep a second copy of everything on the NAS that matters.
+
+- [ ] **[must]** Update the existing NAS to the new version (Updates, or the package from a USB stick) -> it comes back after a restart; sign-in, pools, folders, people, apps and the buddy are as before; `/var/log/alvaos/boot.log` shows no failure and `systemctl --failed` is empty.
+- [ ] **[must]** Mirrored system disks: shut down, unplug the second disk, start -> the NAS comes up (after about 30 seconds more), the web page and shares work, the dashboard says the pool is degraded. Shut down, plug the disk back in, start -> the warning goes away after the repair.
+- [ ] **[must]** The same with only the first disk unplugged (never start each disk alone one after the other without the repair in between: that can damage the mirror) -> the same result.
+- [ ] **[must]** After an update, restart and choose "Go back to before the last update" in the boot menu -> the version from before runs; files on the data pools are unchanged. Then update again.
+- [ ] **[must]** Buddy restore to a second, fresh NAS (a spare PC or a VM) with pools of the **same names**: recovery kit, backup password, folders, then "NAS settings and accounts". Keep the old NAS switched off meanwhile -> files open and are identical, people and folder rights are right, the old admin password works, a paired phone signs in.
+- [ ] **[must]** Import from a real camera card -> nothing is copied before the second click, the new photos land in the chosen folder by year and month, the card's content is unchanged, importing again finds nothing new.
+
+### 2. A new installation
+
+- [ ] **[must]** Install from the ISO on a PC with UEFI, onto two system disks -> no errors, the NAS starts from disk and the setup page opens at the address on the screen.
+- [ ] **[must]** First setup with real data disks -> only the disks you confirmed are erased; pool, name, folder and person are there.
+- [ ] Note how long the installation took, and whether the progress bar kept moving.
+- [ ] Install once on a BIOS (legacy) PC -> it starts.
+- [ ] The boot menu -> says "AlvaOS", waits 3 seconds, is readable on your screen.
+- [ ] Open `name.local:8080` from a computer and a phone -> the page opens.
+- [ ] Monitoring, after half an hour -> processor, memory, network, disks and temperature show plausible curves.
+- [ ] Let hard disks sleep (Settings), wait, open Storage -> the disks show as asleep and stay asleep (listen).
+- [ ] Settings dialogs with tabs or steps on a small laptop screen -> they keep their size while you move through them and everything is reachable.
+- [ ] Pull a data disk from a mirror -> "Missing disk" with "Replace" preselecting it.
+- [ ] A really failing disk, if you have one -> the health alert and the read/write error alert arrive.
+- [ ] Restart and Shut down from the account menu -> their own screen, then the page comes back.
+- [ ] Terminal as administrator, and one command proposed by the assistant (switch it on first) -> nothing runs before "Run"; the command shown is the one that runs.
+- [ ] Virtual machine, graphics card, UPS, Office: sections 8b, 12, 11b, 12zzi.
+
+### 3. The NAS that was updated
+
+- [ ] Updates › Settings -> Debian updates (all, not only security) are on unless you had saved another choice before; the NAS does not restart by itself.
+- [ ] A full "Back up now" to the buddy and to a USB disk -> both succeed; the dashboard says "Protected" only after the buddy copy.
+- [ ] A buddy that had no backup password -> the dashboard names it and asks; after choosing one the first copy goes out.
+- [ ] Users -> each card shows the space used against the limit; going over the limit stops the copy (section 5).
+- [ ] Sign in to the admin page and the Hub -> no passkey button anywhere (switched off in 1.0).
+- [ ] Sign in repeatedly on the Hub -> no sign-in loop. If one appears, note the message.
+- [ ] Add the Tailscale app and sign in, and a Cloudflare Tunnel with a real token -> the NAS or the app is reachable as described; the token is not shown again.
+
+### 4. Phone, at home and away
+
+- [ ] **[must]** Install the release APK, connect with the QR code from Users -> the Hub opens at home and, with Wi-Fi off, over mobile data. Settings does not say "not available in this build".
+- [ ] Switch between Wi-Fi and mobile data with the app open -> it carries on without a long wait and stays signed in.
+- [ ] Photo backup and video playback, also rotating full screen -> no crash.
+- [ ] Music or an audiobook with the screen off for an hour, at home and away -> it keeps playing, the next track starts, headset buttons work, pulling headphones pauses, battery saver does not stop it.
+- [ ] Leave the Wi-Fi while listening -> after a short gap it goes on at the same place.
+- [ ] Calendar widget -> shows the coming events, still shows them offline, "+" opens a new event.
+- [ ] Calendar in the Hub by touch -> hold to move or stretch an event, drag over several days; a shared calendar appears for the other person and over CalDAV.
+- [ ] The phone's Files app (section 12z).
+- [ ] An iPhone or iPad in the browser and with CalDAV/CardDAV -> Hub usable, calendar and contacts sync.
+
+### 5. Computer
+
+- [ ] Windows: install the desktop app (unsigned: "More info › Run anyway"), connect -> tray icon, the Hub window opens signed in, works from a phone hotspot.
+- [ ] Windows sync folder and network drive (sections 12yb, 12y) -> as written there. **Use a test folder:** this has never run on a real Windows.
+- [ ] Linux: the same with the `.deb` or Flatpak, a normal sync folder and one with "Only download what you open" (sections 12v, 12w, 12ya).
+- [ ] Update a computer that has the old app (0.8) -> sign-in and sync folders stay; no file is deleted on either side.
+- [ ] macOS, only if someone has one: it starts and connects. It has not been tried.
+
+### 6. A second NAS as buddy
+
+- [ ] **[must]** Pair two NAS in different networks, send -> the copy succeeds without any router setting; the next day it was sent by itself.
+- [ ] Pull the network in the middle of a send -> an error in plain words, and the next send succeeds.
+- [ ] Restore one older version of one file -> it is the older one.
+
+### 7. USB things
+
+- [ ] USB backup disk: set up, "Safely remove", plug in again -> it copies again and the copy can be restored from (section 6).
+- [ ] Pull an SD card during an import -> a plain message; what was imported stays.
+- [ ] USB drive with NTFS or exFAT -> offered for import. A system or pool disk is never offered.
+- [ ] Offline update from a USB stick -> installs; a package without a valid signature is refused.
+- [ ] A UPS on USB, if you have one (section 11b).
+
 ## 0. Get an installer
 
 - GitHub › Actions › **Build AlvaOS Installer** › the newest run for the
@@ -262,6 +346,15 @@ Needs the NAS with the internet and a phone on mobile data (Wi-Fi off).
 3. Switch to "Suggest changes, I confirm": "Make a shared folder Photos for
    anna" › a card with "Do it" appears; nothing happens before "Do it".
 4. Links in answers (like "Storage › Shared folders") open the right page.
+5. Edit › "Also run terminal commands": asks the password (a wrong one is
+   refused). Ask "Which folder in my pool is the biggest? Use a command": the
+   card shows the exact command and "Run" / "Don't run"; nothing happens
+   before "Run". After it, the output appears and the assistant sums it up.
+   Notifications has a line with who ran what. Ask it to delete a test file:
+   the card is red and says what is risky. Turn the assistant off and on:
+   commands are off again.
+6. Monitoring with a sleeping disk (Storage › disk sleep, wait): Temperature
+   shows "Asleep" and the disk does not spin up.
 
 ## 10b. Terminal (Settings › Command line)
 

@@ -104,7 +104,7 @@ class AlvaDocuments : DocumentsProvider() {
             server = s.pickServer()
             serverAt = System.currentTimeMillis()
         }
-        return HubClient(server, s.token)
+        return s.hub(server)
     }
 
     /** Hub errors as what a document provider may throw. */

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_calendar_name">Calendar</string>
+    <string name="widget_calendar_description">The next days of your NAS calendar.</string>
+</resources>

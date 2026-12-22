@@ -58,7 +58,8 @@ next is tracked in `ROADMAP.md` and `BACKLOG.md`.
   bar and in which order ("Customize" at its foot); the rest is under "More".
   Kept on the NAS (`/var/lib/alvaos/hub_prefs.json`, `/api/prefs`), so the phone
   has the same. Without a choice the Hub's own apps are in the bar and the
-  store apps under "More".
+  store apps under "More". The list of apps the server hands out is in the
+  same order, so the Android app's bottom bar follows it.
 
 - **Office (done, needs a real test):** "Office" on the Hub page installs the
   editor by itself when it is turned on: EuroOffice's Document Server (a
@@ -126,6 +127,37 @@ What it should become (backup from the phone, albums, favourites): `PHOTOS.md`.
 - Shows the person's own photos (their `Photos/` folder, wherever the admin
   put it) and every **photo library** they may read, together, newest first.
 - Uploads from the phone (with the native apps) go to their own photos.
+- "On this day" shows pictures taken on today's date in earlier years. By
+  touch, holding a picture starts choosing and dragging on chooses more.
+
+### Pictures are never sent in full size just to be looked at
+
+`hub_thumbs.py` makes a small JPEG (320 pixels) for lists and grids and a
+screen-size one (2000 pixels, `/api/preview`) for the viewer, turned the
+right way, kept in the Hub cache and sent with a long cache time (the file's
+date is part of the address). The original is fetched only when someone zooms
+in or downloads. When a folder or Photos is opened, the missing small
+pictures are made ahead in the background on low-priority threads; what is
+on somebody's screen always comes first. The page loads only the pictures
+near the screen, four at a time. Video stills need ffmpeg, HEIC needs
+pillow-heif or heif-convert.
+
+## Folders and calendars shared with people
+
+- **Folders:** "Share with people…" in the menu of a folder. The others find
+  it under "Shared with me", to look at or to change. Their file operations
+  run as the person who shared it, below that folder only, with never more
+  rights than that person has; new files count towards the owner's space
+  limit and deleted ones go to the owner's trash. Works in Files and WebDAV,
+  not over SMB. No new helper operation.
+- **Calendars:** in the menu of one of your own calendars, "Share with…",
+  "Can see" or "Can edit". Only that calendar's events (not the other
+  calendars, not tasks) are read and written, as the owner, in the owner's
+  file. Name and colour stay the owner's. The owner stops it in the same
+  dialog; the other person can "Remove from my list". Phones see it over
+  CalDAV with the same rights. Kept in `/var/lib/alvaos/calendar_shares.json`.
+- A later account with the name of a removed person does not inherit what was
+  shared with them.
 
 ### Calendar
 
@@ -135,6 +167,11 @@ What it should become (backup from the phone, albums, favourites): `PHOTOS.md`.
   their day, and in a tasks panel); events that repeat (every day, weekday,
   week, month, year, optionally until a day). Click or drag in the grid to
   make an event, drag to move it, pull the lower edge to make it longer.
+  Dragging over several days (the month, the all-day row, or across columns
+  in the week) makes one event over them; events of a day or longer are one
+  bar. By touch, a swipe scrolls; holding still picks an event up (near its
+  ends: stretches it) or starts drawing a new one; a tap opens or adds.
+  Moving or stretching a repeating event asks first.
   Keys as in Google: `t` today, `d` `w` `m` `a` views, `j` `k` forward and
   back, `c` new.
 - **Own calendars** in `.alvaos/calendar/calendar.json` in the personal
@@ -316,3 +353,11 @@ service account):
 Without the file every app is on for everyone (Chat stays off until the
 admin turns it on), personal data goes to the personal folder and the cache
 stays on the system disk.
+
+## The picture cache
+
+The small pictures are kept in the Hub cache with a limit: at most 4 GB and at most a twentieth of the room on that disk, the longest unused go first, and on a nearly full disk none are written. They are removed when a picture is deleted, moved or renamed in the Hub, or is found to be gone when its folder is opened.
+
+## Page files and the AlvaOS app
+
+Scripts and styles are addressed with the version of the whole Hub (`app.js?v=…`) and kept by the browser for good; the page and the service worker are always asked for again, so an updated NAS is picked up at the next visit. The app's calendar widget uses `window.HubApps.calendar.create(day)` and `openEvent(id, day)`. Inside the app the bar is changed with "⋯ > Customize the bar" in Files, or `window.Hub.tool('customize')`.

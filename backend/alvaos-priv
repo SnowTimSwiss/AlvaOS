@@ -5,6 +5,8 @@ alvaos-priv — the only program the AlvaOS backend may run as root.
     sudo -n /opt/alvaos/bin/alvaos-priv [--env KEY=VALUE]... -- /usr/bin/btrfs subvolume create ...
     sudo -n /opt/alvaos/bin/alvaos-priv write-sysfs PATH VALUE
     sudo -n /opt/alvaos/bin/alvaos-priv apply-update PACKAGE
+    sudo -n /opt/alvaos/bin/alvaos-priv system-restore NAME (a system restore point, from the next start)
+    sudo -n /opt/alvaos/bin/alvaos-priv system-restore-point (one "before update")
     sudo -n /opt/alvaos/bin/alvaos-priv read-file PATH      (file on a pool, to stdout)
     sudo -n /opt/alvaos/bin/alvaos-priv files-* ...         (AlvaOS Files changes, see files_ops.py)
     sudo -n /opt/alvaos/bin/alvaos-priv --as USER files-*|read-file|file-size ...
@@ -23,6 +25,7 @@ the alvaos user; otherwise the backend could rewrite its own policy.
 
 import json
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -45,6 +48,7 @@ MAX_STDIN = 1024 * 1024
 UPDATE_STAGING_DIR = '/var/cache/alvaos-updates'
 APPLY_UPDATE_SCRIPT = '/opt/alvaos/scripts/apply_update.sh'
 ALVAOS_PACKAGE_NAME = 'alvaos-system'
+BOOT_TOOL = '/usr/local/lib/alvaos-boot/alvaos-boot'
 BASE_ENV = {
     'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
     'LC_ALL': 'C',
@@ -128,7 +132,9 @@ def stage_files(plan, cleanup):
         if kind == 'compose':
             staged = _stage_copy(original, policy.COMPOSE_DIR, stage_root)
             with open(staged, 'rb') as f:
-                policy.check_compose(f.read())
+                # -f FILE -p PROJECT ACTION. Only the action counts: a service may be called "down".
+                teardown = plan.argv[arg_index + 3] in ('down', 'stop', 'ps')
+                policy.check_compose(f.read(), mounted=os.path.ismount, binds=not teardown)
             plan.argv[arg_index] = staged
             # The project keeps its directory (and so its name and network), but
             # not the .env file there: that is the backend's, unchecked, and can
@@ -333,6 +339,23 @@ def apply_update(argv):
     return subprocess.run(cmd, env=BASE_ENV, stdin=subprocess.DEVNULL).returncode
 
 
+def system_restore(name, argv):
+    """System restore points, done by alvaos-boot (scripts/boot): put one back,
+    or make one before an update."""
+    if name == 'system-restore':
+        if len(argv) != 1 or not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[A-Za-z0-9._-]{1,120}', argv[0]):
+            deny([name] + list(argv), 'usage: system-restore NAME (a system restore point)')
+        cmd = [BOOT_TOOL, 'restore', argv[0]]
+    else:
+        if argv:
+            deny([name] + list(argv), 'usage: system-restore-point')
+        cmd = [BOOT_TOOL, 'restore-point']
+    if not os.path.exists(BOOT_TOOL):
+        sys.stderr.write('Restoring the system is not available on this installation\n')
+        return 1
+    return subprocess.run(cmd, env=BASE_ENV, stdin=subprocess.DEVNULL).returncode
+
+
 def open_data_file(path, root=None):
     """Open a regular file on a pool for reading. The check is made on the
     open file, not the name, so swapping in a symlink meanwhile does not help."""
@@ -340,6 +363,9 @@ def open_data_file(path, root=None):
     if not isinstance(path, str) or not path.startswith('/') or '\x00' in path:
         raise policy.PolicyError('Invalid path')
     f = _open_within(path, root)
+    if os.readlink(f'/proc/self/fd/{f.fileno()}') != os.path.normpath(path):
+        f.close()
+        raise policy.PolicyError('Links to other folders are not followed')
     if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
         f.close()
         raise policy.PolicyError('Only files can be read')
@@ -387,6 +413,19 @@ def file_size(argv):
     return 0
 
 
+def _before_parsing():
+    """files-tags has opened the files and now reads content nobody checked: at low priority, with
+    limits, and never as root (for the admin, who may open every file, it becomes "nobody")."""
+    import resource
+    os.nice(10)
+    resource.setrlimit(resource.RLIMIT_CPU, (90, 90))
+    resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
+    if os.geteuid() == 0:
+        os.setgroups([])
+        os.setgid(65534)
+        os.setuid(65534)
+
+
 # AlvaOS Files: name -> (number of arguments, function); None means a name
 # and 1 to 101 folders (the current one and up to 100 restore points). files_ops checks
 # every folder on its open descriptor and never overwrites anything but Hub app data.
@@ -397,6 +436,7 @@ FILES_OPS = {
     'files-text-of': (1, lambda a: files_ops.text_of(a[0], sys.stdin.buffer)),
     'files-tree': (1, lambda a: files_ops.tree(a[0])),
     'files-media': (1, lambda a: files_ops.media(a[0])),
+    'files-tags': (1, lambda a: files_ops.media_tags(a[0], sys.stdin.buffer, opened=_before_parsing)),
     'files-unzip': (2, lambda a: files_ops.unzip(a[0], a[1])),
     'files-size': (2, lambda a: files_ops.folder_size(a[0], a[1])),
     'files-versions': (None, lambda a: {'versions': files_ops.versions(a[0], a[1:])}),
@@ -496,6 +536,8 @@ def main():
         return write_sysfs(args[1:])
     if args[:1] == ['apply-update']:
         return apply_update(args[1:])
+    if args[:1] in (['system-restore'], ['system-restore-point']):
+        return system_restore(args[0], args[1:])
     if args[:1] == ['read-file']:
         return read_file(args[1:])
     if args[:1] == ['file-size']:

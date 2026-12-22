@@ -365,6 +365,30 @@ function powerScreen(title, text, { spinning = false } = {}) {
     return overlay;
 }
 
+// "Restart" and "Shut down", from Settings and from the account menu: always
+// asked first, with Cancel in focus.
+async function alvaosPower(action) {
+    const restart = action === 'reboot';
+    const question = restart
+        ? 'Restart the NAS?\nShares and apps are away for a minute or two. This page reconnects by itself.'
+        : 'Shut down the NAS?\nShares, apps and backups stop until you turn it on again with its power button.';
+    if (!await window.showConfirm(question, { confirmLabel: restart ? 'Restart' : 'Shut down', focusCancel: true })) return;
+    const failed = restart ? 'The NAS did not restart.' : 'The NAS did not shut down.';
+    try {
+        const res = await window.fetch(`${API_BASE}/system/power`, {
+            method: 'POST',
+            headers: getHeaders(),
+            body: JSON.stringify({ action })
+        });
+        // On success the fetch wrapper shows the restarting or shutting-down screen.
+        if (!res.ok) showError((await res.json().catch(() => ({}))).error || failed);
+    } catch (_e) {
+        showError('The NAS did not answer. Try again in a moment.');
+    }
+}
+
+window.alvaosPower = alvaosPower;
+
 function notePowerAction(body) {
     let action = '';
     try { action = JSON.parse(body).action; } catch (_e) { return; }

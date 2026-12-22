@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AlvaOS - Monitoring</title>
+    <script src="theme.js"></script>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="notifications.css">
+    <style>
+        .mon-back { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; margin-bottom: 4px; font-size: 0.9rem; color: var(--text-secondary); text-decoration: none; }
+        .mon-back:hover { color: var(--text-primary); }
+        .mon-back svg { width: 16px; height: 16px; transform: rotate(180deg); }
+        .mon-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+        .mon-card { padding: 16px 18px; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); box-shadow: var(--card-shadow, none); min-width: 0; }
+        .mon-card.wide { grid-column: 1 / -1; }
+        .mon-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+        .mon-head h2 { margin: 0; font-size: 1rem; font-weight: 650; }
+        .mon-now { font-size: 1.35rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+        .mon-legend { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; font-size: 0.9rem; color: var(--text-secondary); }
+        .mon-legend span { display: inline-flex; align-items: center; gap: 6px; }
+        .mon-legend b { font-weight: 600; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+        .mon-key { width: 14px; height: 3px; border-radius: 2px; background: var(--series-1); }
+        .mon-key.second { background: var(--series-2); }
+        :root { --series-1: #4a8be6; --series-2: #c2752a; }
+        :root[data-theme="light"] { --series-1: #2563eb; --series-2: #c2650c; }
+        .mon-scale { display: flex; justify-content: space-between; gap: 8px; font-size: 0.85rem; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+        .mon-plot { position: relative; height: 110px; margin: 2px 0; border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); touch-action: pan-y; }
+        .mon-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+        .mon-plot path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke: var(--series-1); }
+        .mon-plot path.second { stroke: var(--series-2); }
+        .mon-cross { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border-hover, var(--border-default)); pointer-events: none; }
+        .mon-tip { position: absolute; top: 4px; padding: 6px 10px; background: var(--bg-raised); border: 1px solid var(--border-default); border-radius: 8px; box-shadow: var(--shadow-md); font-size: 0.85rem; white-space: nowrap; pointer-events: none; z-index: 2; }
+        .mon-tip div:first-child { color: var(--text-secondary); }
+        .mon-empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 0.9rem; color: var(--text-secondary); }
+        .mon-list { list-style: none; margin: 12px 0 0; padding: 0; }
+        .mon-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 7px 0; border-top: 1px solid var(--border-subtle); font-size: 0.95rem; }
+        .mon-list li span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+        .mon-list li a { font-weight: 600; }
+        .about-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 24px; margin: 0; }
+        .about-list > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+        .about-list dt { font-size: 0.9rem; color: var(--text-secondary); }
+        .about-list dd { margin: 0; font-size: 0.95rem; overflow-wrap: anywhere; }
+        @media (max-width: 900px) { .about-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (max-width: 760px) { .mon-grid { grid-template-columns: minmax(0, 1fr); } .mon-back { min-height: 44px; } }
+    </style>
+</head>
+
+<body>
+
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+
+    <!-- Sidebar: same on every page (generated, keep in sync) -->
+    <aside class="sidebar" id="sidebar">
+        <a class="brand" href="index.html" aria-label="Go to the dashboard">
+            <svg class="brand-mark" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false">
+                <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="brand-text">
+                <span class="brand-name" id="brand-name">AlvaOS</span>
+                <span class="brand-status" id="brand-status"><span class="status-dot online" aria-hidden="true"></span><span id="brand-status-text">Online</span></span>
+            </span>
+        </a>
+
+        <nav aria-label="Main">
+            <a href="index.html" class="nav-link active" aria-current="page"><i data-lucide="house" aria-hidden="true"></i> Dashboard</a>
+            <a href="storage.html" class="nav-link"><i data-lucide="hard-drive" aria-hidden="true"></i> Storage</a>
+            <a href="files.html" class="nav-link"><i data-lucide="layers" aria-hidden="true"></i> Hub</a>
+            <a href="apps.html" class="nav-link"><i data-lucide="blocks" aria-hidden="true"></i> Apps</a>
+            <a href="vms.html" class="nav-link"><i data-lucide="server" aria-hidden="true"></i> Virtual machines</a>
+            <a href="backup.html" class="nav-link"><i data-lucide="shield-check" aria-hidden="true"></i> Backup</a>
+            <a href="updates.html" class="nav-link"><i data-lucide="rotate-cw" aria-hidden="true"></i> Updates <span class="nav-badge" id="updates-nav-badge" style="display:none;">1</span></a>
+            <div class="nav-spacer"></div>
+            <a href="system.html" class="nav-link"><i data-lucide="settings" aria-hidden="true"></i> Settings</a>
+        </nav>
+    </aside>
+    <div class="nav-scrim" id="nav-scrim" hidden></div>
+
+    <!-- Main Content -->
+    <div class="main">
+        <header class="topbar">
+            <button type="button" class="nav-menu-btn" id="menu-btn" aria-controls="sidebar" aria-expanded="false" aria-label="Open menu">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            </button>
+            <div class="page-title">Monitoring</div>
+            <div class="topbar-actions" id="topbar-actions">
+                <div class="account">
+                    <button type="button" class="account-btn" id="account-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu" aria-label="Account">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662"/></svg>
+                    </button>
+                    <div class="account-menu" id="account-menu" role="menu" hidden>
+                        <div class="account-who">Signed in as <strong>Administrator</strong></div>
+                        <div class="account-theme" role="group" aria-label="Appearance">
+                            <span class="account-theme-label">Appearance</span>
+                            <div class="seg">
+                                <button type="button" role="menuitemradio" aria-checked="true" data-theme-choice="auto">Auto</button>
+                                <button type="button" role="menuitemradio" aria-checked="false" data-theme-choice="light">Light</button>
+                                <button type="button" role="menuitemradio" aria-checked="false" data-theme-choice="dark">Dark</button>
+                            </div>
+                        </div>
+                        <a role="menuitem" href="system.html#security">Password and security</a>
+                        <button type="button" role="menuitem" onclick="alvaosLogout()">Log out</button>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <main class="content-scroll" id="main-content" tabindex="-1">
+            <a class="mon-back" href="index.html"><i data-lucide="chevron-right" aria-hidden="true"></i>Dashboard</a>
+            <div class="page-head"><h1>Monitoring</h1><p>How busy your NAS has been in the last hours.</p></div>
+            <div id="mon-failure" hidden></div>
+            <div class="mon-grid" id="mon-grid">
+                <section class="mon-card" aria-labelledby="cpu-title">
+                    <div class="mon-head"><h2 id="cpu-title">Processor</h2><span class="mon-now" id="cpu-now-0">-</span></div>
+                    
+                    <div class="mon-scale"><span id="cpu-max"></span></div>
+                    <div class="mon-plot" id="cpu-plot" role="img" aria-label="Processor over time"></div>
+                    <div class="mon-scale"><span id="cpu-from"></span><span id="cpu-to"></span></div>
+                </section>
+                <section class="mon-card" aria-labelledby="mem-title">
+                    <div class="mon-head"><h2 id="mem-title">Memory</h2><span class="mon-now" id="mem-now-0">-</span></div>
+                    
+                    <div class="mon-scale"><span id="mem-max"></span></div>
+                    <div class="mon-plot" id="mem-plot" role="img" aria-label="Memory over time"></div>
+                    <div class="mon-scale"><span id="mem-from"></span><span id="mem-to"></span></div>
+                </section>
+                <section class="mon-card" aria-labelledby="net-title">
+                    <div class="mon-head"><h2 id="net-title">Network</h2></div>
+                    <div class="mon-legend"><span><i class="mon-key" aria-hidden="true"></i>Received <b id="net-now-0">-</b></span><span><i class="mon-key second" aria-hidden="true"></i>Sent <b id="net-now-1">-</b></span></div>
+                    <div class="mon-scale"><span id="net-max"></span></div>
+                    <div class="mon-plot" id="net-plot" role="img" aria-label="Network over time"></div>
+                    <div class="mon-scale"><span id="net-from"></span><span id="net-to"></span></div>
+                </section>
+                <section class="mon-card" aria-labelledby="disk-title">
+                    <div class="mon-head"><h2 id="disk-title">Disks</h2></div>
+                    <div class="mon-legend"><span><i class="mon-key" aria-hidden="true"></i>Read <b id="disk-now-0">-</b></span><span><i class="mon-key second" aria-hidden="true"></i>Written <b id="disk-now-1">-</b></span></div>
+                    <div class="mon-scale"><span id="disk-max"></span></div>
+                    <div class="mon-plot" id="disk-plot" role="img" aria-label="Disks over time"></div>
+                    <div class="mon-scale"><span id="disk-from"></span><span id="disk-to"></span></div>
+                </section>
+                <section class="mon-card" aria-labelledby="temp-title">
+                    <div class="mon-head"><h2 id="temp-title">Temperature</h2><span class="mon-now" id="temp-now-0">-</span></div>
+                    
+                    <div class="mon-scale"><span id="temp-max"></span></div>
+                    <div class="mon-plot" id="temp-plot" role="img" aria-label="Temperature over time"></div>
+                    <div class="mon-scale"><span id="temp-from"></span><span id="temp-to"></span></div>
+                    <ul class="mon-list" id="temp-list" hidden></ul>
+                </section>
+                <section class="mon-card" id="gpu-card" aria-labelledby="gpu-title" hidden>
+                    <div class="mon-head"><h2 id="gpu-title">Graphics</h2></div>
+                    <ul class="mon-list" id="gpu-list"></ul>
+                </section>
+                <section class="mon-card wide" aria-labelledby="about-title">
+                    <div class="mon-head"><h2 id="about-title">About this NAS</h2></div>
+                    <dl class="about-list">
+                        <div><dt>Name</dt><dd id="hostname">-</dd></div>
+                        <div><dt>Address</dt><dd id="ip-address">-</dd></div>
+                        <div><dt>AlvaOS version</dt><dd id="alvaos-version">-</dd></div>
+                        <div><dt>Running for</dt><dd id="uptime">-</dd></div>
+                        <div><dt>Processor</dt><dd id="cpu-model">-</dd></div>
+                        <div><dt>Cores / threads</dt><dd id="cpu-cores">-</dd></div>
+                        <div><dt>Memory</dt><dd id="mem-detail">-</dd></div>
+                        <div><dt>Operating system</dt><dd id="os-version">-</dd></div>
+                    </dl>
+                </section>
+            </div>
+        </main>
+    </div>
+
+    <!-- Page Loading Overlay -->
+    <div id="page-loading-overlay" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--scrim); z-index: 99999; align-items: center; justify-content: center; flex-direction: column;">
+        <svg style="width: 48px; height: 48px; animation: spin 1s linear infinite;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12a9 9 0 1 1-6.219-8.56" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent-primary);"/>
+        </svg>
+        <span style="color: var(--text-primary); margin-top: 16px; font-size: 0.95rem;">Loading...</span>
+    </div>
+
+    <!-- Scripts -->
+    <script src="lucide-icons.js"></script>
+    <script src="icons.js"></script>
+    <script src="notifications.js"></script>
+    <script src="feedback.js"></script>
+    <script src="app.js"></script>
+    <script src="nav.js"></script>
+    <script src="assistant.js"></script>
+    <script src="monitoring.js"></script>
+</body>
+
+</html>
+

@@ -1,5 +1,6 @@
 package org.alvaos.app
 
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -60,7 +61,9 @@ class ShareActivity : AppCompatActivity() {
         }
         val clip = intent.clipData
         if (found.isEmpty() && clip != null) for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { found += it }
-        return found.distinct().take(200)
+        // Only what another app hands out: a file:// address would be read with this app's own
+        // rights, its settings and sign-in included.
+        return found.filter { it.scheme == ContentResolver.SCHEME_CONTENT }.distinct().take(200)
     }
 
     private fun screen(title: String): LinearLayout {

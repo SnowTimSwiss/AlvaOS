@@ -90,6 +90,7 @@ def main():
         "common.py",           # build_privileged_cmd itself
         "power_ups_manager.py",  # sudo alvaos-priv write-sysfs
         "update_manager.py",   # sudo alvaos-priv apply-update
+        "backup_manager.py",  # sudo alvaos-priv system-restore
         "buddy_vault.py",      # sudo alvaos-priv vault-open / vault-close
         "files_manager.py",    # sudo alvaos-priv read-file
         "watchdog_manager.py",  # runs as root; sudo is a no-op there

@@ -812,16 +812,20 @@
         .smart-summary.warn::before { background: var(--accent-warning); }
         .smart-summary.bad::before { background: var(--accent-danger); }
         .smart-problem { margin: 0 0 8px; }
-        .smart-attrs { margin-top: 8px; }
         .smart-note { margin: 0; padding: 14px 16px; background: var(--bg-primary); border-radius: 6px; color: var(--text-secondary); }
         .smart-note.warn { border-left: 4px solid var(--accent-warning); }
         .smart-note strong { color: var(--text-primary); }
         .smart-note p { margin: 6px 0 0; }
-        .smart-attrs summary { font-weight: 600; color: var(--text-primary); padding: 4px 0; }
-        .smart-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 8px; }
-        .smart-table th, .smart-table td { padding: 8px 6px; border-bottom: 1px solid var(--bg-border); text-align: left; }
-        .smart-table th { color: var(--text-secondary); font-weight: 600; }
-        .smart-table .num { text-align: right; }
+        .smart-device { margin: 0 0 12px; font-size: 0.9rem; overflow-wrap: anywhere; }
+        .smart-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; margin: 0; }
+        .smart-facts > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 7px 0; border-top: 1px solid var(--border-subtle); }
+        .smart-facts dt { color: var(--text-secondary); font-size: 0.9rem; }
+        .smart-facts dd { margin: 0; color: var(--text-primary); font-weight: 600; text-align: right; }
+        textarea.smart-raw { white-space: pre; flex: 1 1 auto; min-height: 120px; }
+        .smart-dialog .modal-body { display: flex; flex-direction: column; }
+        .smart-dialog .modal-body > :not(textarea) { flex-shrink: 0; }
+        .smart-dialog .modal-actions { align-items: center; }
+        @media (max-width: 600px) { .smart-facts { grid-template-columns: 1fr; } }
     </style>
 </head>
 

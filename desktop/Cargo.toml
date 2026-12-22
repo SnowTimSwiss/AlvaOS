@@ -5,4 +5,11 @@ members = ["core", "app"]
 [workspace.package]
 version = "0.8.1"
 edition = "2021"
-license = "MIT"
+license = "GPL-3.0-only"
+
+# What is shipped: small and quick to start.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"

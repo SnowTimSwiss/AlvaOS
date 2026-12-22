@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch the system restore points for the boot menu
+
+[Path]
+PathChanged=/var/lib/alvaos/system-snapshots
+
+[Install]
+WantedBy=multi-user.target

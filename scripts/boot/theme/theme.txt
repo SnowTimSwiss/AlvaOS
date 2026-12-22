@@ -1,0 +1,32 @@
+# AlvaOS boot menu (colours from docs/DESIGN.md). Pictures: make_theme.py
+title-text: ""
+desktop-image: "background.png"
+desktop-color: "#0f1115"
+terminal-box: "terminal_*.png"
+
++ boot_menu {
+    left = 50%-320
+    top = 36%
+    width = 640
+    height = 44%
+    item_color = "#9aa1ad"
+    selected_item_color = "#e8eaee"
+    item_height = 34
+    item_padding = 12
+    item_spacing = 4
+    icon_width = 0
+    icon_height = 0
+    item_icon_space = 0
+    selected_item_pixmap_style = "select_*.png"
+    scrollbar = false
+}
+
++ label {
+    left = 50%-320
+    top = 86%
+    width = 640
+    align = "center"
+    color = "#848b97"
+    id = "__timeout__"
+    text = "Starting in %d seconds"
+}

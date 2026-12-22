@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AlvaOS as an .msi (WiX 3), for all users. The upgrade code is the one of every release so far:
+     the new one replaces the installed one. Build:
+       candle -arch x64 -ext WixUtilExtension -dVersion=1.0.0 -dExe=..\..\target\release\alvaos.exe installer.wxs
+       light -ext WixUtilExtension -cultures:en-us -ext WixUIExtension -o AlvaOS_1.0.0_x64_en-US.msi installer.wixobj -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Product Id="*" Name="AlvaOS" Manufacturer="AlvaOS" Language="1033" Version="$(var.Version)"
+           UpgradeCode="{1DD79670-7A75-521F-8596-2759E9B58ADD}">
+    <Package InstallerVersion="450" Compressed="yes" InstallScope="perMachine" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of AlvaOS is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="AlvaIcon" SourceFile="..\icons\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AlvaIcon" />
+    <util:CloseApplication Target="alvaos.exe" TerminateProcess="0" RebootPrompt="no" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="AlvaOS" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="DesktopFolder" />
+    </Directory>
+
+    <Feature Id="App" Level="1">
+      <Component Id="Program" Directory="INSTALLDIR" Guid="*" Win64="yes">
+        <File Id="alvaos.exe" Source="$(var.Exe)" Name="alvaos.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="Licences" Directory="INSTALLDIR" Guid="*" Win64="yes">
+        <File Id="LICENCES.txt" Source="LICENCES.txt" Name="LICENCES.txt" KeyPath="yes" />
+      </Component>
+      <Component Id="StartMenu" Directory="ProgramMenuFolder" Guid="{43414A67-BDDE-50F5-A0BD-35CB7AD482CD}">
+        <Shortcut Id="StartMenuShortcut" Name="AlvaOS" Target="[INSTALLDIR]alvaos.exe" WorkingDirectory="INSTALLDIR" Icon="AlvaIcon" />
+        <RegistryValue Root="HKCU" Key="Software\AlvaOS\AlvaOS" Name="startmenu" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="Desktop" Directory="DesktopFolder" Guid="{06A1EBAE-8850-52FD-82D1-A4AB9F572257}">
+        <Shortcut Id="DesktopShortcut" Name="AlvaOS" Target="[INSTALLDIR]alvaos.exe" WorkingDirectory="INSTALLDIR" Icon="AlvaIcon" />
+        <RegistryValue Root="HKCU" Key="Software\AlvaOS\AlvaOS" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Feature>
+  </Product>
+</Wix>

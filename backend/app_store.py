@@ -326,6 +326,11 @@ class AppStore:
         environment_schema = schema.get('environment') or []
         provided = {str(k): str(v) for k, v in (environment_vars or {}).items()}
 
+        for entry in environment_schema:
+            value = provided.get(str(entry.get('key', '')).strip(), '')
+            if value and entry.get('pattern') and not re.fullmatch(str(entry['pattern']), value):
+                return f"{entry.get('label') or entry.get('key')}: {entry.get('pattern_hint') or 'not in the right form.'}"
+
         missing = []
         for entry in environment_schema:
             key = str(entry.get('key', '')).strip()

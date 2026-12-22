@@ -148,6 +148,7 @@
         .install-folder label { display: block; font-size: 0.88rem; font-weight: 600; margin-bottom: 4px; color: var(--text-primary); }
         .install-folder select { width: 100%; padding: 8px 10px; }
         .install-hint { font-size: 0.86rem; color: var(--text-secondary); margin: 4px 0 0; line-height: 1.4; }
+        .install-notice { margin: 0; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: var(--radius-btn); font-size: 0.9rem; line-height: 1.45; }
         .install-port-fields, .install-env-fields { display: flex; flex-direction: column; gap: 10px; }
         .install-port, .install-env { display: grid; grid-template-columns: 1fr minmax(120px, 46%); align-items: center; gap: 10px; font-size: 0.88rem; }
         .install-port input, .install-env input { width: 100%; padding: 8px 10px; }
@@ -286,7 +287,7 @@
 
         /* ── Logs and terminal ── */
         .logs-modal { display: none; position: fixed; inset: 0; background: var(--scrim); backdrop-filter: blur(4px); z-index: 10001; align-items: center; justify-content: center; padding: 24px; }
-        .logs-modal-card { width: min(1100px, 96vw); max-height: 90vh; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); display: flex; flex-direction: column; overflow: hidden; }
+        .logs-modal-card { width: min(1100px, 96vw); height: min(90vh, 720px); max-height: 90vh; background: var(--bg-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); display: flex; flex-direction: column; overflow: hidden; }
         .logs-modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 16px; border-bottom: 1px solid var(--border-default); background: var(--bg-body); }
         .logs-meta { margin-top: 4px; font-size: 0.8rem; color: var(--text-secondary); font-family: var(--font-mono); }
         .logs-output { margin: 0; padding: 16px; overflow: auto; font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.45; white-space: pre-wrap; background: var(--console-bg); color: var(--console-fg); flex: 1; }
@@ -420,7 +421,6 @@
 
                     <div id="install-nopool" class="install-nopool" hidden>
                         <span>Apps need a pool to keep their files.</span>
-                        <a class="btn-primary" href="storage.html">Set up storage</a>
                     </div>
 
                     <details id="install-advanced" class="install-advanced" hidden>

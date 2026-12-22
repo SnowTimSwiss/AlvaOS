@@ -11,6 +11,7 @@ No database: people and shares come from the same files the rest of AlvaOS
 uses (users.json, shares.json). Sessions live in files_sessions.json.
 """
 
+import gzip
 import hashlib
 import io
 import json
@@ -35,6 +36,9 @@ import hub_caldav
 import hub_albums
 import link_client
 import hub_photos_sync
+import hub_proof
+import hub_thumbs
+import hub_media_library
 import hub_video
 import hub_chat
 import hub_contacts
@@ -42,8 +46,10 @@ import hub_data
 import hub_activity
 import hub_lists
 import hub_prefs
+import passkeys
 import hub_office
 import embed_proxy
+from auth_manager import describe_device, record_totp_failure, totp_locked_seconds
 from password_utils import verify_password
 
 PORT = 8090
@@ -260,11 +266,19 @@ def _save_grants(grants: list[dict[str, Any]]) -> None:
     os.replace(tmp, _grants_file())
 
 
+def _person_since(name: str) -> str:
+    record = _read_json(USERS_FILE).get(name)
+    return str(record.get('created_at') or '') if isinstance(record, dict) else ''
+
+
 def _granted(session: dict[str, Any], own: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for grant in _load_grants():
         if session['user'] not in grant['to'] or grant.get('owner') == session['user']:
             continue
+        since = grant.get('since')
+        if isinstance(since, dict) and since.get(session['user']) != _person_since(session['user']):
+            continue            # someone removed, and a new person with the old name
         owner = {'user': str(grant.get('owner')), 'role': 'admin' if grant.get('owner') == 'admin' else 'user'}
         source = shares_for(owner, grants=False).get(str(grant.get('share')))
         if not source:
@@ -300,7 +314,7 @@ def as_user(session: dict[str, Any], share: dict[str, Any] | None = None) -> str
 
 # Asked without any Hub app: who is signed in, which apps they see, their devices.
 HUB_PATHS = ('/api/me',)
-HUB_PREFIXES = ('/api/devices',)
+HUB_PREFIXES = ('/api/devices', '/api/passkey')
 
 
 def need_session(app_id: str = 'files'):
@@ -358,9 +372,13 @@ def check_login(username: str, password: str, code: str) -> tuple[tuple[str, str
         if secret:
             if not code:
                 return None, '', True
+            locked = totp_locked_seconds()       # counted for the account, not the address
+            if locked:
+                return None, f'Too many wrong codes. Try again in {locked}s.', True
             try:
                 import pyotp
                 if not pyotp.TOTP(secret).verify(code, valid_window=1):
+                    record_totp_failure()
                     return None, 'That code is not right.', True
             except ImportError:
                 return None, 'Two-step sign-in is not available.', True
@@ -379,16 +397,19 @@ def check_login(username: str, password: str, code: str) -> tuple[tuple[str, str
 
 @app.post('/api/login')
 def login():
-    if _limited(request.remote_addr or ''):
-        return jsonify({'error': 'Too many attempts. Wait a few minutes.'}), 429
     data = request.get_json(silent=True) or {}
-    who, error, needs_code = check_login(str(data.get('username') or '').strip().lower(),
-                                         str(data.get('password') or ''), str(data.get('code') or '').strip())
+    name = str(data.get('username') or '').strip().lower()
+    # Counted per address and name: signing in with your own account must not
+    # give fresh tries at someone else's password.
+    tries = f"{request.remote_addr or ''} {name}"
+    if _limited(tries):
+        return jsonify({'error': 'Too many attempts. Wait a few minutes.'}), 429
+    who, error, needs_code = check_login(name, str(data.get('password') or ''), str(data.get('code') or '').strip())
     if needs_code and not error:
         return jsonify({'needs_code': True}), 401
     if not who:
         return jsonify({'error': error, 'needs_code': needs_code}), 401
-    _attempts.pop(request.remote_addr or '', None)
+    _attempts.pop(tries, None)
     device = _device_from(data.get('device'))
     try:
         token = _new_session(*who, device=device)
@@ -403,6 +424,184 @@ def login():
     response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite='Strict',
                         secure=request.is_secure, path='/')
     return response
+
+
+# ── Passkeys (passkeys.py) ────────────────────────────────────────────────────
+# Signing in with a passkey that checked the person (fingerprint, face or PIN) counts as
+# password and code. Adding or removing one asks for the password (and code) again.
+
+PASSKEY_FAILED = 'That passkey did not work. Use your name and password instead.'
+
+
+def _passkey_tag(user: str, role: str) -> str | None:
+    """What a passkey of this account is marked with, or None when the account is gone."""
+    if role == 'admin':
+        return '' if _read_json(AUTH_FILE).get('password_hash') else None
+    entry = _read_json(USERS_FILE).get(user)
+    auth = entry.get('files_auth') if isinstance(entry, dict) else None
+    if not isinstance(auth, dict):
+        return None
+    return passkeys.password_tag(auth.get('password_hash'))
+
+
+def _account(session: dict[str, Any]) -> str:
+    return passkeys.ADMIN if session['role'] == 'admin' else f'user:{session["user"]}'
+
+
+def _account_of(record: dict[str, Any]) -> tuple[str, str] | None:
+    if record['account'] == passkeys.ADMIN:
+        return 'admin', 'admin'
+    kind, _, user = record['account'].partition(':')
+    return (user, 'user') if kind == 'user' and user else None
+
+
+def _passkey_context() -> dict[str, str] | None:
+    return passkeys.context(request, 'files')
+
+
+@app.get('/passkey-client.js')
+def passkey_client():
+    """The browser side, shared with the admin sign-in page."""
+    return _keep_if_current(send_from_directory(os.path.join(APP_ROOT, '..'), 'passkey-client.js'))
+
+
+@app.get('/api/passkey/status')
+def passkey_status():
+    return jsonify({'offer': passkeys.usable('hub', _passkey_context())})
+
+
+@app.post('/api/passkey/login/begin')
+def passkey_login_begin():
+    ctx = _passkey_context()
+    if request.headers.get('X-AlvaOS-Files') != '1' or not passkeys.usable('hub', ctx):
+        return jsonify({'error': 'Passkeys cannot be used here.'}), 404
+    assert ctx
+    return jsonify({'options': passkeys.login_begin('hub', ctx, request.remote_addr or '')})
+
+
+@app.post('/api/passkey/login/finish')
+def passkey_login_finish():
+    ctx = _passkey_context()
+    if request.headers.get('X-AlvaOS-Files') != '1' or not ctx:
+        return jsonify({'error': 'Passkeys cannot be used here.'}), 404
+    if _limited(request.remote_addr or ''):
+        return jsonify({'error': 'Too many attempts. Wait a few minutes.'}), 429
+    data = request.get_json(silent=True) or {}
+
+    def account_ok(record: dict[str, Any]) -> bool:
+        who = _account_of(record)
+        return who is not None and record.get('tag', '') == _passkey_tag(who[0], who[1])
+
+    try:
+        record = passkeys.login_finish('hub', ctx, data.get('credential'), account_ok)
+        who = _account_of(record)
+        assert who is not None
+        token = _new_session(*who)
+    except passkeys.PasskeyError as e:
+        print(f'Passkey sign-in refused: {e.reason}')
+        return jsonify({'error': PASSKEY_FAILED}), 401
+    except (OSError, ValueError) as err:
+        return jsonify({'error': f'The NAS could not save your sign-in ({err.__class__.__name__}).'}), 500
+    if not token:
+        return jsonify({'error': 'The NAS could not read the account list just now. Try again in a moment.'}), 503
+    _attempts.pop(request.remote_addr or '', None)
+    response = jsonify({'success': True, 'user': who[0]})
+    response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite='Strict',
+                        secure=True, path='/')
+    return response
+
+
+@app.get('/api/passkeys')
+def passkey_list():
+    session, refused = need_session()
+    if refused:
+        return refused
+    name = passkeys.rp_id()
+    import tls_manager
+    return jsonify({
+        'available': passkeys.available(),
+        'can_add': _passkey_context() is not None,
+        'address': f'https://{name}:{tls_manager.PORTS["files"]}/' if name else '',
+        'needs_code': session['role'] == 'admin' and bool(_read_json(AUTH_FILE).get('totp_secret')),
+        'passkeys': passkeys.listing(_account(session), _passkey_tag(session['user'], session['role']) or ''),
+    })
+
+
+def _confirm_self(session: dict[str, Any], data: dict[str, Any]):
+    """The password (and code) again, with the sign-in limits. None when right."""
+    name = 'admin' if session['role'] == 'admin' else session['user']
+    tries = f"{request.remote_addr or ''} {name}"
+    if _limited(tries):
+        return jsonify({'error': 'Too many attempts. Wait a few minutes.'}), 429
+    who, error, needs_code = check_login(name, str(data.get('password') or ''), str(data.get('code') or '').strip())
+    if not who:
+        if needs_code and not error:
+            error = 'Type the code from your authenticator app.'
+        elif not needs_code:
+            error = 'The password is not right.'
+        return jsonify({'error': error, 'needs_code': needs_code}), 403
+    _attempts.pop(tries, None)
+    return None
+
+
+@app.post('/api/passkeys/register/begin')
+def passkey_register_begin():
+    session, refused = need_session()
+    if refused:
+        return refused
+    ctx = _passkey_context()
+    if not ctx:
+        return jsonify({'error': 'Passkeys cannot be added here.'}), 400
+    refused = _confirm_self(session, request.get_json(silent=True) or {})
+    if refused:
+        return refused
+    try:
+        options = passkeys.register_begin(_account(session), session['user'], ctx, session['token_key'],
+                                          request.remote_addr or '')
+    except passkeys.PasskeyError:
+        return jsonify({'error': 'That is as many passkeys as one account can have. Remove one first.'}), 400
+    except OSError as e:
+        return jsonify({'error': f'It could not be saved: {e.strerror or e}'}), 500
+    return jsonify({'options': options})
+
+
+@app.post('/api/passkeys/register/finish')
+def passkey_register_finish():
+    session, refused = need_session()
+    if refused:
+        return refused
+    ctx = _passkey_context()
+    tag = _passkey_tag(session['user'], session['role'])
+    if not ctx or tag is None:
+        return jsonify({'error': 'Passkeys cannot be added here.'}), 400
+    data = request.get_json(silent=True) or {}
+    name = str(data.get('name') or '').strip() or describe_device(request.headers.get('User-Agent', ''))
+    try:
+        passkeys.register_finish(_account(session), ctx, session['token_key'], data.get('credential'), name, tag)
+    except passkeys.PasskeyError as e:
+        print(f'Passkey not added: {e.reason}')
+        if e.reason == 'already_registered':
+            return jsonify({'error': 'This passkey is already on the list.'}), 400
+        return jsonify({'error': 'The passkey could not be added. Try again.'}), 400
+    except OSError as e:
+        return jsonify({'error': f'It could not be saved: {e.strerror or e}'}), 500
+    return jsonify({'success': True})
+
+
+@app.post('/api/passkeys/<credential_id>/remove')
+def passkey_remove(credential_id):
+    session, refused = need_session()
+    if refused:
+        return refused
+    refused = _confirm_self(session, request.get_json(silent=True) or {})
+    if refused:
+        return refused
+    try:
+        if not passkeys.remove(_account(session), credential_id):
+            return jsonify({'error': 'This passkey is already gone.'}), 404
+    except OSError as e:
+        return jsonify({'error': f'It could not be saved: {e.strerror or e}'}), 500
+    return jsonify({'success': True})
 
 
 # ── Office: documents opened in the editor (hub_office.py) ─────────────────────────────────────
@@ -643,10 +842,14 @@ def me():
                     key=lambda s: s['name'].lower()) if files_on else []
     nas = socket.gethostname().split('.')[0]
     store = hub_apps.store_tiles(session['user'], session['role'], settings)
+    # In the order of the person's own app bar: the Android app takes its bottom bar from this list.
+    prefs = hub_prefs.get(session['user'])
+    bar = prefs['bar'] or []
+    apps = sorted(apps, key=lambda a: bar.index(a['id']) if a['id'] in bar else len(bar))
     return jsonify({'user': session['user'], 'role': session['role'], 'shares': shares,
                     'new_uploads': _new_uploads(session['user']),
                     'nas_name': nas, 'hub': {'name': hub_apps.NAME, 'apps': apps, 'store': store},
-                    'prefs': hub_prefs.get(session['user']),
+                    'prefs': prefs,
                     'lists': hub_lists.get(session['user'], {s['name'] for s in shares}) if files_on else None,
                     'office': _office_for(session, settings),
                     'features': hub_video.features()})
@@ -911,6 +1114,8 @@ def list_folder():
     entries, error = files_manager.list_entries(path, user=as_user(session))
     if entries is None:
         return jsonify({'error': error}), 404
+    hub_thumbs.keep_only(_thumb_dir(), path, [str(e.get('name')) for e in entries])
+    _make_ahead(path, entries, as_user(session))
     return jsonify({'share': share['name'], 'access': share['access'], 'path': rel, 'entries': entries})
 
 
@@ -1041,6 +1246,7 @@ def media():
     if result is None:
         return jsonify({'error': error or 'The photos could not be read.'}), 409
     found = result.get('results') or []
+    _make_ahead(path, found, as_user(session))
     # The date the photo was taken, where known; the rest is looked up in the background.
     user = as_user(session)
     todo = photo_dates.fill(found, path, _photo_dates)
@@ -1052,8 +1258,33 @@ def media():
                     'complete': bool(result.get('complete')), 'dates_pending': len(todo)})
 
 
+_background = None
+
+
 def _in_background(work) -> None:
-    _thumbnail_pool().submit(work)   # the same low-priority workers as thumbnails
+    """Slow reading of picture dates, on a low-priority worker of its own (not in the way of thumbnails)."""
+    global _background
+    if _background is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _background = ThreadPoolExecutor(max_workers=1, thread_name_prefix='dates', initializer=hub_thumbs._low_priority)
+    _background.submit(work)
+
+
+def _make_ahead(folder: str, items: list[dict[str, Any]], user: str | None) -> None:
+    """Grid thumbnails for the pictures of a folder that was just opened, before they are asked for."""
+    files = []
+    for item in items:
+        if item.get('type', 'file') == 'file' and int(item.get('size_bytes') or 0) <= hub_thumbs.THUMB_MAX_SOURCE_BYTES:
+            path = os.path.join(folder, str(item.get('folder') or ''), str(item.get('name') or ''))
+            files.append((os.path.normpath(path), str(item.get('modified_at') or '')))
+    if files:
+        hub_thumbs.make_ahead(files, user, _thumb_dir())
+
+
+def _forget_thumbs(folder: str, names: list[str]) -> None:
+    """These left their folder: their small pictures are removed."""
+    for name in names:
+        hub_thumbs.forget(_thumb_dir(), os.path.join(folder, name))
 
 
 def _read_head(path: str, user: str | None) -> bytes | None:
@@ -1258,32 +1489,10 @@ def version_restore():
 
 SEARCH_LIMIT = 200
 THUMB_DIR = os.path.join(STATE_DIR, 'thumbs')
-THUMB_SIZE = 320
-THUMB_MAX_SOURCE_BYTES = 60 * 1024 ** 2
-PREVIEW_MAX_SOURCE_BYTES = 120 * 1024 ** 2
+THUMB_SIZE = hub_thumbs.THUMB_SIDE
 # Pictures the browser shows itself, and what the Hub makes a still or a JPEG of.
 THUMB_TYPES = ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.avif') \
     + hub_video.PREVIEW_TYPES + hub_video.VIDEO_TYPES
-
-
-def _low_priority() -> None:
-    """Runs in each thumbnail worker: decoding photos must not slow down
-    people copying files (on Linux nice applies per thread)."""
-    try:
-        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
-    except (AttributeError, OSError):
-        pass
-
-
-_thumb_workers = None
-
-
-def _thumbnail_pool():
-    global _thumb_workers
-    if _thumb_workers is None:
-        from concurrent.futures import ThreadPoolExecutor
-        _thumb_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix='thumbs', initializer=_low_priority)
-    return _thumb_workers
 
 
 @app.get('/api/thumb')
@@ -1369,56 +1578,26 @@ def _read_part(path: str, user: str | None):
     return read
 
 
-def _make_preview(path: str, user: str | None, size: int, side: int) -> bytes | None:
-    """A JPEG of a picture (at most `side` pixels), or a still of a video."""
-    name = os.path.basename(path)
-    if hub_video.is_video(name):
-        return hub_video.video_still(name, size, _read_part(path, user), workdir=_thumb_dir())
-    stream, _ = files_manager.open_stream(path, user=user)
-    if stream is None:
-        return None
-    return hub_video.jpeg(b''.join(stream), name, side, 80 if side <= THUMB_SIZE else 86)
-
-
 def _thumb_response(path: str, user: str | None, stamp: str, large: bool = False):
-    side = hub_video.MAX_PREVIEW_SIDE if large else THUMB_SIZE
-    key = hashlib.sha256(f'{user}|{path}|{stamp}{"|large" if large else ""}'.encode()).hexdigest()
-    cached = os.path.join(_thumb_dir(), key[:2], key + '.jpg')
-    headers = {'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff'}
-    try:
-        with open(cached, 'rb') as f:
-            return Response(f.read(), mimetype='image/jpeg', headers=headers)
-    except OSError:
-        pass
-    size = files_manager.file_size(path, user=user)
-    video = hub_video.is_video(os.path.basename(path))
-    limit = PREVIEW_MAX_SOURCE_BYTES if large else THUMB_MAX_SOURCE_BYTES
-    if size is None or (size > limit and not video):
-        return jsonify({'error': 'No preview for this file.'}), 404
-    os.makedirs(_thumb_dir(), exist_ok=True)
-    thumb = _thumbnail_pool().submit(_make_preview, path, user, size, side).result(timeout=90)
+    thumb = hub_thumbs.get(path, user, stamp, large, _thumb_dir())
     if thumb is None:
         return jsonify({'error': 'No preview for this file.'}), 404
-    try:
-        os.makedirs(os.path.dirname(cached), exist_ok=True)
-        with open(cached + '.tmp', 'wb') as f:
-            f.write(thumb)
-        os.replace(cached + '.tmp', cached)
-    except OSError:
-        pass
-    return Response(thumb, mimetype='image/jpeg', headers=headers)
+    # With the file's date in the address, a changed file has a new address: keep it for good.
+    keep = 'private, max-age=2592000, immutable' if stamp else 'private, max-age=86400'
+    return Response(thumb, mimetype='image/jpeg', headers={'Cache-Control': keep, 'X-Content-Type-Options': 'nosniff'})
 
 
 @app.get('/api/preview')
 def preview():
-    """A JPEG of a picture a browser cannot show (HEIC from phones, TIFF), for the viewer."""
+    """A screen-size JPEG of a picture for the viewer (also of those a browser cannot show,
+    like HEIC). The original is for zooming and downloading."""
     session, refused = need_session()
     if refused:
         return refused
     _, path, rel, bad = target(session, request.args)
     if bad:
         return bad
-    if not rel or not rel.lower().endswith(hub_video.PREVIEW_TYPES):
+    if not rel or not rel.lower().endswith(hub_thumbs.PICTURE_TYPES):
         return jsonify({'error': 'No preview for this file.'}), 404
     return _thumb_response(path, as_user(session), str(request.args.get('v') or ''), large=True)
 
@@ -1681,8 +1860,10 @@ def rename():
     if bad:
         return bad
     old, new = str(data.get('old') or ''), str(data.get('new') or '')
-    return _helper_answer(*_noted(files_manager.run_helper(['files-rename', path, old, new], user=as_user(session)),
-                                  session, 'rename', path, [old], new=[new]))
+    result, error = files_manager.run_helper(['files-rename', path, old, new], user=as_user(session))
+    if result is not None:
+        _forget_thumbs(path, [old])
+    return _helper_answer(*_noted((result, error), session, 'rename', path, [old], new=[new]))
 
 
 RENAME_MANY_MAX = 1000
@@ -1755,6 +1936,7 @@ def rename_many():
             renamed.append(new)
             renamed_from.append(old)
     if renamed:
+        _forget_thumbs(path, renamed_from)
         _note(session, 'rename', path, renamed_from, new=renamed)
     if not renamed:
         return jsonify({'error': '; '.join(failed) or 'Nothing was renamed.', 'failed': failed}), 409
@@ -1798,6 +1980,8 @@ def _move_or_copy(operation: str):
             failed.append(f'{name}: {problem}')
     if not moved:
         return jsonify({'error': '; '.join(failed) or 'Nothing was done.'}), 409
+    if operation == 'files-move':
+        _forget_thumbs(path, moved)
     _note(session, 'copy' if operation == 'files-copy' else 'move', path, moved, to=dest)
     return jsonify({'success': True, 'moved': moved, 'failed': failed})
 
@@ -1830,6 +2014,7 @@ def delete():
             failed.append(f'{name}: {problem}')
     if not moved:
         return jsonify({'error': '; '.join(failed) or 'Nothing was deleted.'}), 409
+    _forget_thumbs(path, moved)
     _note(session, 'delete', path, moved)
     return jsonify({'success': True, 'moved': moved, 'failed': failed, 'trashed': trashed})
 
@@ -1905,6 +2090,7 @@ def grants_save():
         if to:
             grant = {'id': old['id'] if old else secrets.token_hex(6), 'owner': session['user'],
                      'share': share['name'], 'path': rel, 'to': sorted(set(to)), 'access': access,
+                     'since': {name: _person_since(name) for name in set(to)},
                      'created_at': old['created_at'] if old else _now().isoformat()}
             grants.append(grant)
         _save_grants(grants)
@@ -2491,27 +2677,87 @@ def share_page(token):
 # ── Other Hub apps (their own modules) ───────────────────────────────────────
 
 hub_data.setup(need_session=need_session, shares_for=shares_for, as_user=as_user, read_json=_read_json,
-               shares_file=lambda: SHARES_FILE)
+               shares_file=lambda: SHARES_FILE, state_dir=lambda: STATE_DIR, users_file=lambda: USERS_FILE)
 app.register_blueprint(hub_calendar.bp)
+app.register_blueprint(hub_proof.bp)
 app.register_blueprint(hub_chat.bp)
 app.register_blueprint(hub_contacts.bp)
 app.register_blueprint(hub_caldav.bp)
 app.register_blueprint(hub_photos_sync.bp)
 app.register_blueprint(hub_albums.bp)
+hub_media_library.setup(need_session=need_session, shares_for=shares_for, as_user=as_user, state_dir=lambda: STATE_DIR,
+                        cache_dir=lambda: os.path.dirname(_thumb_dir()))
+app.register_blueprint(hub_media_library.bp)
 
 
 # ── The app itself ───────────────────────────────────────────────────────────
 
+# Scripts and styles of the page carry the version of the whole app in their address, so a browser
+# may keep them for good: an updated NAS sends a page with new addresses. The page itself and the
+# service worker are always asked for again.
+_REFERENCE = re.compile(r'\b((?:src|href)="/?[\w.-]+\.(?:js|css))"')
+_app_versions: dict[tuple, str] = {}
+
+
+def _app_version() -> str:
+    """Changes when any script or style of the Hub does."""
+    files = sorted(e.path for e in os.scandir(APP_ROOT) if e.name.endswith(('.js', '.css')))
+    files.append(os.path.join(APP_ROOT, '..', 'passkey-client.js'))
+    stamp = []
+    for path in files:
+        try:
+            info = os.stat(path)
+        except OSError:
+            continue
+        stamp.append((path, info.st_mtime_ns, info.st_size))
+    key = tuple(stamp)
+    if key not in _app_versions:
+        digest = hashlib.sha256()
+        for path, _, _ in stamp:
+            with open(path, 'rb') as f:
+                digest.update(os.path.basename(path).encode() + b'\0' + f.read() + b'\0')
+        _app_versions.clear()
+        _app_versions[key] = digest.hexdigest()[:12]
+    return _app_versions[key]
+
+
+def _written(text: str, mimetype: str) -> Response:
+    response = Response(text, mimetype=mimetype, headers={'Cache-Control': 'no-cache'})
+    response.set_etag(hashlib.sha256(text.encode()).hexdigest()[:24])
+    response.make_conditional(request)
+    return response
+
+
+def _keep_if_current(response: Response) -> Response:
+    """For good only under the address of the version that is really sent (not during an update)."""
+    if response.status_code in (200, 304) and request.args.get('v') == _app_version():
+        response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+    return response
+
+
 @app.get('/')
 def index():
-    return send_from_directory(APP_ROOT, 'index.html')
+    with open(os.path.join(APP_ROOT, 'index.html'), encoding='utf-8') as f:
+        page = f.read()
+    version = _app_version()
+    return _written(_REFERENCE.sub(lambda m: f'{m.group(1)}?v={version}"', page), 'text/html')
+
+
+@app.get('/sw.js')
+def service_worker():
+    with open(os.path.join(APP_ROOT, 'sw.js'), encoding='utf-8') as f:
+        script = f.read()
+    return _written(script.replace("const VERSION = '';", f"const VERSION = '{_app_version()}';"), 'text/javascript')
 
 
 @app.get('/<path:name>')
 def asset(name):
     if name.startswith('api/'):
         return jsonify({'error': 'Not found'}), 404
-    return send_from_directory(APP_ROOT, name)
+    if name == 'index.html':
+        return index()
+    response = send_from_directory(APP_ROOT, name)
+    return _keep_if_current(response) if name.endswith(('.js', '.css')) else response
 
 
 @app.before_request
@@ -2530,7 +2776,7 @@ def send_to_https():
         return None
     import tls_manager
     from flask import redirect
-    target = tls_manager.redirect_to_https(request, tls_manager.PORTS['files'], keep=('/alvaos-ca.crt',))
+    target = tls_manager.redirect_to_https(request, tls_manager.PORTS['files'], keep=('/alvaos-ca.crt', '/api/nas-proof'))
     return redirect(target, code=308) if target else None
 
 
@@ -2552,6 +2798,48 @@ def _embed_origins() -> str:
         except Exception:  # noqa: BLE001 - the page works without them
             _embed_ports_seen.update(at=now, ports=[])
     return ' '.join(f'http://{host}:{port}' for port in _embed_ports_seen['ports'])
+
+
+COMPRESSIBLE = ('text/html', 'text/css', 'text/plain', 'text/javascript', 'application/javascript',
+                'application/json', 'application/manifest+json', 'image/svg+xml')
+_compressed: dict[tuple[str, str], bytes] = {}       # the app's own files, compressed once per version
+
+
+@app.after_request
+def compress(response):
+    """The page, its scripts and long lists travel compressed (a fifth of the size on a phone).
+    Never a download or anything with a Range."""
+    if response.status_code != 200 or response.mimetype not in COMPRESSIBLE or 'Content-Encoding' in response.headers \
+            or 'gzip' not in request.accept_encodings or 'Range' in request.headers \
+            or request.path.startswith(('/api/get/', '/api/public/')):
+        return response
+    static = not request.path.startswith('/api/')
+    if not static and response.is_streamed:
+        return response
+    etag = response.get_etag()[0] or ''
+    key = (request.path, etag)
+    packed = _compressed.get(key) if static and etag else None
+    if packed is None:
+        response.direct_passthrough = False
+        data = response.get_data()
+        if len(data) < 1400:
+            return response
+        packed = gzip.compress(data, 6 if not static else 9, mtime=0)
+        if static and etag:
+            if len(_compressed) > 64:
+                _compressed.clear()
+            _compressed[key] = packed
+    else:
+        response.close()              # the file that was opened for it is not needed
+        response.direct_passthrough = False
+    response.set_data(packed)
+    response.headers['Content-Encoding'] = 'gzip'
+    response.headers['Content-Length'] = str(len(packed))
+    response.headers.pop('Accept-Ranges', None)
+    response.vary.add('Accept-Encoding')
+    if etag:
+        response.set_etag(etag, weak=True)
+    return response
 
 
 @app.after_request
@@ -2602,7 +2890,7 @@ def main() -> None:
     files_dav.serve_in_background()
     tls_manager.serve_in_background(app, tls_manager.PORTS['files'], 'AlvaOS Files')
     tls_manager.serve_in_background(files_dav.app, tls_manager.PORTS['dav'], 'AlvaOS Files WebDAV')
-    waitress.serve(app, host='0.0.0.0', port=PORT, threads=8, ident='AlvaOS Files',
+    waitress.serve(app, host='0.0.0.0', port=PORT, threads=24, ident='AlvaOS Files',
                    max_request_body_size=PIECE_LIMIT_BYTES + 1024 * 1024)
 
 

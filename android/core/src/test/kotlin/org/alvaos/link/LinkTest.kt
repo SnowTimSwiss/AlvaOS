@@ -129,6 +129,13 @@ class LinkTest {
             assertTrue(answer.contains("from the hub") && answer.contains("/api/me"), answer)
             assertTrue(Regex("\"you\":\"127\\.95\\.\\d+\\.\\d+\"").containsMatchIn(answer), answer)  // seen from this phone's own address
             assertTrue(phone.ping(nasId, hints) >= 0)
+            // Checking a kept connection keeps a live one, and gives up quickly on a NAS that is gone.
+            phone.check(nasId)
+            assertTrue(phone.ping(nasId, hints) >= 0)
+            daemon!!.destroyForcibly().waitFor()
+            val started = System.currentTimeMillis()
+            phone.check(nasId, 1_500)
+            assertTrue(System.currentTimeMillis() - started < 10_000)
             proxy.stop()
         } finally {
             scope.cancel()

@@ -101,6 +101,13 @@
             { id: newId(), title: 'Back up the photos', notes: '', date: day(addDays(today, -1)), time: '', done: true },
         );
     }
+    const samsCalendar = {
+        id: 'from:sam:main', name: 'from sam', own: false, writable: false, from: 'sam',
+        calendars: [{ id: 'main', name: 'Sam', color: COLORS[6] }], tasks: [],
+        events: [[2, 'Football training'], [6, 'Dentist']].map(([n, title]) => ({ id: newId(), calendar: 'main', title, start: at(addDays(today, n), 17), end: at(addDays(today, n), 18), all_day: false, color: '', location: '', notes: '', repeat: '', until: '' })),
+    };
+    let leftShared = false;
+    const calendarShares = {};
     // ── Contacts ────────────────────────────────────────────────────────────
     const contacts = [
         { id: newId(), first: 'Anna', last: 'Meier', org: '', title: '', nickname: '', phones: [{ type: 'mobile', value: '+41 79 123 45 67' }], emails: [{ type: 'home', value: 'anna@example.org' }], addresses: [], birthday: `1990-${pad(((today.getMonth() + 1) % 12) + 1)}-12`, url: '', notes: '', favourite: true },
@@ -231,11 +238,17 @@
             return json({ success: true, album });
         }
         if (path === 'calendar' && method === 'GET') {
-            const places = [calendarPlace];
+            const places = [calendarPlace, ...(leftShared ? [] : [samsCalendar])];
             const b = birthdays();
             if (b) places.push(b);
             return json({ places, has_own: true, problems: [], colors: COLORS, today: day(today) });
         }
+        if (path === 'calendar/sharing') {
+            const id = method === 'POST' ? body.calendar : url.searchParams.get('calendar');
+            if (method === 'POST') calendarShares[id] = body.to || {};
+            return json({ success: true, people: ['sam', 'anna'], to: calendarShares[id] || {} });
+        }
+        if (path === 'calendar/leave') { leftShared = true; return json({ success: true }); }
         if (path === 'calendar/item') {
             const { kind, item } = body || {};
             const list = kind === 'event' ? calendarPlace.events : kind === 'task' ? calendarPlace.tasks : calendarPlace.calendars;

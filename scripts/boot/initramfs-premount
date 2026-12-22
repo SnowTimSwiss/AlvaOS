@@ -1,0 +1,72 @@
+#!/bin/sh
+# AlvaOS, before the system filesystem is mounted:
+#  - a mirrored system disk may be missing: wait for it, and only when it
+#    really does not show up, start without it (never a permanent option);
+#  - "Go back to before the last update" in the boot menu (alvaos.restore=).
+PREREQ="btrfs"
+
+prereqs() { echo "$PREREQ"; }
+case "${1:-}" in prereqs) prereqs; exit 0 ;; esac
+
+. /scripts/functions
+
+restore=""
+wait_seconds=30
+for x in $(cat /proc/cmdline); do
+    case "$x" in
+        alvaos.restore=*) restore=${x#alvaos.restore=} ;;
+        alvaos.degradedwait=*) wait_seconds=${x#alvaos.degradedwait=} ;;
+    esac
+done
+
+dev=$(resolve_device "$ROOT") || exit 0
+[ "$(get_fstype "$dev")" = btrfs ] || exit 0
+
+mount_opts=""
+btrfs device scan >/dev/null 2>&1
+if ! btrfs device ready "$dev" >/dev/null 2>&1; then
+    log_warning_msg "AlvaOS: a system disk is missing, waiting up to ${wait_seconds} seconds for it"
+    n=0
+    while [ "$n" -lt "$wait_seconds" ]; do
+        sleep 1
+        n=$((n + 1))
+        btrfs device scan >/dev/null 2>&1
+        btrfs device ready "$dev" >/dev/null 2>&1 && break
+    done
+    if ! btrfs device ready "$dev" >/dev/null 2>&1; then
+        log_warning_msg "AlvaOS: starting without the missing disk. Replace it soon."
+        mount_opts=degraded
+        if [ -n "${ROOTFLAGS:-}" ]; then flags="$ROOTFLAGS,degraded"; else flags="-o degraded"; fi
+        echo "ROOTFLAGS=\"$flags\"" >> /conf/param.conf
+        # systemd would wait forever for the incomplete filesystem (fstab's
+        # second mount of it), so tell udev it is as complete as it gets.
+        uuid=$(blkid -s UUID -o value "$dev")
+        mkdir -p /run/alvaos /run/udev/rules.d
+        : > /run/alvaos/degraded
+        echo "SUBSYSTEM==\"block\", ENV{ID_FS_UUID}==\"$uuid\", ENV{ID_BTRFS_READY}=\"1\", ENV{SYSTEMD_READY}=\"1\"" \
+            > /run/udev/rules.d/65-alvaos-degraded.rules
+    fi
+fi
+
+[ -n "$restore" ] || exit 0
+
+. /scripts/alvaos-restore.sh
+mkdir -p /alvaos-top
+if ! mount -t btrfs -o "subvolid=5${mount_opts:+,$mount_opts}" "$dev" /alvaos-top; then
+    log_warning_msg "AlvaOS restore: the system disk could not be opened, starting normally"
+    exit 0
+fi
+reboot_needed=""
+if alvaos_restore /alvaos-top "$restore" /sbin/alvaos-mv; then
+    log_warning_msg "AlvaOS: went back to the restore point $restore"
+    # Booted with a kernel the restored system does not have: start again with its own.
+    [ -d "/alvaos-top/@/usr/lib/modules/$(uname -r)" ] || reboot_needed=1
+else
+    log_warning_msg "AlvaOS: going back did not work, starting the system as it is"
+fi
+umount /alvaos-top
+if [ -n "$reboot_needed" ]; then
+    sync
+    reboot -f
+fi
+exit 0

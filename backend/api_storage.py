@@ -74,9 +74,10 @@ def get_disks():
         return jsonify({'error': str(e)}), 500
     records = health_checks.smart_records()
     for disk in disks:
-        disk.update(_smart_summary(disk['name']))
         serial = str(disk.get('serial') or '')
-        record = records.get(serial if serial and serial != 'N/A' else disk['name'])
+        key = serial if serial and serial != 'N/A' else disk['name']
+        record = records.get(key)
+        disk.update(_smart_summary(disk['name'], key, record))
         if isinstance(record, dict):
             reading = record.get('reading') or {}
             disk['self_test'] = {
@@ -89,12 +90,24 @@ def get_disks():
     return jsonify({'disks': disks})
 
 
-def _smart_summary(name):
-    """healthy / failed / unknown, plus temperature and power-on hours when reported."""
-    summary: dict[str, Any] = {'smart_status': 'unknown', 'temp': None, 'power_on_hours': None}
+# What each disk said last, by serial number: shown while it sleeps.
+_LAST_SMART: dict[str, dict[str, Any]] = {}
+
+
+def _smart_summary(name, key=None, record=None):
+    """healthy / failed / unknown, plus temperature and power-on hours when
+    reported. A sleeping disk is not woken for this: it says "asleep" and keeps
+    the values it gave last (or the nightly check's verdict)."""
+    summary: dict[str, Any] = {'smart_status': 'unknown', 'temp': None, 'power_on_hours': None, 'asleep': False}
     try:
-        data, _, _ = _collect_smart_report(name, detailed=False, timeout=5)
+        data, _, _ = _collect_smart_report(name, detailed=False, timeout=5, wake=False)
     except Exception:  # noqa: BLE001 - a failed SMART probe leaves the summary at its default
+        return summary
+    if isinstance(data, dict) and str(data.get('power_mode') or '').upper() in ('STANDBY', 'SLEEP'):
+        health = ((record or {}).get('reading') or {}).get('health')
+        summary['smart_status'] = {'passed': 'healthy', 'failed': 'failed'}.get(str(health), 'unknown')
+        summary.update(_LAST_SMART.get(key or name, {}))
+        summary['asleep'] = True
         return summary
     if not isinstance(data, dict) or data.get('smart_support', {}).get('available', True) is False:
         return summary
@@ -114,6 +127,7 @@ def _smart_summary(name):
             summary['temp'] = raw & 0xFF
         elif attr.get('id') == 9 and summary['power_on_hours'] is None and isinstance(raw, int):
             summary['power_on_hours'] = raw & 0xFFFFFFFF
+    _LAST_SMART[key or name] = {k: summary[k] for k in ('smart_status', 'temp', 'power_on_hours')}
     return summary
 
 @bp.route('/api/v1/storage/disks/<disk_name>/smart', methods=['GET'])

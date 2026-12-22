@@ -49,6 +49,8 @@
         const dlg = openDialog({
             title: 'Open this NAS without a warning',
             focus: false,
+            // Each device has its own steps.
+            steps: Object.values(STEPS).map(([, how]) => ({ $ }) => { $('#tls-how').textContent = how; }),
             actions: `<button type="button" class="btn-secondary" data-close>Close</button>
                 <a class="btn-primary tls-download" href="${API_BASE}/system/tls/ca.crt" download>Download certificate</a>`,
             body: `

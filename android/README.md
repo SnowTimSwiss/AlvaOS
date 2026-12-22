@@ -5,19 +5,24 @@ The app of an AlvaOS NAS, Android 11 or newer:
 - **Connect** with the QR code of the Hub (Devices › Connect a
   phone): `alvaos://pair?c=<code>&a=<address>…`, scanned in the app
   (Google's scanner) or with the phone's camera. Or the code typed, or name
-  and password. The app gets a session of its own, listed in the Hub, and
-  tries the addresses at home first; away it goes through **AlvaOS Link**
-  (the QR code carries the NAS's Link address `l=`), with no router setting.
+  and password. The app gets a session of its own, listed in the Hub. At home
+  it uses the NAS's own address; away it goes through **AlvaOS Link** (the QR
+  code carries the NAS's Link address `l=`), with no router setting.
 - **Hub** tab: the Hub in a web view with that session: every app the
   person has, as on a computer.
 - **Backup** tab: the phone's photos and videos, album by album, deleting in
   sync both ways (`docs/PHOTOS.md`).
-- **Settings** tab: the account, backup options, sign out.
+- **Settings** tab: a short first page; Photo backup, Connection, Devices,
+  Trash, Shared links each have a screen of their own, and back goes one
+  screen back.
+- **Calendar widget** for the home screen: the next two weeks, a tap opens the
+  calendar, **+** adds an event.
 
 - `core/`: the sync, plain Kotlin without Android: the Hub client
   (`Hub.kt`: sign in, resumable uploads) and the engine (`Sync.kt`: what to
   upload, deletions both ways, free up space), and the QR code's link
-  (`PairLink`). Tested on any computer: `./gradlew :core:test`.
+  (`PairLink`), the choice of the way to the NAS (`Connect.kt`) and the
+  widget's agenda (`Agenda.kt`). Tested on any computer: `./gradlew :core:test`.
 - `app/`: the Android app around it: the screens (`MainActivity.kt`, built
   in code from `Ui.kt`), the Hub in a web view (`HubPage.kt`), the phone's
   albums through MediaStore (`Gallery.kt`), the backup in the background

@@ -194,6 +194,31 @@
         $('signin').hidden = false;
         if (message) $('signin-error').textContent = message;
         $('in-user').focus();
+        offerPasskey();
+    }
+
+    // A passkey on the sign-in screen, only where one can work (passkey-client.js).
+    let stopOffer = null;
+    let offering = false;
+    async function offerPasskey() {
+        if (!window.AlvaPasskeys || stopOffer || offering || window.ALVA_DEMO) return;
+        offering = true;
+        const stop = await window.AlvaPasskeys.setupSignIn({
+            statusUrl: '/api/passkey/status',
+            beginUrl: '/api/passkey/login/begin',
+            finishUrl: '/api/passkey/login/finish',
+            headers: { 'X-AlvaOS-Files': '1' },
+            button: $('passkey-btn'),
+            onSuccess: () => { stopPasskeyOffer(); $('signin-error').textContent = ''; start(true); },
+            onError: (message) => { $('signin-error').textContent = message; },
+        });
+        offering = false;
+        if ($('signin').hidden) stop();
+        else stopOffer = stop;
+    }
+    function stopPasskeyOffer() {
+        if (stopOffer) stopOffer();
+        stopOffer = null;
     }
 
     $('signin-form').addEventListener('submit', async (e) => {
@@ -203,6 +228,7 @@
         $('signin-error').textContent = '';
         try {
             await api('login', { method: 'POST', json: { username: $('in-user').value.trim(), password: $('in-pass').value, code: $('in-code').value.trim() } });
+            stopPasskeyOffer();
             $('in-pass').value = '';
             $('in-code').value = '';
             await start(true);
@@ -228,6 +254,110 @@
         showSignin();
     }
     $('signout').addEventListener('click', signOut);
+
+    // ── Passkeys of the signed-in person ───────────────────────────────────
+    let showPasskeyLink = false;
+    function paintPasskeyLinks() {
+        document.querySelectorAll('[data-passkeys]').forEach((el) => { el.hidden = !showPasskeyLink; });
+    }
+    async function checkPasskeys() {
+        showPasskeyLink = false;
+        try {
+            const info = await api('passkeys');
+            const problem = window.AlvaPasskeys ? await window.AlvaPasskeys.problem() : 'browser';
+            showPasskeyLink = info.available && ((info.can_add && !problem) || info.passkeys.length > 0);
+        } catch (_e) { /* not there: no link */ }
+        paintPasskeyLinks();
+    }
+    document.addEventListener('click', (e) => { if (e.target.closest('[data-passkeys]')) { closeSide(); showPasskeys(); } });
+
+    async function showPasskeys() {
+        const wrap = $('dialog');
+        const close = () => { wrap.hidden = true; wrap.innerHTML = ''; wrap.onclick = null; };
+        wrap.onclick = (e) => { if (e.target === wrap) close(); };
+        let info;
+        try {
+            info = await api('passkeys');
+        } catch (err) { toast(err.message, 'error'); return; }
+        const problem = window.AlvaPasskeys ? await window.AlvaPasskeys.problem() : 'browser';
+        const day = (value) => (value ? new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'never');
+        const why = !info.can_add
+            ? `To add one, open the Hub as <a href="${esc(info.address)}">${esc(info.address)}</a> on a device that trusts your NAS.`
+            : problem === 'untrusted' ? 'This device does not trust your NAS yet, so it cannot add a passkey.'
+                : problem ? 'This browser cannot use passkeys.' : '';
+
+        const list = () => {
+            wrap.innerHTML = `<div class="dialog passkeys" role="dialog" aria-modal="true" aria-labelledby="pk-title"><h2 id="pk-title">Passkeys</h2>
+                <p>Sign in with Face ID, Windows Hello or your phone instead of typing your password.</p>
+                ${info.passkeys.map((k) => `<div class="pk-row"><div><strong>${esc(k.name)}</strong><small>${k.works
+        ? `Added ${esc(day(k.added_at))} · last used ${esc(day(k.last_used_at))}`
+        : 'No longer works: made for another name or password'}</small></div>
+                    <button type="button" class="btn ghost danger" data-remove="${esc(k.id)}">Remove</button></div>`).join('') || (why ? '' : '<p>You have none yet.</p>')}
+                ${why ? `<p>${why}</p>` : ''}
+                <div class="actions"><button type="button" class="btn" data-cancel>Close</button>${why ? '' : '<button type="button" class="btn primary" data-add>Add passkey</button>'}</div></div>`;
+            wrap.querySelector('[data-cancel]').onclick = close;
+            const add = wrap.querySelector('[data-add]');
+            if (add) add.onclick = () => confirmStep();
+            wrap.querySelectorAll('[data-remove]').forEach((b) => { b.onclick = () => confirmStep(info.passkeys.find((k) => k.id === b.dataset.remove)); });
+            wrap.querySelector('.actions button:last-child').focus();
+            // The add form, with a line about a wrong password, is the tallest step.
+            if (!why) window.hubDialog.hold(wrap.firstElementChild, [(copy) => {
+                copy.innerHTML = `<h2>Add a passkey</h2>
+                    <label class="field">Name<input></label><label class="field">Your password<input type="password"></label>
+                    ${info.needs_code ? '<label class="field">Code from your authenticator app<input></label>' : ''}
+                    <div class="notice">That password is not right.</div>
+                    <div class="actions"><button type="button" class="btn">Cancel</button></div>`;
+            }]);
+        };
+
+        // The password again, for adding one (`key` unset) and for removing `key`.
+        const confirmStep = (key) => {
+            const held = wrap.firstElementChild.style.minHeight;
+            wrap.innerHTML = `<form class="dialog passkeys held" novalidate style="min-height:${held}"><h2>${key ? `Remove "${esc(key.name)}"?` : 'Add a passkey'}</h2>
+                ${key ? '' : '<label class="field">Name<input id="pk-name" maxlength="60" placeholder="e.g. My phone" autocomplete="off"></label>'}
+                <label class="field">Your password<input id="pk-password" type="password" autocomplete="current-password" required></label>
+                ${info.needs_code ? '<label class="field">Code from your authenticator app<input id="pk-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>' : ''}
+                <div class="notice" role="alert"></div>
+                <div class="actions"><button type="button" class="btn" data-back>Cancel</button><button type="submit" class="btn primary${key ? ' danger-fill' : ''}">${key ? 'Remove passkey' : 'Add passkey'}</button></div></form>`;
+            const form = wrap.querySelector('form');
+            const notice = form.querySelector('.notice');
+            form.querySelector('[data-back]').onclick = list;
+            form.querySelector('input').focus();
+            form.onsubmit = async (e) => {
+                e.preventDefault();
+                const submit = form.querySelector('[type=submit]');
+                submit.disabled = true;
+                notice.textContent = '';
+                const confirm = { password: form.querySelector('#pk-password').value, code: form.querySelector('#pk-code')?.value.trim() || '' };
+                try {
+                    if (key) {
+                        await api(`passkeys/${encodeURIComponent(key.id)}/remove`, { method: 'POST', json: confirm });
+                        toast('Passkey removed.');
+                    } else {
+                        const { options } = await api('passkeys/register/begin', { method: 'POST', json: confirm });
+                        let credential;
+                        try {
+                            credential = await window.AlvaPasskeys.create(options);
+                        } catch (error) {
+                            notice.textContent = window.AlvaPasskeys.explain(error);
+                            submit.disabled = false;
+                            return;
+                        }
+                        await api('passkeys/register/finish', { method: 'POST', json: { credential, name: form.querySelector('#pk-name').value } });
+                        toast('Passkey added.');
+                    }
+                    info = await api('passkeys');
+                    await checkPasskeys();
+                    list();
+                } catch (err) {
+                    notice.textContent = err.message;
+                    submit.disabled = false;
+                }
+            };
+        };
+        wrap.hidden = false;
+        list();
+    }
 
     // ── Navigation and history ─────────────────────────────────────────────
     function hashFor(s, p) {
@@ -563,6 +693,41 @@
         layout();
     }
 
+    // Thumbnails are loaded only near the screen and a few at a time: what is looked at comes first,
+    // and the NAS keeps room for everything else.
+    const THUMBS_AT_ONCE = 4;
+    const thumbWaiting = new Set();
+    let thumbBusy = 0;
+    const thumbWatch = 'IntersectionObserver' in window ? new IntersectionObserver((found) => {
+        found.forEach((x) => { if (x.isIntersecting) thumbWaiting.add(x.target); else thumbWaiting.delete(x.target); });
+        pumpThumbs();
+    }, { rootMargin: '500px 0px' }) : null;
+    function loadThumb(img) {
+        thumbBusy += 1;
+        let done = false;
+        const finish = () => { if (done) return; done = true; thumbBusy -= 1; pumpThumbs(); };
+        img.addEventListener('load', finish, { once: true });
+        img.addEventListener('error', finish, { once: true });
+        img.src = img.dataset.thumb;
+        setTimeout(finish, 30000);      // a picture that never answers must not hold up the others
+    }
+    function pumpThumbs() {
+        for (const img of thumbWaiting) {
+            if (thumbBusy >= THUMBS_AT_ONCE) return;
+            thumbWaiting.delete(img);
+            if (!img.isConnected || img.src) continue;
+            thumbWatch.unobserve(img);
+            loadThumb(img);
+        }
+    }
+    function watchThumbs(root) {
+        thumbWaiting.clear();
+        if (thumbWatch) thumbWatch.disconnect();
+        root.querySelectorAll('img[data-thumb]').forEach((img) => {
+            if (thumbWatch) thumbWatch.observe(img); else img.src = img.dataset.thumb;
+        });
+    }
+
     function render() {
         removeScrubber();
         renderChips();
@@ -602,7 +767,7 @@
                 month = label;
                 const k = kindOf(e);
                 const thumb = THUMB.test(e.name)
-                    ? `<img loading="lazy" decoding="async" alt="${esc(e.name)}" src="${thumbSrc(e)}" data-fallback="${k}">`
+                    ? `<img decoding="async" alt="${esc(e.name)}" data-thumb="${thumbSrc(e)}" data-fallback="${k}">`
                     : `<span class="pvideo">${icon(k)}</span>`;
                 const heart = favs.has(refOf(e)) ? `<span class="heart">${icon('heart-fill')}</span>` : '';
                 return `${head}<div class="ptile${k === 'video' ? ' vid' : ''}" data-i="${i}" title="${esc(rel(e))}">${thumb}${heart}</div>`;
@@ -616,7 +781,7 @@
             items.innerHTML = shown.map((e, i) => {
                 const k = kindOf(e);
                 const thumb = THUMB.test(e.name)
-                    ? `<div class="thumb${k === 'video' ? ' vid' : ''}"><img loading="lazy" decoding="async" alt="" src="${thumbSrc(e)}" data-fallback="${k}"></div>`
+                    ? `<div class="thumb${k === 'video' ? ' vid' : ''}"><img decoding="async" alt="" data-thumb="${thumbSrc(e)}" data-fallback="${k}"></div>`
                     : `<div class="thumb icon kind-${k}">${icon(k === 'folder' ? 'folder-fill' : k)}</div>`;
                 return `<div class="tile" data-i="${i}" title="${esc(found ? (e.snippet ? `${rel(e)}\n${e.snippet}` : rel(e)) : e.name)}" draggable="${access() === 'write'}">${thumb}<div class="name">${esc(e.name)}</div>${found ? `<div class="where">${esc(searchAll ? where(e) : where(e).split(' › ').pop())}</div>` : ''}
                     <button type="button" class="more" data-more="${i}" aria-label="More for ${esc(e.name)}">${icon('more')}</button></div>`;
@@ -627,7 +792,7 @@
             items.innerHTML = `<div class="head"><span></span>${heads}<span></span></div>` + shown.map((e, i) => {
                 const k = kindOf(e);
                 const lead = THUMB.test(e.name)
-                    ? `<img class="rthumb" loading="lazy" alt="" src="${thumbSrc(e)}" data-fallback="${k}">`
+                    ? `<img class="rthumb" alt="" data-thumb="${thumbSrc(e)}" data-fallback="${k}">`
                     : `<span class="ricon kind-${k}">${icon(k === 'folder' ? 'folder-fill' : k)}</span>`;
                 const size = e.type === 'folder' ? '' : bytes(e.size_bytes);
                 return `<div class="row" data-i="${i}" draggable="${access() === 'write'}">${lead}<div class="rtext"><div class="rname">${esc(e.name)}</div>${found ? `<div class="rsub rwhere" style="display:block">${esc(where(e))}</div>${e.snippet ? `<div class="rsub rsnippet">${esc(e.snippet)}</div>` : ''}` : `<div class="rsub">${esc([size, when(e.modified_at)].filter(Boolean).join(' · '))}</div>`}</div>
@@ -649,6 +814,7 @@
             box.innerHTML = icon(k);
             (img.classList.contains('rthumb') ? img : img.parentElement).replaceWith(box);
         }, { once: true }));
+        watchThumbs(items);
         if (found) {
             const head = document.createElement('div');
             head.className = 'results-head';
@@ -657,7 +823,8 @@
             const albumNow = currentAlbum();
             const phoneNow = v?.type === 'phone' ? foundInfo.albums[v.i] : null;
             const sharedNow = v?.type === 'shared' ? (foundInfo.shared || []).find((a) => a.id === v.id) : null;
-            const what = !v ? '' : v.type === 'fav' ? `${found.length} favourite${found.length === 1 ? '' : 's'}`
+            const what = !v ? '' : v.type === 'day' ? `${found.length} from this day in earlier years`
+                : v.type === 'fav' ? `${found.length} favourite${found.length === 1 ? '' : 's'}`
                 : albumNow ? `${found.length} picture${found.length === 1 ? '' : 's'} in "${esc(albumNow.name)}"`
                     : phoneNow ? `${found.length} from ${esc(phoneNow.phone)} · ${esc(phoneNow.name)}`
                     : sharedNow ? `${found.length} picture${found.length === 1 ? '' : 's'} in "${esc(sharedNow.name)}", shared by ${esc(sharedNow.owner)}`
@@ -667,7 +834,7 @@
                 : foundInfo.photos
                 ? `${icon(v.type === 'fav' ? 'heart' : 'image').replace('<svg', '<svg width="16" height="16"')}<span>${what}</span><span class="space inline" data-hub-space hidden></span>
                 <span class="head-actions">${albumNow && foundInfo.lib.writable ? `<button type="button" class="link" id="album-household">${albumNow.household ? 'Stop sharing' : 'Share with everyone here'}</button><button type="button" class="link" id="album-rename">Rename</button><button type="button" class="link" id="album-delete">Delete album</button>` : ''}
-                <button type="button" class="btn${foundInfo.selecting ? ' primary' : ''}" id="photos-select" aria-pressed="${!!foundInfo.selecting}">${foundInfo.selecting ? 'Done' : 'Select'}</button></span>`
+                <button type="button" class="btn${foundInfo.selecting ? ' primary' : ''}" id="photos-select" aria-pressed="${!!foundInfo.selecting}">${foundInfo.selecting ? 'Cancel' : 'Select'}</button></span>`
                 : `${icon('search').replace('<svg', '<svg width="16" height="16"')}<span>${found.length}${foundInfo.complete ? '' : '+'} found for "${esc(foundInfo.q)}"${foundInfo.complete ? '' : ' · type more to narrow it down'}</span>
                 <span class="scope" role="group" aria-label="Where to search"><button type="button" data-scope="here" aria-pressed="${!searchAll}">In ${esc(here)}</button><button type="button" data-scope="all" aria-pressed="${searchAll}">All shared folders</button></span>
                 <span class="scope" role="group" aria-label="What to search"><button type="button" data-inside="0" aria-pressed="${!searchInside}">Names</button><button type="button" data-inside="1" aria-pressed="${searchInside}" title="Text, Word, Excel, PowerPoint, OpenDocument and PDF files">Inside documents</button></span>
@@ -683,6 +850,7 @@
                 const on = (type, id) => foundInfo.view.type === type && (id === undefined || foundInfo.view[id[0]] === id[1]);
                 const chip = (key, pressed, label, small, extra = '') => `<button type="button" data-v="${esc(key)}" aria-pressed="${pressed}"${extra}>${label}<small>${esc(small)}</small></button>`;
                 strip.innerHTML = chip('all', on('all'), 'All', `${foundInfo.all.length}${foundInfo.complete ? '' : '+'} items`)
+                    + (onThisDay(foundInfo.all).length ? chip('day', on('day'), `${icon('clock').replace('<svg', '<svg width="13" height="13"')} On this day`, `${onThisDay(foundInfo.all).length} from before`) : '')
                     + chip('fav', on('fav'), `${icon('heart').replace('<svg', '<svg width="13" height="13"')} Favourites`, `${[...favs].filter((r) => here.has(r)).length} pictures`)
                     + foundInfo.lib.albums.map((a) => chip(`album:${a.id}`, on('album', ['id', a.id]), esc(a.name), `${a.items.filter((r) => here.has(r)).length} pictures`)).join('')
                     + (foundInfo.shared || []).map((a) => chip(`shared:${a.id}`, on('shared', ['id', a.id]), `${icon('users').replace('<svg', '<svg width="13" height="13"')} ${esc(a.name)}`, `from ${a.owner}`, ` title="${esc(`Shared by ${a.owner}`)}"`)).join('')
@@ -763,6 +931,9 @@
         $('items').querySelectorAll('[data-i]').forEach((el) => el.classList.toggle('selected', !!shown[Number(el.dataset.i)] && selected.has(keyOf(shown[Number(el.dataset.i)]))));
         const n = selected.size;
         $('selbar').hidden = n === 0;
+        // With something chosen the X of the bar ends it; a second button would only repeat it.
+        const choose = $('photos-select');
+        if (choose) choose.hidden = n > 0;
         // Exactly over the top bar, whatever its height on this screen.
         if (n) $('selbar').style.height = `${document.querySelector('#main > .bar').offsetHeight}px`;
         const files = shown.filter((e) => e.type === 'file');
@@ -770,7 +941,7 @@
         if (n) {
             const sel = shown.filter((e) => selected.has(keyOf(e)));
             const size = sel.filter((e) => e.type === 'file').reduce((s, e) => s + (e.size_bytes || 0), 0);
-            $('sel-count').textContent = `${n} selected${size ? ` · ${bytes(size)}` : ''}`;
+            $('sel-count').innerHTML = `${n} selected${size ? `<span class="hide-phone"> · ${esc(bytes(size))}</span>` : ''}`;
             const others = !!(found && foundInfo.photos && foundInfo.view?.type === 'shared');   // someone else's album
             const canWrite = access() === 'write' && !others;
             const photos = !!(found && foundInfo.photos);
@@ -818,6 +989,7 @@
             return;
         }
         const item = e.target.closest('[data-i]');
+        if (item && item.classList.contains('ptile') && Date.now() - holdDone < 400) return;
         if (!item) return;                   // empty space: see the click on #content below
         const i = Number(item.dataset.i);
         // Touch: a tap opens, like on a phone. Mouse: click selects, double-click opens.
@@ -827,6 +999,70 @@
         else if ((photos && !(e.ctrlKey || e.metaKey || e.shiftKey)) || (coarse.matches && !selected.size)) open(shown[i]);
         else select(i, e);
     });
+    // By touch: holding a picture starts choosing; dragging on from it chooses all the way to
+    // the picture under the finger, scrolling along at the top and bottom edge.
+    let held = null;            // { from, x, y, on, timer, base, scroller }
+    let holdDone = 0;           // when the last hold ended: its click and menu are not wanted
+    const endHold = () => {
+        if (!held) return;
+        clearTimeout(held.timer);
+        clearInterval(held.scroller);
+        if (held.on) holdDone = Date.now();
+        held = null;
+    };
+    const tileAt = (x, y) => document.elementFromPoint(x, y)?.closest?.('#items .ptile[data-i]');
+    function sweepTo(i) {
+        const [a, b] = [Math.min(held.from, i), Math.max(held.from, i)];
+        selected = new Set(held.base);
+        shown.slice(a, b + 1).forEach((e) => selected.add(keyOf(e)));
+        paintSelection();
+    }
+    $('items').addEventListener('touchstart', (e) => {
+        endHold();
+        const tile = e.touches.length === 1 && found && foundInfo.photos ? e.target.closest('.ptile[data-i]') : null;
+        if (!tile) return;
+        const p = e.touches[0];
+        const mine = { from: Number(tile.dataset.i), x: p.clientX, y: p.clientY, on: false, base: new Set(selected), speed: 0 };
+        held = mine;
+        mine.timer = setTimeout(() => {
+            if (held !== mine) return;
+            mine.on = true;
+            foundInfo.selecting = true;
+            const button = $('photos-select');
+            if (button) { button.textContent = 'Cancel'; button.classList.add('primary'); button.setAttribute('aria-pressed', 'true'); }
+            try { navigator.vibrate?.(15); } catch (_e) { /* none */ }
+            sweepTo(mine.from);
+        }, 350);
+    }, { passive: true });
+    $('items').addEventListener('touchmove', (e) => {
+        if (!held) return;
+        const p = e.touches[0];
+        if (!held.on) {
+            if (Math.hypot(p.clientX - held.x, p.clientY - held.y) > 8) endHold();      // scrolling
+            return;
+        }
+        if (e.cancelable) e.preventDefault();
+        held.x = p.clientX;
+        held.y = p.clientY;
+        const tile = tileAt(held.x, held.y);
+        if (tile) sweepTo(Number(tile.dataset.i));
+        const box = $('content').getBoundingClientRect();
+        const speed = held.y > box.bottom - 70 ? 12 : held.y < box.top + 70 ? -12 : 0;
+        if (speed !== held.speed) {
+            held.speed = speed;
+            clearInterval(held.scroller);
+            const mine = held;
+            if (speed) {
+                held.scroller = setInterval(() => {
+                    $('content').scrollTop += speed;
+                    const under = tileAt(mine.x, mine.y);
+                    if (under && held === mine) sweepTo(Number(under.dataset.i));
+                }, 16);
+            }
+        }
+    }, { passive: false });
+    $('items').addEventListener('touchend', endHold);
+    $('items').addEventListener('touchcancel', endHold);
     $('items').addEventListener('dblclick', (e) => {
         const item = e.target.closest('[data-i]');
         if (item) open(shown[Number(item.dataset.i)]);
@@ -834,6 +1070,7 @@
     // The whole field answers, also the empty space below and beside the files.
     $('content').addEventListener('contextmenu', (e) => {
         e.preventDefault();
+        if ((held || Date.now() - holdDone < 400) && e.target.closest('.ptile')) return;     // holding chooses
         const item = e.target.closest('[data-i]');
         if (item) {
             const i = Number(item.dataset.i);
@@ -1253,7 +1490,11 @@
         hideMenus();
         action(b.dataset.new);
     });
-    $('sel-clear').addEventListener('click', () => { selected = new Set(); paintSelection(); });
+    $('sel-clear').addEventListener('click', () => {
+        selected = new Set();
+        if (found && foundInfo.selecting) { foundInfo.selecting = false; render(); return; }
+        paintSelection();
+    });
     $('sel-download').addEventListener('click', () => action('download'));
     $('sel-rename').addEventListener('click', () => action('rename'));
     $('sel-delete').addEventListener('click', () => action('delete'));
@@ -1266,7 +1507,8 @@
         menu.innerHTML = `<button type="button" role="menuitem" data-more="view">${icon(view === 'grid' ? 'list' : 'grid')}${view === 'grid' ? 'Show as a list' : 'Show as a grid'}</button><hr>
             <button type="button" role="menuitem" data-more="links">${icon('link')}Shared links</button>
             <button type="button" role="menuitem" data-more="trash">${icon('trash')}Trash</button>
-            <button type="button" role="menuitem" data-more="devices">${icon('phone')}Devices</button>`;
+            <button type="button" role="menuitem" data-more="devices">${icon('phone')}Devices</button>
+            <button type="button" role="menuitem" data-more="customize">${icon('sliders')}Customize the bar</button>`;
         menu.hidden = false;
         $('more-btn').setAttribute('aria-expanded', 'true');
     });
@@ -1425,7 +1667,7 @@
     function renameMany(list) {
         const wrap = $('dialog');
         const ordered = [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-        wrap.innerHTML = `<form class="dialog wide" novalidate><h2>Rename ${ordered.length} items</h2>
+        wrap.innerHTML = `<form class="dialog wide tall" novalidate><h2>Rename ${ordered.length} items</h2>
             <label class="field">How<select id="rn-mode" class="sel"><option value="replace">Replace text in the names</option>
                 <option value="number">One name with a number for each</option></select></label>
             <div id="rn-replace"><label class="field">Find<input id="rn-find" autocomplete="off" spellcheck="false"></label>
@@ -1613,19 +1855,25 @@
         wrap.hidden = false;
         const close = () => { wrap.hidden = true; wrap.innerHTML = ''; };
         wrap.querySelector('[data-cancel]').onclick = close;
+        const DROP_TEXT = 'Anyone with the link can add files to this folder. They cannot see, open or change what is in it; files with the same name are kept side by side.';
         $('ln-mode')?.addEventListener('change', () => {
             $('ln-max-field').hidden = $('ln-mode').value !== 'upload';
             $('ln-dl-field').hidden = $('ln-mode').value === 'upload';
-            $('ln-what').textContent = $('ln-mode').value === 'upload'
-                ? 'Anyone with the link can add files to this folder. They cannot see, open or change what is in it; files with the same name are kept side by side.'
+            $('ln-what').textContent = $('ln-mode').value === 'upload' ? DROP_TEXT
                 : 'Anyone with the link can look at and download what is in this folder. They cannot change anything.';
         });
+        window.hubDialog.hold(wrap.firstElementChild, canDrop ? [(copy) => {
+            copy.querySelector('#ln-max-field').hidden = false;
+            copy.querySelector('#ln-dl-field').hidden = true;
+            copy.querySelector('#ln-what').textContent = DROP_TEXT;
+        }] : []);
         wrap.querySelector('form').onsubmit = async (e) => {
             e.preventDefault();
             try {
                 const link = await api('links', { method: 'POST', json: { share: sh(entry), path: rel(entry), kind: entry.type, mode: $('ln-mode')?.value || 'view', max_gb: Number($('ln-max')?.value || 0), max_downloads: Number($('ln-dl').value), days: Number($('ln-days').value), password: $('ln-pass').value } });
                 const url = fullUrl(link.url);
-                wrap.innerHTML = `<div class="dialog"><h2>Link ready</h2>
+                const held = wrap.firstElementChild.offsetHeight;
+                wrap.innerHTML = `<div class="dialog held" style="min-height:${held}px"><h2>Link ready</h2>
                     <p>${link.expires_at ? `Works until ${esc(when(link.expires_at))}` : 'Works until you remove it'}${link.has_password ? ', with a password' : ''}${link.max_downloads ? `, ${link.max_downloads === 1 ? 'for one download' : `for ${link.max_downloads} downloads`}` : ''}. You find it again under Shared links.</p>
                     <div class="linkbox"><input readonly value="${esc(url)}" id="ln-url"><button type="button" class="btn primary" id="ln-copy">${icon('copy')}Copy</button></div>
                     <div class="actions"><button type="button" class="btn" data-done>Done</button></div></div>`;
@@ -1688,13 +1936,13 @@
         const inShare = sh(entry);
         const canWrite = (me?.shares || []).find((x) => x.name === inShare)?.access === 'write';
         const close = () => { wrap.hidden = true; wrap.innerHTML = ''; };
-        wrap.innerHTML = `<div class="dialog wide"><h2>Previous versions of "${esc(entry.name)}"</h2><p>Looking in the restore points…</p></div>`;
+        wrap.innerHTML = `<div class="dialog wide tall"><h2>Previous versions of "${esc(entry.name)}"</h2><p>Looking in the restore points…</p></div>`;
         wrap.hidden = false;
         let versions = [];
         let error = '';
         try { versions = (await api(`versions?${new URLSearchParams({ share: inShare, path: filePath })}`)).versions || []; } catch (err) { error = err.message; }
         if (wrap.hidden) return;
-        wrap.innerHTML = `<div class="dialog wide"><h2>Previous versions of "${esc(entry.name)}"</h2>
+        wrap.innerHTML = `<div class="dialog wide tall"><h2>Previous versions of "${esc(entry.name)}"</h2>
             <p>${versions.length ? `Saved by the restore points.${canWrite ? ' "Restore" puts the old version next to this file, with the date in its name; nothing is overwritten.' : ''}` : ''}</p>
             <div class="trash-list">${error ? esc(error) : versions.length ? versions.map((v) => `<div class="trash-row"><div><strong>${icon('clock')} Changed ${esc(whenExact(v.modified_at))}</strong>
                 <small>${esc(bytes(v.size_bytes))} · in the restore point of ${esc(when(v.created_at))}</small></div>
@@ -1758,6 +2006,7 @@
         if (t === 'trash') showTrash((me?.shares || []).some((s) => s.name === share) ? share : me?.shares?.[0]?.name);
         else if (t === 'links') $('links-nav').click();
         else if (t === 'devices') $('devices-nav').click();
+        else if (t === 'customize') customizeRail();
     }
     function ago(iso) {
         const t = new Date(iso).getTime();
@@ -1791,7 +2040,8 @@
             if (pairing && !left) pairing = null;
             const dav = davBlock();
             const davOpen = wrap.querySelector('#dav-block')?.open;
-            wrap.innerHTML = `<div class="dialog wide devices"><h2>Devices</h2>
+            const scrolled = wrap.querySelector('.devices')?.scrollTop || 0;
+            wrap.innerHTML = `<div class="dialog wide tall devices"><h2>Devices</h2>
                 ${pairing && pairing.computer ? `<div class="pair pc">
                     <div class="pair-steps">
                         <p><strong>1.</strong> Install AlvaOS on the computer (<a href="${DESKTOP_DOWNLOAD}" target="_blank" rel="noopener">Windows, Linux, macOS</a>).</p>
@@ -1828,6 +2078,7 @@
             paintIcons(wrap);
             dav.wire(wrap);
             if (davOpen) wrap.querySelector('#dav-block').open = true;
+            wrap.querySelector('.devices').scrollTop = scrolled;
             wrap.querySelector('[data-close]').onclick = close;
             wrap.onclick = (e) => { if (e.target === wrap) close(); };
             const start = async (computer) => {
@@ -1976,9 +2227,16 @@
     const libraryOf = (answer) => ({ albums: answer?.albums || [], favourites: answer?.favourites || [], writable: !!answer?.writable });
 
     // The pictures of the chosen view: all, hearts, an album of the person, or a folder of a phone.
+    // "On this day": pictures taken on this date in earlier years.
+    function onThisDay(list) {
+        const now = new Date();
+        const today = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        return list.filter((e) => shotAt(e).slice(5, 10) === today && Number(shotAt(e).slice(0, 4)) < now.getFullYear());
+    }
     function photoList() {
         const v = foundInfo.view;
         const all = foundInfo.all;
+        if (v.type === 'day') return onThisDay(all);
         if (v.type === 'fav') return all.filter((e) => favs.has(refOf(e)));
         if (v.type === 'album') {
             const album = foundInfo.lib.albums.find((a) => a.id === v.id);
@@ -2137,11 +2395,11 @@
         closeSide();
         const wrap = $('dialog');
         wrap.hidden = false;
-        wrap.innerHTML = '<div class="dialog"><p>Loading…</p></div>';
+        wrap.innerHTML = '<div class="dialog wide tall"><p>Loading…</p></div>';
         let events = [];
         let error = '';
         try { events = (await api('activity')).events || []; } catch (err) { error = err.message; }
-        wrap.innerHTML = `<div class="dialog wide"><h2>Activity</h2><p>What was added, changed, deleted or shared lately in the folders you can open, here and from computers connected as a drive. Changes over the Windows network drive are not in it.</p>
+        wrap.innerHTML = `<div class="dialog wide tall"><h2>Activity</h2><p>What was added, changed, deleted or shared lately in the folders you can open, here and from computers connected as a drive. Changes over the Windows network drive are not in it.</p>
             <div class="trash-list">${error ? esc(error) : events.length ? events.map(activityRow).join('') : '<div class="empty" style="padding:30px 0">Nothing happened yet.</div>'}</div>
             <div class="actions"><button type="button" class="btn primary" data-close>Done</button></div></div>`;
         const close = () => { wrap.hidden = true; wrap.innerHTML = ''; };
@@ -2158,7 +2416,7 @@
             let links = [];
             let error = '';
             try { links = (await api('links')).links || []; } catch (err) { error = err.message; }
-            wrap.innerHTML = `<div class="dialog wide"><h2>Shared links</h2><p>Links you made. Anyone with a link can open what it points to until it expires or you remove it.</p>
+            wrap.innerHTML = `<div class="dialog wide tall"><h2>Shared links</h2><p>Links you made. Anyone with a link can open what it points to until it expires or you remove it.</p>
                 <div class="trash-list">${error ? esc(error) : links.length ? links.map((l) => `<div class="trash-row"><div><strong>${icon(l.kind === 'folder' ? 'folder' : 'file')} ${esc(l.name)}</strong>
                 <small>${l.new_files ? `<strong>${l.new_files} new ${l.new_files === 1 ? 'file' : 'files'}</strong> · ` : ''}${l.mode === 'upload' ? `Upload only${l.max_bytes ? ` (${bytes(l.received || 0)} of ${bytes(l.max_bytes)})` : l.received ? ` (${bytes(l.received)} received)` : ''} · ` : ''}${esc([l.share, ...l.path.split('/').slice(0, -1)].join(' › '))} · ${l.expires_at ? `until ${esc(when(l.expires_at))}` : 'no end date'}${l.has_password ? ' · password' : ''}${l.mode !== 'upload' ? ` · ${linkUse(l)}` : ''}${me?.role === 'admin' && l.owner !== me.user ? ` · by ${esc(l.owner)}` : ''}</small></div>
                 <div style="display:flex;gap:6px"><button type="button" class="btn" data-copy="${esc(l.url)}">${icon('copy')}<span class="hide-phone">Copy</span></button><button type="button" class="btn danger" data-del="${esc(l.id)}">Remove</button></div></div>`).join('') : `<div class="empty" style="padding:30px 0">No shared links yet. ${coarse.matches ? 'Tap ⋯ on' : 'Right-click'} a file or folder and choose "Share link".</div>`}</div>
@@ -2180,7 +2438,7 @@
                 paint();
             }; });
         };
-        wrap.innerHTML = '<div class="dialog"><p>Loading…</p></div>';
+        wrap.innerHTML = '<div class="dialog wide tall"><p>Loading…</p></div>';
         paint();
     });
 
@@ -2213,7 +2471,7 @@
             const crumbs = [`<button type="button" class="crumb" data-to="">${esc(share)}</button>`,
                 ...parts.map((p, i) => `<span class="sep">›</span><button type="button" class="crumb" data-to="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</button>`)].join('');
             const what = list.length === 1 ? `"${list[0].name}"` : `${list.length} items`;
-            wrap.innerHTML = `<div class="dialog wide"><h2>${copying ? 'Copy' : 'Move'} ${esc(what)}</h2>
+            wrap.innerHTML = `<div class="dialog wide tall"><h2>${copying ? 'Copy' : 'Move'} ${esc(what)}</h2>
                 <div class="crumbs" style="margin-bottom:8px">${crumbs}</div>
                 <div class="trash-list">${error ? esc(error) : folders.length ? folders.map((f) => {
                     const target = at ? `${at}/${f.name}` : f.name;
@@ -2228,7 +2486,7 @@
             wrap.querySelector('[data-here]').onclick = () => { wrap.hidden = true; wrap.innerHTML = ''; moveTo(list, at, copying); };
         };
         wrap.hidden = false;
-        wrap.innerHTML = '<div class="dialog"><p>Loading…</p></div>';
+        wrap.innerHTML = '<div class="dialog wide tall"><p>Loading…</p></div>';
         paint();
     }
 
@@ -2569,20 +2827,13 @@
         $('viewer-save').hidden = true;
         paintViewerFav();
         editing = null;
+        window.hubZoom?.reset();
+        if (kind === 'image' && showPicture(entry)) return;
         try {
             const url = await link(entry, true);
             if (shown[viewing] !== entry) return;
-            if (entry.shared && kind === 'image' && PREVIEW_IMAGE.test(entry.name)) $('viewer-body').innerHTML = `<img src="${esc(thumbSrc(entry, true))}" alt="${esc(entry.name)}">`;
-            else if (entry.shared && kind === 'video') $('viewer-body').innerHTML = `<video src="${esc(url)}" controls autoplay playsinline preload="metadata"></video>`;
-            else if (kind === 'image' && PREVIEW_IMAGE.test(entry.name)) {
-                // HEIC from a phone, TIFF: the NAS makes a JPEG of it.
-                $('viewer-body').innerHTML = `<img src="/api/preview?${new URLSearchParams({ share: sh(entry), path: rel(entry), v: entry.modified_at || '' })}" alt="${esc(entry.name)}">`;
-                $('viewer-body').querySelector('img').addEventListener('error', () => {
-                    $('viewer-body').innerHTML = `<div class="viewer-note"><strong>This picture cannot be shown here</strong><span>${me?.features?.heif === false ? 'This NAS cannot open HEIC pictures yet. ' : ''}Download it to open it on your device.</span><button type="button" class="btn primary" id="viewer-note-dl">${icon('download')}Download</button></div>`;
-                    $('viewer-note-dl').onclick = () => download([entry]);
-                }, { once: true });
-            }
-            else if (kind === 'image') $('viewer-body').innerHTML = `<img src="${esc(url)}" alt="${esc(entry.name)}">`;
+            if (entry.shared && kind === 'video') $('viewer-body').innerHTML = `<video src="${esc(url)}" controls autoplay playsinline preload="metadata"></video>`;
+            else if (kind === 'image') { $('viewer-body').innerHTML = `<img class="vimg" src="${esc(url)}" alt="${esc(entry.name)}">`; window.hubZoom?.attach($('viewer-body').querySelector('img')); }
             else if (kind === 'video') showVideo(entry, url);
             else if (kind === 'audio') $('viewer-body').innerHTML = `<audio src="${esc(url)}" controls autoplay></audio>`;
             else {
@@ -2598,6 +2849,47 @@
             $('viewer-body').textContent = err.message;
         }
     }
+    // A photo: the NAS's screen-size copy (a few hundred KB instead of many MB). The small thumbnail
+    // the grid already has stands in until it is there. The original is fetched when someone zooms in.
+    const SMALL_PICTURE = 400 * 1024;
+    const previewSrc = (e) => (e.shared ? thumbSrc(e, true)
+        : `/api/preview?${new URLSearchParams({ share: sh(e), path: rel(e), v: e.modified_at || '' })}`);
+    const needsPreview = (e) => !/\.gif$/i.test(e.name) && (PREVIEW_IMAGE.test(e.name) || (Number(e.size_bytes) || 0) > SMALL_PICTURE || !e.size_bytes);
+    function showPicture(entry) {
+        if (!needsPreview(entry)) { preloadNear(); return false; }
+        const body = $('viewer-body');
+        body.innerHTML = `<img class="vimg fill" src="${esc(thumbSrc(entry))}" alt="${esc(entry.name)}">`;
+        const img = body.querySelector('img');
+        const stale = () => !img.isConnected || shown[viewing] !== entry;
+        const full = new Image();
+        full.onload = () => {
+            if (stale()) return;
+            img.src = full.src;
+            img.dataset.state = 'preview';
+            const original = PREVIEW_IMAGE.test(entry.name) ? null : () => link(entry, true);
+            window.hubZoom?.attach(img, original);
+            preloadNear();
+        };
+        full.onerror = async () => {
+            if (stale()) return;
+            if (!PREVIEW_IMAGE.test(entry.name)) {          // no copy to be had: the file itself
+                try { img.src = await link(entry, true); window.hubZoom?.attach(img); return; } catch (_e) { /* the note below */ }
+            }
+            body.innerHTML = `<div class="viewer-note"><strong>This picture cannot be shown here</strong><span>${me?.features?.heif === false ? 'This NAS cannot open HEIC pictures yet. ' : ''}Download it to open it on your device.</span><button type="button" class="btn primary" id="viewer-note-dl">${icon('download')}Download</button></div>`;
+            $('viewer-note-dl').onclick = () => download([entry]);
+        };
+        full.src = previewSrc(entry);
+        return true;
+    }
+    // The pictures before and after are fetched ahead, so swiping shows them at once.
+    function preloadNear() {
+        [1, -1].forEach((d) => {
+            const i = neighbour(d);
+            const e = i >= 0 ? shown[i] : null;
+            if (e && VIEW.image.test(e.name) && needsPreview(e)) new Image().src = previewSrc(e);
+        });
+    }
+
     // A video: played from the NAS as it is when the browser knows the format; if not (an AVI,
     // HEVC from an iPhone, …) the NAS makes a copy that plays everywhere, once, when asked.
     async function showVideo(entry, url) {
@@ -2698,6 +2990,7 @@
             && !window.confirm('Close without saving your changes?')) return;
         editing = null;
         $('viewer').hidden = true; $('viewer-body').innerHTML = ''; viewing = -1;
+        window.hubZoom?.reset();
     }
     $('viewer-close').addEventListener('click', closeViewer);
     $('viewer-prev').addEventListener('click', () => step(-1));
@@ -2835,8 +3128,8 @@
         let order = [...pinned, ...more].map((i) => ({ id: i.id, name: i.name, kind: i.kind, icon: i.icon, on: pinned.includes(i) }));
         const wrap = $('dialog');
         const paint = () => {
-            wrap.innerHTML = `<div class="dialog wide"><h2>Your side bar</h2>
-                <p>Choose what is in the side bar and in which order. The rest is under "More". This is only for you.</p>
+            wrap.innerHTML = `<div class="dialog wide"><h2>${IN_APP ? 'Your bar' : 'Your side bar'}</h2>
+                <p>${IN_APP ? 'Choose which apps come first in the bar, and in which order.' : 'Choose what is in the side bar and in which order. The rest is under "More".'} This is only for you.</p>
                 <ul class="rail-edit">${order.map((o, n) => `<li class="${o.on ? 'on' : ''}">
                     <span class="re-ic">${o.kind === 'app' ? icon(o.icon) : esc(o.name.charAt(0).toUpperCase())}</span>
                     <span class="re-name">${esc(o.name)}${o.kind === 'store' ? '<small>App</small>' : ''}</span>
@@ -2885,7 +3178,7 @@
 
     // Calendar and Chat are views of their own (calendar.js, chat.js): they
     // take the place of the Files sidebar and list and draw themselves.
-    const VIEWS = { calendar: 'calendar-view', contacts: 'contacts-view', chat: 'chat-view' };
+    const VIEWS = { calendar: 'calendar-view', contacts: 'contacts-view', chat: 'chat-view', media: 'media-view' };
     let current = 'files';
     function leaveView() {
         inTrash = null;
@@ -2953,7 +3246,7 @@
         // One of the Files tools ("trash", "links", "devices"), asked by the app's Settings.
         tool: (t) => { if (started) openTool(t); else pendingTool = t; },
         // The person and "Sign out", at the foot of each app's sidebar.
-        foot: () => `<div class="space" data-hub-space hidden></div><div class="side-foot"><div class="me"><span class="avatar">${esc((me?.user || '?').slice(0, 1).toUpperCase())}</span><span>${esc(me?.user || '')}</span></div><button type="button" class="link" data-signout>Sign out</button></div>`,
+        foot: () => `<div class="space" data-hub-space hidden></div><div class="side-foot"><div class="me"><span class="avatar">${esc((me?.user || '?').slice(0, 1).toUpperCase())}</span><span>${esc(me?.user || '')}</span></div><button type="button" class="link" data-passkeys${showPasskeyLink ? '' : ' hidden'}>Passkeys</button><button type="button" class="link" data-signout>Sign out</button></div>`,
     };
     document.addEventListener('click', (e) => { if (e.target.closest('[data-signout]')) signOut(); });
 
@@ -2985,6 +3278,8 @@
         $('signin').hidden = true;
         $('app').hidden = false;
         $('me-name').textContent = me.user;
+        stopPasskeyOffer();
+        checkPasskeys();
         adoptLocalLists();
         showNewUploads(me.new_uploads || 0);
         $('me-avatar').textContent = (me.user || '?').slice(0, 1).toUpperCase();

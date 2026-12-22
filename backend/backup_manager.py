@@ -10,12 +10,13 @@ import platform
 import re
 import secrets
 import shutil
+import subprocess
 import threading
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from typing import Any, Callable
 
-from common import StateFileError, read_json_state, set_aside_broken, write_json_atomic
+from common import PRIV_HELPER, StateFileError, read_json_state, set_aside_broken, write_json_atomic
 
 CMD: dict[str, str] = {
     "BTRFS": "/usr/bin/btrfs",
@@ -183,6 +184,7 @@ class BackupManager:
 
         self.ensure_dirs()
         self._ensure_defaults()
+        self._note_restored_system()
 
         self._worker = threading.Thread(target=self._schedule_loop, daemon=True)
         self._worker.start()
@@ -227,6 +229,26 @@ class BackupManager:
         if not isinstance(snapshots, list):
             snapshots = []
             self._save_json(self.snapshots_file, snapshots)
+
+    def _note_restored_system(self):
+        """After a start that went back to a restore point (boot menu or here),
+        the script doing it leaves the point's name and the time."""
+        marker = os.path.join(self.state_dir, "system_restored")
+        try:
+            with open(marker, encoding="utf-8") as f:
+                name, when = (f.read().split("\n") + [""])[:2]
+        except OSError:
+            return
+        self._save_status({
+            "system_last_rollback_at": when.strip() or self._now_iso(),
+            "system_last_restored_name": name.strip(),
+            "system_pending_reboot": False,
+            "system_pending_snapshot_path": None,
+        })
+        try:
+            os.unlink(marker)
+        except OSError:
+            pass
 
     def _normalize_path(self, path: str | None) -> str:
         if not path:
@@ -1689,46 +1711,40 @@ class BackupManager:
         if snapshot not in known_system:
             return False, {"error": "Only a system snapshot from the restore point list can be used for rollback."}
 
-        if not self._same_filesystem("/", snapshot):
-            return False, {
-                "error": (
-                    "Snapshot is not on the root filesystem and cannot be activated by default-subvolume switch. "
-                    "Use installer rollback: reboot from the AlvaOS installer media, open Recovery -> Rollback, "
-                    "select this snapshot, apply rollback, then reboot from disk."
-                )
-            }
+        # The restore swaps the system subvolume for a copy of the point, which
+        # has to be one in the system's own snapshot folder (boot menu too).
+        default_target = self._normalize_path(DEFAULT_SETTINGS["system_backup"]["target_path"])
+        if os.path.dirname(snapshot) != default_target:
+            return False, {"error": f"Only restore points in {default_target} can be used to go back."}
 
-        snapshot_subvol_id = self._get_subvolume_id(snapshot)
-        if snapshot_subvol_id is None:
-            return False, {"error": "Could not resolve snapshot subvolume ID"}
-        btrfs_cmd = self._btrfs_cmd()
-        if not btrfs_cmd:
-            return False, {"error": "btrfs command not found"}
+        ok, err = self._restore_system(os.path.basename(snapshot))
+        if not ok:
+            return False, {"error": err}
 
-        previous_default = self._get_default_subvolume_id("/")
-        set_res, set_err = self.run_command(
-            [btrfs_cmd, "subvolume", "set-default", str(snapshot_subvol_id), "/"],
-            timeout=60,
-        )
-        if set_err or not set_res or set_res.returncode != 0:
-            return False, {"error": set_err or "Failed to set default subvolume for rollback"}
-
-        now = self._now_iso()
         self._save_status({
-            "system_last_rollback_at": now,
+            "system_last_rollback_at": self._now_iso(),
             "system_pending_reboot": True,
             "system_pending_snapshot_path": snapshot,
-            "system_previous_default_subvolume_id": previous_default,
-            "system_target_default_subvolume_id": snapshot_subvol_id,
         })
 
         return True, {
             "message": "System rollback prepared. Reboot to boot into selected snapshot.",
             "snapshot_path": snapshot,
-            "snapshot_subvolume_id": snapshot_subvol_id,
-            "previous_default_subvolume_id": previous_default,
             "reboot_required": True,
         }
+
+    def _restore_system(self, name: str) -> tuple[bool, str]:
+        cmd = [PRIV_HELPER, "system-restore", name]
+        if not (hasattr(os, "geteuid") and os.geteuid() == 0):
+            cmd = ["sudo", "-n"] + cmd
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env={"LC_ALL": "C"})
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, f"Going back could not be prepared: {e}"
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout or "").strip().splitlines()
+            return False, detail[-1] if detail else "Going back could not be prepared"
+        return True, ""
 
     def _schedule_loop(self):
         while not self._stop_event.is_set():

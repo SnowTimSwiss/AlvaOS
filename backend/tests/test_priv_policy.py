@@ -27,6 +27,17 @@ def allowed(*argv, system=SYS):
     return plan
 
 
+def pool_mount(*argv, system=SYS):
+    """A pool mount: the helper adds "nosuid,nodev" to what was asked for."""
+    plan = p.validate(list(argv), system)
+    asked = list(argv[1:])
+    if asked[:2] == ['-o', 'degraded']:
+        assert plan.argv[1:] == ['-o', 'degraded,nosuid,nodev'] + asked[2:]
+    else:
+        assert plan.argv[1:] == ['-o', 'nosuid,nodev'] + asked
+    return plan
+
+
 def denied(*argv, system=SYS):
     with pytest.raises(p.PolicyError):
         p.validate(list(argv), system)
@@ -289,8 +300,8 @@ def test_cat_reads_only_managed_files():
 def test_pool_lifecycle_commands():
     allowed('/usr/sbin/mkfs.btrfs', '-f', '-L', 'main', '-d', 'raid1', '-m', 'raid1', '/dev/sdb', '/dev/sdc')
     allowed('/usr/bin/mkdir', '-p', '/mnt/alvaos/main')
-    allowed('/usr/bin/mount', '/dev/sdb', '/mnt/alvaos/main')
-    allowed('/usr/bin/mount', '-U', '0b6c7d3e-1234-4d5e-8f90-abcdef012345', '/mnt/alvaos/main')
+    pool_mount('/usr/bin/mount', '/dev/sdb', '/mnt/alvaos/main')
+    pool_mount('/usr/bin/mount', '-U', '0b6c7d3e-1234-4d5e-8f90-abcdef012345', '/mnt/alvaos/main')
     allowed('/usr/bin/umount', '/mnt/alvaos/main')
     allowed('/usr/bin/umount', '-l', '/dev/sdb1')
     allowed('/usr/bin/rmdir', '/mnt/alvaos/main')
@@ -528,6 +539,8 @@ def test_system_abuse_is_denied(argv):
 def test_apt_commands_used_for_updates():
     allowed('/usr/bin/apt-get', '-o', 'Dpkg::Lock::Timeout=120', 'update')
     allowed('/usr/bin/apt-get', '-o', 'Dpkg::Lock::Timeout=120', 'upgrade', '-y')
+    keep = ['-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold']
+    allowed('/usr/bin/apt-get', '-o', 'Dpkg::Lock::Timeout=120', *keep, 'upgrade', '-y', '--with-new-pkgs')
     allowed('/usr/bin/apt-get', '-o', 'Dpkg::Lock::Timeout=120', 'install', '-y', 'samba', 'python3-pyotp')
     allowed('/usr/bin/apt-get', 'install', '-y', '--no-install-recommends', 'python3-pyotp')
     allowed('/usr/bin/apt-get', '-o', 'Dpkg::Lock::Timeout=120', 'install', '-f', '-y')
@@ -545,6 +558,8 @@ def test_apt_commands_used_for_updates():
     ['/usr/bin/apt-get', 'install', '-y', '/tmp/evil.deb'],
     ['/usr/bin/apt-get', 'install', '-y', './evil.deb'],
     ['/usr/bin/apt-get', 'source', 'bash'],
+    ['/usr/bin/apt-get', '-o', 'Dpkg::Options::=--force-all', 'upgrade', '-y'],
+    ['/usr/bin/apt-get', '-o', 'Dpkg::Options::=--pre-invoke=id', 'upgrade', '-y'],
     ['/usr/bin/apt-get', '-o', 'Dir::Etc::sourcelist=/tmp/x.list', 'update'],
     ['/usr/bin/dpkg', '-i', '/tmp/evil.deb'],
     ['/usr/bin/dpkg', '--force-all', '-i', '/var/lib/alvaos/updates/x.deb'],
@@ -554,9 +569,9 @@ def test_package_abuse_is_denied(argv):
     denied(*argv)
 
 
-def test_dpkg_only_installs_from_the_update_cache_and_is_staged():
-    plan = allowed('/usr/bin/dpkg', '-i', '/var/lib/alvaos/updates/offline/tool.deb')
-    assert plan.stage == {1: 'deb'}
+def test_dpkg_never_installs_a_package():
+    # a package's own scripts run as root, so a .deb the backend can write is a root shell
+    denied('/usr/bin/dpkg', '-i', '/var/lib/alvaos/updates/offline/tool.deb')
 
 
 # ── Docker ───────────────────────────────────────────────────────────────────
@@ -635,7 +650,7 @@ def test_compose_allows_normal_app_settings():
 
     p.check_compose(yaml.safe_dump({'services': {'jellyfin': {
         'image': 'jellyfin/jellyfin',
-        'volumes': ['/mnt/alvaos/main/apps/jellyfin/config:/config', '/srv/media:/media:ro', 'cache:/cache'],
+        'volumes': ['/mnt/alvaos/main/apps/jellyfin/config:/config', '/mnt/alvaos/main/media:/media:ro', 'cache:/cache'],
         'devices': ['/dev/dri:/dev/dri'],
         'cap_add': ['NET_ADMIN'],
     }}}).encode())
@@ -690,6 +705,7 @@ def test_smart_self_tests_and_logs():
     allowed('/usr/sbin/smartctl', '-t', 'short', '/dev/sdb')
     allowed('/usr/sbin/smartctl', '-t', 'long', '-d', 'sat', '/dev/sdb')
     allowed('/usr/sbin/smartctl', '-n', 'standby', '-H', '-A', '-l', 'selftest', '-j', '/dev/sdb')
+    allowed('/usr/sbin/smartctl', '-n', 'standby', '-H', '-A', '-d', 'sat', '-j', '/dev/sdb')
     # Only the read-only test kinds; no aborting, offline or vendor tests.
     denied('/usr/sbin/smartctl', '-t', 'offline', '/dev/sdb')
     denied('/usr/sbin/smartctl', '-X', '/dev/sdb')
@@ -731,7 +747,7 @@ def test_listing_and_copying_stay_in_the_data_directories(argv):
 
 
 def test_degraded_mount_and_soft_conversion():
-    allowed('/usr/bin/mount', '-o', 'degraded', '-U', '12345678-1234-1234-1234-123456789abc', '/mnt/alvaos/main')
+    pool_mount('/usr/bin/mount', '-o', 'degraded', '-U', '12345678-1234-1234-1234-123456789abc', '/mnt/alvaos/main')
     denied('/usr/bin/mount', '-o', 'degraded,rw', '-U', '12345678-1234-1234-1234-123456789abc', '/mnt/alvaos/main')
     denied('/usr/bin/mount', '-o', 'degraded', '-U', '12345678-1234-1234-1234-123456789abc', '/etc')
     allowed('/usr/bin/btrfs', 'balance', 'start', '-dconvert=raid1,soft', '-mconvert=raid1,soft', '/mnt/alvaos/main')
@@ -760,7 +776,7 @@ def test_big_numbers_for_uploads_over_ten_gigabytes():
 def test_backup_disk_copies_are_allowed():
     allowed('/usr/bin/btrfs', 'send', '-p', '/mnt/alvaos/main/.alvaos-snapshots/x/a', '/mnt/alvaos/main/.alvaos-snapshots/x/b')
     assert allowed('/usr/bin/btrfs', 'receive', '/mnt/alvaos/usb/.alvaos-copies/main__Family').background
-    allowed('/usr/bin/mount', '-U', '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', '/mnt/alvaos/usb')
+    pool_mount('/usr/bin/mount', '-U', '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', '/mnt/alvaos/usb')
     allowed('/usr/bin/umount', '/mnt/alvaos/usb')
     allowed('/usr/bin/btrfs', 'subvolume', 'delete', '/mnt/alvaos/usb/.alvaos-copies/main__Family/a')
     denied('/usr/bin/btrfs', 'receive', '/etc')
@@ -815,7 +831,7 @@ def test_mount_by_uuid_never_takes_the_system_disk():
     system = FakeSystem(links={f'/dev/disk/by-uuid/{uuid}': '/dev/sda2'}, system_disks=('sda',))
     denied('/usr/bin/mount', '-U', uuid, '/mnt/alvaos/main', system=system)
     pool = FakeSystem(links={f'/dev/disk/by-uuid/{uuid}': '/dev/sdb1'}, system_disks=('sda',))
-    allowed('/usr/bin/mount', '-U', uuid, '/mnt/alvaos/main', system=pool)
+    pool_mount('/usr/bin/mount', '-U', uuid, '/mnt/alvaos/main', system=pool)
 
 
 def test_samba_wins_hook_runs_a_program_and_is_denied():
@@ -853,3 +869,60 @@ def test_apt_purge_only_the_leftovers_of_a_refused_nvidia_install():
     denied('/usr/bin/apt-get', '-y', 'purge', 'openssh-server')
     denied('/usr/bin/apt-get', '-y', 'purge', 'alvaos-system')
     denied('/usr/bin/apt-get', '-y', 'purge')
+
+
+@pytest.mark.parametrize('volume', ['/:/h', '/var:/h', '/var/lib:/h', '/opt:/h', '/tmp:/h', '/etc:/h', './x:/h'])
+def test_compose_bind_mounts_only_come_from_data_folders(volume):
+    with pytest.raises(p.PolicyError):
+        p.check_compose(f'services:\n  a:\n    image: x\n    volumes: ["{volume}"]\n'.encode(), lambda x: x)
+
+
+def test_compose_bind_mounts_need_a_mounted_pool_for_the_helper():
+    text = b'services:\n  a:\n    image: x\n    volumes: ["/mnt/alvaos/main/a:/h"]\n'
+    p.check_compose(text, lambda x: x, mounted=lambda pool: pool == '/mnt/alvaos/main')
+    with pytest.raises(p.PolicyError):
+        p.check_compose(text, lambda x: x, mounted=lambda pool: False)
+
+
+@pytest.mark.parametrize('text', [
+    'services:\n  a:\n    image: x\n    post_start: [{command: id, privileged: true}]\n',
+    'services:\n  a:\n    image: x\n    use_api_socket: true\n',
+    'services:\n  a:\n    image: x\n    volumes: ["v:/h"]\nvolumes:\n  v: {driver_opts: {o: bind, device: etc}}\n',
+])
+def test_compose_newer_keys_and_relative_volume_devices_are_denied(text):
+    with pytest.raises(p.PolicyError):
+        p.check_compose(text.encode(), lambda x: x)
+
+
+@pytest.mark.parametrize('evil', [
+    b'[x]\n   root pre exec = /bin/sh\n', b'[x]\n   roo t pree xec = /bin/sh\n',
+    b'[x]\n   vfs object = /mnt/alvaos/main/evil\n', b'[global]\n   passdb backend = /mnt/alvaos/main/evil.so\n',
+    b'[x]\n   comment = a \\\n',
+])
+def test_smb_conf_takes_only_alvaos_settings_however_they_are_spelled(evil):
+    with pytest.raises(p.PolicyError):
+        smb_plan().stdin_check(DEBIAN_SMB_CONF + evil)
+
+
+@pytest.mark.parametrize('line', [
+    b'/mnt/alvaos/main/a *(rw,no_root_\\\nsquash)\n', b'/mnt/alvaos/main/a *(rw,all_squash,anonuid=0)\n',
+    b'"/mnt/alvaos/main/a b/../../../../etc" *(rw)\n',
+])
+def test_exports_cannot_be_disguised(line):
+    with pytest.raises(p.PolicyError):
+        p.check_exports(line, b'', lambda x: x)
+
+
+def test_password_hashes_cannot_be_asked_for():
+    denied('/usr/bin/getent', 'shadow')
+    denied('/usr/bin/getent', 'gshadow', 'root')
+
+
+def test_a_stream_is_only_received_where_setuid_does_not_work():
+    class Unmounted(FakeSystem):
+        def is_mounted(self, path):
+            return False
+
+    denied('/usr/bin/btrfs', 'receive', '/var/lib/alvaos/x')
+    denied('/usr/bin/btrfs', 'receive', '/srv/x')
+    denied('/usr/bin/btrfs', 'receive', '/mnt/alvaos/notapool', system=Unmounted())

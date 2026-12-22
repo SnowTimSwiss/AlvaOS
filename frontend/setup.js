@@ -17,7 +17,8 @@
     const USER_RE = /^[a-z_][a-z0-9_-]{1,31}$/;
     const SHARE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/;
     const RESERVED_USERS = ['root', 'alvaos', 'admin'];
-    const POOL_NAME = 'main';
+    const POOL_NAME = 'main';   // unless the person types their own
+    const POOL_NAME_RE = /^[a-z0-9]([a-z0-9_-]{0,61}[a-z0-9])?$/;   // as the NAS checks it
     const KIND_LABEL = { hdd: 'Hard disk', ssd: 'SSD', usb: 'USB disk' };
     const RAID_TEXT = {
         raid1: ['Safe: a copy on two disks'],
@@ -42,6 +43,7 @@
         share: null,         // { name, guest, person }
         backup: false,
         backupTried: false,
+        poolName: '',        // what was typed for new storage; empty means the default
         nameFailed: false,
         ip: '',
     };
@@ -448,7 +450,21 @@
         const hints = [];
         if (candidates.some((d) => diskHealth(d).level === 'bad')) hints.push('Failing: the disk may stop working soon, better leave it out.');
         if (candidates.some((d) => d.usage?.role !== 'other_pool' && hasFiles(d))) hints.push('Has old files: they are erased if you pick the disk.');
-        block.innerHTML = `<div class="disk-tiles">${tiles}</div>${hints.length ? `<small class="tiles-hint">${hints.join(' ')}</small>` : ''}<div id="protection-field"></div>`;
+        block.innerHTML = `<div class="disk-tiles">${tiles}</div>${hints.length ? `<small class="tiles-hint">${hints.join(' ')}</small>` : ''}<div id="protection-field"></div>
+            <div class="field" id="pool-name-field">
+                <label for="pool-name">Name of your storage (optional)</label>
+                <input type="text" id="pool-name" value="${esc(state.poolName)}" placeholder="${POOL_NAME}" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="63" aria-describedby="pool-name-hint">
+                <small id="pool-name-hint" aria-live="polite"></small>
+            </div>`;
+        const nameInput = $('pool-name');
+        nameInput.addEventListener('input', () => {
+            // Capital letters are not allowed: make them small instead of complaining.
+            const at = nameInput.selectionStart;
+            nameInput.value = nameInput.value.toLowerCase();
+            nameInput.setSelectionRange(at, at);
+            state.poolName = nameInput.value.trim();
+            updateStorageChoice();
+        });
         block.querySelectorAll('.disk-pick').forEach((input) => input.addEventListener('change', updateStorageChoice));
     }
 
@@ -516,7 +532,12 @@
             };
         });
         state.plan = picks.length ? { mode: 'new', devices, raid, usable: usableBytes(sizes, { raid1: 2, raid1c3: 3 }[raid] || 1) } : null;
-        setButtons({ next: 'Continue', nextEnabled: picks.length > 0, skip: true });
+        $('pool-name-field').hidden = !picks.length;
+        const nameOk = !state.poolName || POOL_NAME_RE.test(state.poolName);
+        $('pool-name-hint').className = nameOk ? '' : 'bad';
+        $('pool-name-hint').textContent = nameOk ? ''
+            : 'Letters, numbers, - and _ only, no spaces. Start and end with a letter or number.';
+        setButtons({ next: 'Continue', nextEnabled: picks.length > 0 && nameOk, skip: true });
     }
 
     async function submitStorage(lookAgain) {
@@ -612,7 +633,7 @@
         } else if (plan && plan.mode === 'new') {
             const [title] = RAID_TEXT[plan.raid] || RAID_TEXT.single;
             parts.push(group('Storage', change('storage', 'Change'), `
-                <p><strong>${formatBytes(plan.usable)}</strong> · ${esc(plan.devices.length === 1 ? 'One disk' : title)}</p>
+                <p><strong>${esc(state.poolName || POOL_NAME)}</strong> · ${formatBytes(plan.usable)} · ${esc(plan.devices.length === 1 ? 'One disk' : title)}</p>
                 ${plan.devices.length === 1 ? '<p class="review-risk">No copy: if the disk fails, its files are lost.</p>' : ''}
                 <ul class="review-disks">${plan.devices.map((d) => `<li><span>Disk ${d.number} · ${esc(d.model)} · ${formatBytes(d.bytes)}${d.serial ? ` · ${esc(d.serial)}` : ''}</span>${
                     d.hasFiles ? `<small class="review-risk">${esc(d.filesText)}. They will be erased.</small>` : ''}</li>`).join('')}</ul>`));
@@ -721,8 +742,9 @@
             }
             const devices = plan.devices.map((d) => d.path);
             const raid = devices.length >= 2 ? plan.raid : 'single';
-            const result = await api('/storage/pools', { method: 'POST', json: { name: POOL_NAME, devices, raid_level: raid } });
-            state.pool = { id: result.pool_id, name: POOL_NAME, mount_point: result.mount_point || `/mnt/alvaos/${POOL_NAME}`, how: 'created', raid, disks: devices.length };
+            const name = state.poolName || POOL_NAME;
+            const result = await api('/storage/pools', { method: 'POST', json: { name, devices, raid_level: raid } });
+            state.pool = { id: result.pool_id, name, mount_point: result.mount_point || `/mnt/alvaos/${name}`, how: 'created', raid, disks: devices.length };
         } catch (e) {
             let sentence = 'Storage could not be set up.';
             if (!erasedFiles && !state.wiped.size && e.status && e.status < 500) sentence += ' Nothing was erased.';

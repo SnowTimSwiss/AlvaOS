@@ -25,6 +25,9 @@ class FakeSystem(p.System):
     def busy_devices(self):
         return self._busy
 
+    def is_mounted(self, path):
+        return True
+
     def uid_of(self, user):
         return self.users.get(user)
 

@@ -543,3 +543,12 @@ def test_a_file_too_big_for_a_chat_is_refused(monkeypatch):
     monkeypatch.setattr(fo, "TEXT_MAX_FILE", 10)
     with pytest.raises(fo.FileOpError, match="too big"):
         fo.text_of("a.txt", io.BytesIO(b"x" * 100))
+
+
+def test_a_link_on_the_way_is_not_followed(tmp_path):
+    (tmp_path / 'private' / 'sub').mkdir(parents=True)
+    (tmp_path / 'shared').mkdir()
+    (tmp_path / 'shared' / 'peek').symlink_to(tmp_path / 'private')
+    with pytest.raises(fo.FileOpError):
+        fo.list_dir(str(tmp_path / 'shared' / 'peek' / 'sub'), root=str(tmp_path))
+

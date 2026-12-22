@@ -454,6 +454,7 @@ function openPoolSettings() {
     const dlg = openDialog({
         title: 'Backup settings',
         className: 'bk-settings',
+        steps: [({ $ }) => { $('#ps-keep-wrap').hidden = false; $('#ps-disk-state').textContent = 'A USB disk is set up, last copy yesterday'; }],
         body: `
             <div class="bk-field">
                 <span class="setting-label">Back up automatically</span>
@@ -627,7 +628,7 @@ async function runSystemBackupNow(event) {
 // ----------------------------------------------------------------------------
 
 function restorePasswordNeeded() {
-    return !!buddySettings?.encryption_enabled;
+    return !!(buddySettings?.ask_before_restore && buddySettings?.encryption_enabled);
 }
 
 function showRebootRequiredDialog() {
@@ -697,6 +698,7 @@ function openPoolRestore(startSource) {
     const flow = openFlow({
         title: 'Restore',
         start: first ? 'when' : 'what',
+        measure: () => [...(first ? [] : ['what']), ...folders().map(([source]) => ['when', { source }])],
         screens: {
             what: () => {
                 const list = folders();
@@ -779,19 +781,20 @@ function openPointsManager(kind) {
     const all = () => (system ? systemPoints : poolPoints.filter((p) => p.snapshot_class !== 'copy'));
     const sources = [...new Set(all().map((p) => p.source_path))].sort((a, b) => sourceLabel(a).localeCompare(sourceLabel(b)));
     let source = sources[0];
+    const rows = (list) => list.map((p, i) => `<div class="pm-row"><span>${esc(backupFormatDate(p.created_at))}</span>
+                <button type="button" class="bk-danger-link" data-index="${i}">Delete</button></div>`).join('');
     const dlg = openDialog({
         title: system ? 'System restore points' : 'Restore points',
         className: 'bk-settings',
+        // As tall as the folder with the most restore points needs.
+        steps: system ? [] : sources.map((x) => ({ $ }) => { $('#pm-list').innerHTML = rows(all().filter((p) => p.source_path === x)); }),
         body: `${!system && sources.length > 1 ? `<div class="bk-field"><select id="pm-source" class="select-input" aria-label="Folder">${sources.map((x) => `<option value="${esc(x)}">${esc(sourceLabel(x))}</option>`).join('')}</select></div>` : ''}
             <div id="pm-list" class="pm-list"></div>`,
         actions: '<button type="button" class="btn-secondary" data-close>Close</button>',
     });
     const draw = () => {
         const list = all().filter((p) => system || p.source_path === source);
-        dlg.$('#pm-list').innerHTML = list.length
-            ? list.map((p, i) => `<div class="pm-row"><span>${esc(backupFormatDate(p.created_at))}</span>
-                <button type="button" class="bk-danger-link" data-index="${i}">Delete</button></div>`).join('')
-            : '<p class="flow-lead">No restore points.</p>';
+        dlg.$('#pm-list').innerHTML = list.length ? rows(list) : '<p class="flow-lead">No restore points.</p>';
         dlg.$$('#pm-list [data-index]').forEach((btn) => btn.addEventListener('click', async () => {
             if (await deleteRestorePoint(list[Number(btn.dataset.index)].snapshot_path)) draw();
         }));
@@ -806,6 +809,7 @@ function openBuddyCopiesManager(nodeId) {
     const dlg = openDialog({
         title: `Copies at ${esc(name)}\u2019s`,
         className: 'bk-settings',
+        steps: [{ room: 260 }],
         body: '<div id="pm-list" class="pm-list"><div class="flow-loading">Looking&hellip;</div></div>',
         actions: '<button type="button" class="btn-secondary" data-close>Close</button>',
     });
@@ -837,6 +841,7 @@ function openSystemRestore() {
     const flow = openFlow({
         title: 'Go back',
         start: 'when',
+        measure: () => ['when', ...(systemPoints.length ? [['confirm', { point: systemPoints[0] }]] : [])],
         screens: {
             when: () => ({
                 title: 'Go back to when?',
@@ -962,7 +967,6 @@ function renderBuddyStatus() {
                 <div class="menu-wrap"><button type="button" class="menu-btn" aria-label="More for ${esc(buddyName(peer))}" aria-haspopup="menu" aria-expanded="false">&#8943;</button>
                     <div class="menu-pop" role="menu">
                         <button type="button" role="menuitem" class="menu-item buddy-test-btn" data-node-id="${node}">Test connection</button>
-                        <button type="button" role="menuitem" class="menu-item buddy-system-btn" data-node-id="${node}">Send AlvaOS itself now&hellip;</button>
                         <button type="button" role="menuitem" class="menu-item danger buddy-remove-btn" data-node-id="${node}">Remove buddy&hellip;</button>
                     </div>
                 </div>
@@ -1137,12 +1141,12 @@ function openBuddySettings() {
                 ${incomingSelectHtml('bs-path', buddySettings.incoming_path || '')}
             </div>
             <div class="bk-field">
-                <span class="setting-label">Ask for a password before restoring</span>
-                <div class="bk-line">${toggleHtml('bs-ask', !!buddySettings.encryption_enabled, 'Ask for a password before restoring')}</div>
-                <div id="bs-pass-wrap" class="flow-pass">
-                    <label class="setting-label" for="bs-pass">${hasPassword ? 'New password (leave empty to keep it)' : 'Password (at least 8 characters)'}</label>
+                <div class="flow-pass">
+                    <label class="setting-label" for="bs-pass">${hasPassword ? 'New backup password (leave empty to keep it)' : 'Backup password (at least 8 characters)'}</label>
                     <input id="bs-pass" type="password" class="select-input" autocomplete="new-password">
                 </div>
+                <span class="setting-label">Ask for it before restoring on this NAS</span>
+                <div class="bk-line">${toggleHtml('bs-ask', !!(buddySettings.ask_before_restore && buddySettings.encryption_enabled), 'Ask for the backup password before restoring')}</div>
             </div>
             <details class="bk-more"><summary>Connection details</summary>
                 <div class="bk-more-body">
@@ -1162,20 +1166,17 @@ function openBuddySettings() {
             <button type="button" class="btn-secondary" data-close>Cancel</button>
             <button type="button" class="btn-primary" id="bs-save">Save</button>`,
     });
-    const sync = () => { dlg.$('#bs-pass-wrap').hidden = !dlg.$('#bs-ask').checked; };
-    sync();
-    dlg.$('#bs-ask').addEventListener('change', sync);
     dlg.$('#bs-reconnect').addEventListener('click', restartBuddyTunnel);
     dlg.$('#bs-kit').addEventListener('click', () => { dlg.close(); importRecoveryKit(); });
     dlg.$('#bs-save').addEventListener('click', async (event) => {
         const ask = dlg.$('#bs-ask').checked;
         const password = dlg.$('#bs-pass').value.trim();
-        if (ask && !hasPassword && password.length < 8) {
+        if ((ask || password) && !hasPassword && password.length < 8) {
             backupNotify('Choose a password with at least 8 characters.', 'warning');
             return;
         }
-        const changes = { incoming_path: dlg.$('#bs-path').value, encryption_enabled: ask };
-        if (ask && password) changes.encryption_password = password;
+        const changes = { incoming_path: dlg.$('#bs-path').value, ask_before_restore: ask };
+        if (password) { changes.encryption_enabled = true; changes.encryption_password = password; }
         event.target.disabled = true;
         if (await saveBuddyGlobal(changes)) {
             backupNotify('Settings saved', 'success');
@@ -1223,6 +1224,7 @@ function openBuddyPairing() {
             else loadBuddyStatus();
         },
         start: 'choose',
+        measure: ['choose', 'make', ['show', { token: 'x'.repeat(240) }], 'paste'],
         screens: {
             choose: () => ({
                 body: `
@@ -1297,14 +1299,14 @@ function openBuddyPairing() {
     });
 }
 
-// After pairing: what goes to the buddy, when, how much space they get here and, for the
-// first buddy, whether restoring asks for a password. The same fields are under Settings later.
+// After pairing: what goes to the buddy, when, how much space they get here and, once, the
+// backup password. The same fields are under Settings later.
 function openBuddySetup(peer, { first = false } = {}) {
     if (!peer || !peer.node_id) { loadBuddyStatus(); return; }
     const name = buddyName(peer);
     const shares = shareSources().map((s) => s.path);
     const poolSources = (backupSettings.pool_backup?.sources || []).filter((p) => shares.includes(p));
-    const askPassword = first && !buddySettings.encryption_password_set;
+    const askPassword = !buddySettings.encryption_password_set;
     const s = {
         sources: poolSources.length ? poolSources : shares,
         interval: 1440,
@@ -1318,6 +1320,7 @@ function openBuddySetup(peer, { first = false } = {}) {
     const flow = openFlow({
         title: `Set up ${name}`,
         start: 'what',
+        measure: () => ['what', 'when', 'space', ...(askPassword ? ['password'] : []), 'done'],
         onClose: () => loadBuddyStatus(),
         screens: {
             what: ({ dlg }) => ({
@@ -1358,34 +1361,32 @@ function openBuddySetup(peer, { first = false } = {}) {
                 }),
             }),
             password: ({ dlg }) => ({
-                title: 'Ask for a password before restoring?',
+                title: 'Choose a backup password',
                 body: `
-                    <div class="flow-choices">
-                        <label class="bk-check"><input type="radio" name="flow-ask" value="no"${s.ask ? '' : ' checked'}><span><strong>No</strong> &ndash; restoring needs only your AlvaOS sign-in</span></label>
-                        <label class="bk-check"><input type="radio" name="flow-ask" value="yes"${s.ask ? ' checked' : ''}><span><strong>Yes</strong> &ndash; also ask for a restore password</span></label>
-                    </div>
-                    <div id="flow-pass-wrap" class="flow-pass"${s.ask ? '' : ' hidden'}>
-                        <label class="setting-label" for="flow-pass">Restore password (at least 8 characters)</label>
+                    <p class="flow-lead">It locks your copies, so ${esc(name)} cannot read them. You need it to get them back on a new NAS. Write it down: nobody can reset it.</p>
+                    <div class="flow-pass">
+                        <label class="setting-label" for="flow-pass">Backup password (at least 8 characters)</label>
                         <input id="flow-pass" type="password" class="select-input" autocomplete="new-password">
-                    </div>`,
+                        <label class="setting-label" for="flow-pass2" style="margin-top:12px">Repeat it</label>
+                        <input id="flow-pass2" type="password" class="select-input" autocomplete="new-password">
+                    </div>
+                    <label class="bk-check" style="margin-top:12px"><input type="checkbox" id="flow-ask"${s.ask ? ' checked' : ''}><span>Also ask for it before restoring on this NAS</span></label>`,
                 actions: next('Save'),
-                mount: () => {
-                    dlg.$$('input[name="flow-ask"]').forEach((el) => el.addEventListener('change', () => {
-                        dlg.$('#flow-pass-wrap').hidden = el.value !== 'yes' || !el.checked;
-                    }));
-                    dlg.$('#flow-next').addEventListener('click', (event) => {
-                        s.ask = dlg.$('input[name="flow-ask"]:checked')?.value === 'yes';
-                        s.password = dlg.$('#flow-pass').value.trim();
-                        if (s.ask && s.password.length < 8) { backupNotify('Choose a password with at least 8 characters.', 'warning'); return; }
-                        save(event.target);
-                    });
-                },
+                mount: () => dlg.$('#flow-next').addEventListener('click', (event) => {
+                    s.password = dlg.$('#flow-pass').value.trim();
+                    s.ask = dlg.$('#flow-ask').checked;
+                    if (s.password.length < 8) { backupNotify('Choose a password with at least 8 characters.', 'warning'); return; }
+                    if (s.password !== dlg.$('#flow-pass2').value.trim()) { backupNotify('The passwords do not match.', 'warning'); return; }
+                    save(event.target);
+                }),
             }),
             done: () => ({
                 title: 'All set',
                 body: `<div class="flow-done"><span class="flow-check" aria-hidden="true"><i data-lucide="circle-check" aria-hidden="true"></i></span>
                     <h3>${esc(name)} is your buddy now</h3>
-                    <p>${s.interval > 0
+                    <p>${s.password
+        ? 'The first copy is being sent now.'
+        : s.interval > 0
         ? `The first copy goes ${s.interval >= 1440 ? `at ${esc(s.time)}` : 'within the hour'}. You can send one now from the list, too.`
         : 'Send a copy any time with Send now.'}</p></div>`,
                 actions: '<button type="button" class="btn-primary" data-close>Done</button>',
@@ -1404,7 +1405,7 @@ function openBuddySetup(peer, { first = false } = {}) {
         let globalOk = true;
         const changes = {};
         if (s.path && s.path !== buddySettings.incoming_path) changes.incoming_path = s.path;
-        if (s.ask) { changes.encryption_enabled = true; changes.encryption_password = s.password; }
+        if (s.password) { changes.encryption_enabled = true; changes.encryption_password = s.password; changes.ask_before_restore = s.ask; }
         if (ok && Object.keys(changes).length) globalOk = await saveBuddyGlobal(changes);
         if (ok && globalOk) flow.go('done');
         else button.disabled = false;
@@ -1452,12 +1453,12 @@ function openBuddyRestore() {
     const label = (path) => (isSystem(path) ? 'AlvaOS itself' : sourceLabel(path));
     const groups = () => {
         const map = new Map();
-        buddyRemoteSnapshots.forEach((item) => {
+        buddyRemoteSnapshots.filter((item) => !isSystem(item.source_path)).forEach((item) => {
             const key = String(item.source_path || '');
             if (!map.has(key)) map.set(key, []);
             map.get(key).push(item);
         });
-        return [...map.entries()].sort((a, b) => (isSystem(a[0]) - isSystem(b[0])) || label(a[0]).localeCompare(label(b[0])));
+        return [...map.entries()].sort((a, b) => label(a[0]).localeCompare(label(b[0])));
     };
     const needsPassword = (item) => (item.kind === 'vault' ? Boolean(item.needs_passphrase) : Boolean(item.encrypted));
     const peerName = () => buddyName(buddyFindPeer(selectedBuddyRestorePeerId));
@@ -1466,18 +1467,31 @@ function openBuddyRestore() {
         const list = groups();
         const vault = buddyRemoteVault || {};
         const usage = vault.size_bytes ? `Using ${backupFormatBytes(vault.size_bytes - (vault.free_bytes || 0))} at ${peerName()}\u2019s` : '';
-        return `${list.length ? `<div class="flow-choices scroll">${list.map(([source, items]) => `
+        const oldSystem = buddyRemoteSnapshots.some((item) => isSystem(item.source_path));
+        return `<div class="flow-choices scroll">
+            <button type="button" class="flow-choice" data-config>
+                <span class="fc-ic"><i data-lucide="settings" aria-hidden="true"></i></span>
+                <span><strong>NAS settings and accounts</strong><small>For a new NAS: people, shared folders, apps, phones.</small></span>
+            </button>${list.map(([source, items]) => `
             <button type="button" class="flow-choice" data-source="${esc(source)}">
-                <span class="fc-ic"><i data-lucide="${isSystem(source) ? 'server' : 'folder'}" aria-hidden="true"></i></span>
-                <span><strong>${esc(label(source))}</strong><small>${items.length} cop${items.length === 1 ? 'y' : 'ies'}, newest ${esc(backupWhen(items[0].created_at))}${isSystem(source) ? ' \u00b7 needs a restart' : ''}</small></span>
-            </button>`).join('')}</div>`
-            : `<p class="flow-lead">${esc(peerName())} has no copies from you yet.</p>`}
+                <span class="fc-ic"><i data-lucide="folder" aria-hidden="true"></i></span>
+                <span><strong>${esc(label(source))}</strong><small>${items.length} cop${items.length === 1 ? 'y' : 'ies'}, newest ${esc(backupWhen(items[0].created_at))}</small></span>
+            </button>`).join('')}</div>
+            ${list.length ? '' : `<p class="flow-lead">${esc(peerName())} has no folders from you yet.</p>`}
+            ${oldSystem ? '<p class="bk-hint">An old copy of AlvaOS itself is still kept there. It cannot be put back: install AlvaOS again, then restore settings and folders.</p>' : ''}
             <div class="flow-foot"><span class="metric-sub">${esc(usage)}</span><button type="button" class="btn-quiet" id="flow-refresh">Check again</button></div>`;
     };
 
     const flow = openFlow({
         title: 'Restore from a buddy',
         start: peers.length > 1 ? 'who' : 'what',
+        // What the buddy keeps is only known after asking: room is kept for it.
+        measure: () => [
+            ...(peers.length > 1 ? ['who'] : []),
+            { title: `What do you want back from ${peers.map(buddyName).sort((a, b) => b.length - a.length)[0]}?`, body: '<div style="height:300px"></div>', back: peers.length > 1 },
+            ['confirm', { item: { source_path: shareSources()[0]?.path || '/', created_at: new Date().toISOString(), encrypted: true } }],
+            { title: 'Restore these settings?', body: '<div style="height:400px"></div>', actions: '<button type="button" class="btn-primary">Restore settings</button>', back: true },
+        ],
         screens: {
             who: () => ({
                 title: 'From which buddy?',
@@ -1492,6 +1506,7 @@ function openBuddyRestore() {
                     dlg.body.innerHTML = whatBody();
                     if (window.renderAlvaIcons) window.renderAlvaIcons(dlg.dialog);
                     dlg.$$('[data-source]').forEach((el) => el.addEventListener('click', () => flow.go('when', { node: selectedBuddyRestorePeerId, source: el.dataset.source })));
+                    dlg.$('[data-config]').addEventListener('click', () => flow.go('config', { node: selectedBuddyRestorePeerId }));
                     dlg.$('#flow-refresh').addEventListener('click', async (event) => {
                         event.target.disabled = true;
                         event.target.textContent = 'Checking\u2026';
@@ -1518,14 +1533,11 @@ function openBuddyRestore() {
             },
             confirm: ({ data }) => {
                 const item = data.item;
-                const system = isSystem(item.source_path);
                 const needPass = needsPassword(item);
-                const go = system ? 'Restore AlvaOS' : 'Restore folder';
+                const go = 'Restore folder';
                 return {
-                    title: system ? 'Restore AlvaOS itself?' : 'Put the folder back?',
-                    body: `<p class="flow-lead">${system
-                        ? `AlvaOS goes back to ${esc(peerName())}&rsquo;s copy from ${esc(backupWhen(item.created_at).replace(/^on /, ''))} the next time it restarts.`
-                        : `<strong>${esc(label(item.source_path))}</strong> goes back to how it was ${esc(backupWhen(item.created_at))}. What is there now is kept aside, not deleted.`}</p>
+                    title: 'Put the folder back?',
+                    body: `<p class="flow-lead"><strong>${esc(label(item.source_path))}</strong> goes back to how it was ${esc(backupWhen(item.created_at))}. What is there now is kept aside, not deleted.</p>
                         ${needPass ? passwordFieldHtml('flow-pass') : ''}`,
                     actions: `<button type="button" class="btn-primary" id="flow-go">${go}</button>`,
                     mount: (dlg) => {
@@ -1552,8 +1564,106 @@ function openBuddyRestore() {
                     },
                 };
             },
+            config: ({ data, dlg }) => buddyConfigScreen(flow, dlg, data.node),
+            configconfirm: ({ data, dlg }) => buddyConfigConfirm(flow, dlg, data),
+            configdone: ({ data }) => buddyConfigDone(data.result),
         },
     });
+}
+
+// The NAS's own settings on a buddy (buddy_restore.py): pick a copy, see what is in it, restore.
+async function buddyConfigApi(action, body) {
+    const response = await backupApi(`/backup/buddy/config/${action}`, { method: 'POST', json: body });
+    return { response, data: await backupReadJson(response) };
+}
+
+// A screen that loads says so; if the person has moved on meanwhile, the answer is dropped.
+const flowLoading = '<div class="flow-loading">Looking&hellip;</div>';
+
+function buddyConfigScreen(flow, dlg, node) {
+    const load = async (passphrase) => {
+        const marker = dlg.body.firstElementChild;
+        const { response, data } = await buddyConfigApi('list', { node_id: node, encryption_passphrase: passphrase || undefined });
+        if (dlg.closed || !marker.isConnected) return;
+        flow.actions('');
+        if (!response || !response.ok || !data) {
+            if (/password/i.test(data?.error || '')) {
+                dlg.body.innerHTML = `${passwordFieldHtml('flow-pass', 'Backup password')}
+                    <p class="bk-hint">${passphrase ? 'That password did not open your copies.' : 'The one you chose on your old NAS.'}</p>`;
+                flow.actions('<button type="button" class="btn-primary" id="flow-unlock">Unlock</button>');
+                dlg.$('#flow-unlock').addEventListener('click', () => {
+                    const value = dlg.$('#flow-pass').value;
+                    if (value) { dlg.body.innerHTML = flowLoading; flow.actions(''); load(value); }
+                });
+            } else dlg.body.innerHTML = `<p class="flow-lead">${esc(backupPlain(data?.error, 'Your settings could not be read.'))}</p>`;
+            return;
+        }
+        const copies = data.copies || [];
+        dlg.body.innerHTML = copies.length
+            ? whenListHtml(copies, (item) => esc(timeOf(item)))
+            : '<p class="flow-lead">No copy of your settings yet. One goes with every backup from now on.</p>';
+        dlg.$$('.when-time').forEach((el) => el.addEventListener('click', () => flow.go('configconfirm', { node, entry: copies[Number(el.dataset.index)], passphrase })));
+    };
+    return { title: 'Settings from when?', body: flowLoading, mount: () => load('') };
+}
+
+function buddyConfigConfirm(flow, dlg, { node, entry, passphrase }) {
+    const request = { node_id: node, id: entry.id, encryption_passphrase: passphrase || undefined };
+    const load = async () => {
+        const marker = dlg.body.firstElementChild;
+        const { response, data } = await buddyConfigApi('preview', request);
+        if (dlg.closed || !marker.isConnected) return;
+        if (!response || !response.ok || !data) {
+            dlg.body.innerHTML = `<p class="flow-lead">${esc(backupPlain(data?.error, 'This copy could not be read.'))}</p>`;
+            return;
+        }
+        const list = (items) => (items.length ? esc(items.join(', ')) : 'none');
+        dlg.body.innerHTML = `
+            <dl class="bk-facts"><dt>From</dt><dd>${esc(data.hostname || 'your NAS')}, ${esc(backupWhen(data.created_at))}</dd>
+                <dt>People</dt><dd>${list(data.accounts)}</dd><dt>Shared folders</dt><dd>${list(data.shares)}</dd>
+                <dt>Apps</dt><dd>${list(data.apps)}</dd></dl>
+            ${data.waiting.length ? `<p class="bk-hint">Not here yet: ${list(data.waiting)}. Restore the folders first, or run this again afterwards.</p>` : ''}
+            <div style="display:grid;gap:8px;margin:12px 0">
+            <label class="bk-check"><input type="checkbox" id="flow-gone"><span>My old NAS is switched off for good</span></label>
+            ${data.devices.length ? `<label class="bk-check"><input type="checkbox" id="flow-devices" checked><span>Let these sign in again: ${list(data.devices)}</span></label>` : ''}
+            ${data.needs_replace ? '<label class="bk-check"><input type="checkbox" id="flow-replace"><span>Replace the people and settings on this NAS</span></label>' : ''}
+            </div>
+            <p class="bk-hint">Afterwards you sign in with your old NAS&rsquo;s password.</p>`;
+        flow.actions('<button type="button" class="btn-primary" id="flow-config-go">Restore settings</button>');
+        dlg.$('#flow-config-go').addEventListener('click', async (event) => {
+            if (!dlg.$('#flow-gone').checked) { backupNotify('Switch the old NAS off first, then tick the box.', 'warning'); return; }
+            if (data.needs_replace && !dlg.$('#flow-replace').checked) { backupNotify('Tick the box to replace what is on this NAS.', 'warning'); return; }
+            event.target.disabled = true;
+            event.target.textContent = 'Restoring\u2026';
+            const done = await buddyConfigApi('restore', {
+                ...request, old_nas_gone: true, replace: Boolean(data.needs_replace),
+                devices: dlg.$('#flow-devices') ? dlg.$('#flow-devices').checked : true,
+            });
+            if (!done.response || !done.response.ok || !done.data) {
+                backupNotify(backupPlain(done.data?.error, 'Your settings were not restored.'), 'error');
+                event.target.disabled = false;
+                event.target.textContent = 'Restore settings';
+                return;
+            }
+            flow.go('configdone', { result: done.data });
+        });
+    };
+    return { title: 'Restore these settings?', body: flowLoading, mount: load };
+}
+
+function buddyConfigDone(result) {
+    const notes = [];
+    if (result.accounts.length) notes.push('For network drives, set each person\u2019s password once again under Users.');
+    if (result.shares_waiting.length) notes.push(`Still waiting for their folder: ${result.shares_waiting.join(', ')}. Restore the folders, then restore settings again.`);
+    if (result.apps_missing.length) notes.push(`Install again under Apps: ${result.apps_missing.join(', ')}.`);
+    if (result.apps_ready.length) notes.push(`Not running yet, save their settings under Apps to start them: ${result.apps_ready.join(', ')}.`);
+    notes.push(...(result.problems || []));
+    notes.push('Restart the NAS once to finish.');
+    return {
+        title: 'Settings restored',
+        body: `<ul class="flow-lead">${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`,
+        actions: '<button type="button" class="btn-primary" data-close>Done</button>',
+    };
 }
 
 async function deleteBuddyRemoteSnapshot(streamId, needsPassword = false) {
@@ -1631,31 +1741,26 @@ async function testBuddyPeerConnection(nodeId) {
     await loadBuddyStatus();
 }
 
-async function sendFullSystemToBuddy(nodeId) {
-    const ok = await window.showConfirm('Send AlvaOS itself?\nAn encrypted copy of the system, which can be large. Getting it back needs a restart.', { confirmLabel: 'Send' });
-    if (ok) await syncBuddyNow(nodeId, { system: true });
-}
-
-async function syncBuddyNow(nodeId, options = {}) {
+async function syncBuddyNow(nodeId) {
     const peer = buddyFindPeer(nodeId);
     if (!peer) return;
     const payload = { node_id: nodeId };
     const sources = (peer.policy?.outgoing_sources || []).filter((p) => String(p).startsWith('/'));
-    if (options.system) payload.system = true;
-    else if (sources.length) payload.sources = sources;
+    if (sources.length) payload.sources = sources;
     else {
         backupNotify(`Choose what to send to ${buddyName(peer)} first.`, 'warning');
         openBuddyPeerSettings(nodeId);
         return;
     }
-    backupNotify(options.system ? 'Sending AlvaOS itself\u2026' : `Sending to ${buddyName(peer)}\u2026`, 'info');
+    backupNotify(`Sending to ${buddyName(peer)}\u2026`, 'info');
     const response = await backupApi('/backup/buddy/sync', { method: 'POST', json: payload });
     const data = await backupReadJson(response);
     if (!response || !response.ok || !data) {
         backupNotify(backupPlain(data?.error, 'Sending did not work'), 'error');
         return;
     }
-    const firstFailure = Array.isArray(data.failed) && data.failed.length ? String(data.failed[0]?.error || '').trim() : '';
+    const firstFailure = Array.isArray(data.failed) && data.failed.length ? String(data.failed[0]?.error || '').trim()
+        : (data.settings_sent === false ? 'Your folders were sent, but not your settings. Send again later.' : '');
     if (String(data.status || '') === 'success') backupNotify(`Sent to ${buddyName(peer)}`, 'success');
     else if (String(data.status || '') === 'partial') backupNotify(backupPlain(firstFailure, 'Sent, with warnings.'), 'warning');
     else if (firstFailure.toLowerCase().includes('peer is missing api secret')) backupNotify('Sending did not work. Remove this buddy and pair again once.', 'error');
@@ -1739,7 +1844,7 @@ function exportRecoveryKit() {
 
 // Taking over the identity of a lost NAS from its recovery kit, in steps: the file or the text, then the password.
 async function restoreFromKit(kit, passphrase) {
-    let response = await backupApi('/backup/buddy/recovery-kit/import', { method: 'POST', json: { kit, passphrase } });
+    let response = await backupApi('/backup/buddy/recovery-kit/import', { method: 'POST', json: { kit, passphrase, old_nas_gone: true } });
     let data = await backupReadJson(response);
     if (response && response.status === 409 && data?.needs_confirmation) {
         const ok = await window.showConfirm(
@@ -1747,7 +1852,7 @@ async function restoreFromKit(kit, passphrase) {
             { confirmLabel: 'Replace identity', danger: true }
         );
         if (!ok) return null;
-        response = await backupApi('/backup/buddy/recovery-kit/import', { method: 'POST', json: { kit, passphrase, replace: true } });
+        response = await backupApi('/backup/buddy/recovery-kit/import', { method: 'POST', json: { kit, passphrase, old_nas_gone: true, replace: true } });
         data = await backupReadJson(response);
     }
     if (!response || !response.ok || !data) throw new Error(backupPlain(data?.error, 'Could not restore from the recovery kit.'));
@@ -1764,7 +1869,8 @@ function importRecoveryKit() {
         ? '<label class="setting-label" for="flow-kit-file">The kit file from your old NAS</label><input id="flow-kit-file" type="file" accept=".txt,text/plain" class="select-input">'
         : '<label class="setting-label" for="flow-kit-text">The text of the kit</label><textarea id="flow-kit-text" rows="4" data-paste placeholder="ALVAKIT1..."></textarea>'}
             <label class="setting-label" for="flow-kit-pass" style="margin-top:14px">The kit&rsquo;s password</label>
-            <input id="flow-kit-pass" type="password" class="select-input" autocomplete="off">`,
+            <input id="flow-kit-pass" type="password" class="select-input" autocomplete="off">
+            <label class="bk-check" style="margin-top:14px"><input type="checkbox" id="flow-kit-gone"><span>My old NAS is switched off for good</span></label>`,
         actions: '<button type="button" class="btn-primary" id="flow-kit-go">Restore</button>',
         mount: () => {
             dlg.$('#flow-kit-go').addEventListener('click', async (event) => {
@@ -1773,6 +1879,7 @@ function importRecoveryKit() {
                 const passphrase = dlg.$('#flow-kit-pass').value;
                 if (!kit) { backupNotify(how === 'file' ? 'Choose the kit file first.' : 'Paste the kit first.', 'warning'); return; }
                 if (!passphrase) { backupNotify('Type the kit\'s password.', 'warning'); return; }
+                if (!dlg.$('#flow-kit-gone').checked) { backupNotify('Switch the old NAS off first, then tick the box.', 'warning'); return; }
                 event.target.disabled = true;
                 try {
                     const done = await restoreFromKit(kit, passphrase);
@@ -1787,6 +1894,7 @@ function importRecoveryKit() {
     });
     openFlow({
         title: 'Use a recovery kit', start: 'choose',
+        measure: ['choose', 'file', 'text', ['done', {}]],
         screens: {
             choose: () => ({
                 body: `
@@ -1801,7 +1909,8 @@ function importRecoveryKit() {
             done: ({ data }) => ({
                 title: 'Restored',
                 body: `<div class="flow-done"><span class="flow-check" aria-hidden="true"><i data-lucide="circle-check" aria-hidden="true"></i></span>
-                    <h3>This NAS has its old identity back</h3><p>${esc(data.message || 'Your buddies recognise it again.')}</p></div>`,
+                    <h3>This NAS has its old identity back</h3><p>${esc(data.message || 'Your buddies recognise it again.')}</p>
+                    <p>Next: Restore&hellip; brings back your settings and folders.</p></div>`,
                 actions: '<button type="button" class="btn-primary" data-close>Done</button>',
             }),
         },
@@ -1843,6 +1952,53 @@ async function loadBuddyStatus() {
     buddyState = data;
     buddySettings = data.settings || buddySettings || {};
     renderBuddyStatus();
+    renderPasswordMissing(data.protection);
+}
+
+// A buddy that should get folders gets nothing without a backup password: said above the tabs.
+function renderPasswordMissing(protection) {
+    let box = document.getElementById('buddy-password-missing');
+    if (protection?.state !== 'password_missing') { box?.remove(); return; }
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'buddy-password-missing';
+        box.className = 'bk-problem';
+        box.style.marginBottom = '14px';
+        document.getElementById('bk-content').prepend(box);
+    }
+    box.innerHTML = `<p><strong>${esc(backupJoinNames(protection.buddies))} has no copy of your files yet: a backup password is missing.</strong></p>
+        <button type="button" class="btn-primary">Choose password</button>`;
+    box.querySelector('button').addEventListener('click', chooseBackupPassword);
+}
+
+function chooseBackupPassword() {
+    const dlg = openDialog({
+        title: 'Choose a backup password',
+        form: true,
+        body: `
+            <p class="flow-lead">It locks your copies, so your buddy cannot read them. You need it to get them back on a new NAS. Write it down: nobody can reset it.</p>
+            <label class="setting-label" for="bp-pass">Backup password (at least 8 characters)</label>
+            <input id="bp-pass" type="password" class="select-input" autocomplete="new-password">
+            <label class="setting-label" for="bp-pass2" style="margin-top:12px">Repeat it</label>
+            <input id="bp-pass2" type="password" class="select-input" autocomplete="new-password">`,
+        actions: `
+            <button type="button" class="btn-secondary" data-close>Cancel</button>
+            <button type="submit" class="btn-primary" id="bp-save">Save and send</button>`,
+    });
+    dlg.form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const password = dlg.$('#bp-pass').value.trim();
+        if (password.length < 8) { backupNotify('Choose a password with at least 8 characters.', 'warning'); return; }
+        if (password !== dlg.$('#bp-pass2').value.trim()) { backupNotify('The passwords do not match.', 'warning'); return; }
+        dlg.$('#bp-save').disabled = true;
+        if (!await saveBuddyGlobal({ encryption_enabled: true, encryption_password: password })) {
+            dlg.$('#bp-save').disabled = false;
+            return;
+        }
+        dlg.close();
+        backupNotify('Password saved. The first copy is being sent now.', 'success');
+        await loadBuddyStatus();
+    });
 }
 
 async function loadBackupSources() {
@@ -1965,7 +2121,6 @@ function initBackupHandlers() {
         if (btn.classList.contains('buddy-send-btn')) syncBuddyNow(nodeId);
         else if (btn.classList.contains('buddy-peer-settings-btn')) openBuddyPeerSettings(nodeId);
         else if (btn.classList.contains('buddy-test-btn')) testBuddyPeerConnection(nodeId);
-        else if (btn.classList.contains('buddy-system-btn')) sendFullSystemToBuddy(nodeId);
         else if (btn.classList.contains('buddy-remove-btn')) removeBuddyPeer(nodeId);
     });
 }

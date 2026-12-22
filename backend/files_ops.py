@@ -22,7 +22,9 @@ import shutil
 import stat
 import time
 from datetime import datetime, timedelta
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Callable
+
+import hub_media_tags
 
 DATA_ROOT = '/mnt/alvaos'
 TRASH_DIR = '.alvaos-trash'
@@ -49,8 +51,9 @@ def _real(fd: int) -> str:
 
 
 def open_dir(path: str, root: str = DATA_ROOT) -> int:
-    """A directory below root, opened without following a final symlink and
-    checked on the descriptor."""
+    """A directory below root, reached without any symlink on the way, checked
+    on the descriptor. (A link in a shared or linked folder would otherwise
+    lead a visitor to whatever its owner can read.)"""
     if not isinstance(path, str) or not path.startswith('/') or '\x00' in path:
         raise FileOpError('Invalid folder.')
     try:
@@ -62,6 +65,9 @@ def open_dir(path: str, root: str = DATA_ROOT) -> int:
     if not _real(fd).startswith(root.rstrip('/') + '/'):
         os.close(fd)
         raise FileOpError('This folder is outside the storage pools.')
+    if _real(fd) != os.path.normpath(path):
+        os.close(fd)
+        raise FileOpError('Links to other folders are not followed.')
     return fd
 
 
@@ -477,6 +483,71 @@ def media(dir_path: str, root: str = DATA_ROOT, limit: int = MEDIA_LIMIT,
     for item in found:
         del item['_t']
     return {'results': found, 'complete': state['complete']}
+
+
+TAGS_BATCH = 200             # files per call
+TAGS_SECONDS = 60            # then what is done is answered; the rest is asked again
+
+
+def _reader(fd: int) -> Callable[[int, int], bytes]:
+    return lambda start, length: os.pread(fd, length, start)
+
+
+def media_tags(dir_path: str, src: BinaryIO, root: str = DATA_ROOT,
+               opened: Callable[[], None] | None = None) -> dict[str, Any]:
+    """Title, artist and so on of many audio files in one call (Hub › Media). `src` is a JSON list
+    of paths below the folder; the answer has one entry per path, in order: the tags, or None for a
+    file that could not be opened. No symlinks. All files are opened first, then `opened()` runs
+    (the helper gives up root there), then the untrusted content is read."""
+    try:
+        names = json.loads(src.read(1024 * 1024))
+    except ValueError:
+        raise FileOpError('Invalid list of files.') from None
+    if not isinstance(names, list) or len(names) > TAGS_BATCH or not all(isinstance(n, str) for n in names):
+        raise FileOpError('Invalid list of files.')
+
+    def open_file(base: int, rel: str) -> int | None:
+        parts = rel.split('/')
+        if any(p in ('', '.', '..') or '\x00' in p for p in parts):
+            return None
+        fd = os.dup(base)
+        try:
+            for part in parts[:-1]:
+                sub = _open_subdir(part, fd)
+                os.close(fd)
+                fd = sub
+            found = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
+        except OSError:
+            return None
+        finally:
+            os.close(fd)
+        if stat.S_ISREG(os.fstat(found).st_mode):
+            return found
+        os.close(found)
+        return None
+
+    base = open_dir(dir_path, root)
+    try:
+        files = [open_file(base, name) for name in names]
+    finally:
+        os.close(base)
+    try:
+        if opened:
+            opened()
+        deadline = time.monotonic() + TAGS_SECONDS
+        results: list[dict[str, Any] | None] = []
+        for name, fd in zip(names, files, strict=True):
+            if time.monotonic() > deadline:
+                break
+            if fd is None:
+                results.append(None)
+                continue
+            results.append(hub_media_tags.read_tags(name, os.fstat(fd).st_size, _reader(fd)))
+        return {'results': results}
+    finally:
+        for fd in files:
+            if fd is not None:
+                os.close(fd)
 
 
 # ── Upload, new folder, rename ───────────────────────────────────────────────

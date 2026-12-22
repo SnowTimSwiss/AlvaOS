@@ -27,6 +27,7 @@
 
 # Android makes these from the manifest and WorkManager makes the worker from its name.
 -keep class org.alvaos.app.SyncWorker { *; }
+-keep class org.alvaos.app.CalendarWorker { *; }
 
 # OkHttp (optional TLS providers it looks for)
 -dontwarn org.bouncycastle.**

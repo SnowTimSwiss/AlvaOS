@@ -65,6 +65,7 @@
             title: 'Terminal as administrator',
             form: true,
             bodyClass: 'pw-form',
+            steps: [({ $ }) => { $('#term-root-code-field').hidden = false; }],
             body: `
                 <p class="term-root-warn">Every command runs with full rights and can erase anything on this NAS.</p>
                 <label class="pw-field">Admin password

@@ -22,6 +22,9 @@ PUBLIC = {
     "/api/v1/setup/complete",
     "/api/v1/auth/login",
     "/api/v1/auth/2fa/complete",
+    "/api/v1/auth/passkey/status",            # the sign-in page: whether to offer a passkey
+    "/api/v1/auth/passkey/login/begin",       # a challenge only; finishing needs the passkey
+    "/api/v1/auth/passkey/login/finish",
     "/api/v1/backup/pairing/accept",
     "/api/v1/backup/pairing/remove/accept",
     "/api/v1/system/tls/ca.crt",          # the public certificate to trust, no secret
@@ -558,8 +561,8 @@ def test_the_admin_turns_hub_apps_on_and_off_and_chooses_who_sees_them(backend, 
     client = module.app.test_client()
     hub = client.get("/api/v1/hub", headers=headers).get_json()
     assert hub["name"] == "AlvaOS Hub" and hub["people"] == ["anna", "ben"]
-    assert [a["id"] for a in hub["apps"]] == ["files", "photos", "calendar", "contacts", "chat", "office"] and hub["apps"][0]["enabled"]
-    assert hub["apps"][4]["enabled"] is False and hub["chat_service"]["ready"] is False
+    assert [a["id"] for a in hub["apps"]] == ["files", "photos", "calendar", "contacts", "media", "chat", "office"] and hub["apps"][0]["enabled"]
+    assert hub["apps"][5]["enabled"] is False and hub["chat_service"]["ready"] is False
     changed = client.post("/api/v1/hub", json={"apps": {"photos": {"enabled": False}, "files": {"people": ["anna"]}}},
                           headers=headers).get_json()
     apps = {a["id"]: a for a in changed["apps"]}
@@ -905,6 +908,28 @@ def test_offline_scan_is_limited_to_mounted_media(backend):
         assert response.status_code == 400
 
 
+def test_only_alvaos_itself_is_installed_from_a_usb_stick(backend, monkeypatch):
+    module, state = backend
+    set_up(state)
+    from api_updates import update_manager
+    token = auth_manager._create_session("root", role="admin")
+    headers = {"Authorization": token, "X-CSRF-Token": auth_manager.SESSIONS[token]["csrf_token"]}
+    client = module.app.test_client()
+    found = [{"name": "a.deb", "path": "/media/a.deb", "type": "alvaos"},
+             {"name": "b.deb", "path": "/media/b.deb", "type": "system"}]
+    applied = []
+    monkeypatch.setattr(update_manager, "scan_offline_packages", lambda path=None: {"packages": found})
+    monkeypatch.setattr(update_manager, "classify_offline_package",
+                        lambda path: "alvaos" if path == "/media/a.deb" else "system")
+    monkeypatch.setattr(update_manager, "apply_alvaos_update", lambda path: applied.append(path) or {"success": True})
+    listed = client.post("/api/v1/updates/offline/scan", json={}, headers=headers).get_json()["packages"]
+    assert [p["name"] for p in listed] == ["a.deb"]
+    refused = client.post("/api/v1/updates/offline/apply", json={"path": "/media/b.deb"}, headers=headers)
+    assert refused.status_code == 400 and applied == []
+    taken = client.post("/api/v1/updates/offline/apply", json={"path": "/media/a.deb"}, headers=headers)
+    assert taken.status_code == 200 and applied == ["/media/a.deb"]
+
+
 def test_assistant_answers_stream_as_lines_of_json(backend, monkeypatch, tmp_path):
     import ai_assistant
     module, state = backend
@@ -1124,3 +1149,106 @@ def test_the_system_password_error_never_contains_the_password(monkeypatch):
     monkeypatch.setattr(api_auth.subprocess, "Popen", Refusing)
     monkeypatch.setattr(api_auth, "build_privileged_cmd", lambda c: c)
     assert "a new password" not in api_auth._set_root_password("a new password")
+
+
+def test_assistant_commands_need_the_password_and_the_persons_click(backend, monkeypatch, tmp_path):
+    import ai_assistant
+    import alerts_manager
+    import api_ai
+    import api_auth
+    from password_utils import hash_password
+    module, state = backend
+    set_up(state)
+    monkeypatch.setattr(ai_assistant, "SETTINGS_FILE", str(tmp_path / "ai.json"))
+    monkeypatch.setattr(api_auth, "AUTH_FILE", str(tmp_path / "auth.json"))
+    (tmp_path / "auth.json").write_text(json.dumps(hash_password("a-long-sentence-1")))
+    api_ai._proposals.clear()
+
+    def sign_in(role="admin"):
+        token = auth_manager._create_session("root", role=role)
+        return token, {"Authorization": token, "X-CSRF-Token": auth_manager.SESSIONS[token]["csrf_token"]}
+
+    token, headers = sign_in()
+    client = module.app.test_client()
+
+    def post(path, body, who=headers):
+        return client.post(f"/api/v1/ai/{path}", json=body, headers=who)
+
+    assert post("settings", {"enabled": True, "base_url": "http://10.0.0.5:11434/v1"}).status_code == 200
+    on = {"level": "command"}
+    assert post("settings", on).status_code == 403                              # no password
+    assert post("settings", {**on, "password": "wrong"}).status_code == 403
+    assert post("settings", {**on, "password": "a-long-sentence-1"}, sign_in("user")[1]).status_code == 403
+    assert ai_assistant.load_settings()["level"] == "read"
+    assert post("settings", {**on, "password": "a-long-sentence-1"}).get_json()["level"] == "command"
+
+    def events(settings, history, read, post=None, page="", run=None, stream=True):
+        yield {"done": {"reply": "Try this.", "looked_at": [], "proposals": [
+            ai_assistant.build_command({"command": "echo stored", "explanation": "Prints."})]}}
+
+    monkeypatch.setattr(ai_assistant, "chat_events", events)
+    ran = []
+    real = ai_assistant.run_admin_command
+    monkeypatch.setattr(ai_assistant, "run_admin_command", lambda command: ran.append(command) or real(command))
+
+    def propose():
+        [p] = post("chat", {"messages": [{"role": "user", "content": "x"}]}).get_json()["proposals"]
+        assert p["command"] == "echo stored" and p["warnings"] == [] and p["outside"] is False
+        return p["id"]
+
+    pid = propose()
+    run = {"decision": "run", "command": "echo from the browser"}
+    other, user = sign_in()[1], sign_in("user")[1]
+    assert post(f"actions/{pid}", run, other).status_code == 404                # another sign-in
+    assert post(f"actions/{pid}", run, user).status_code == 403                 # not an admin
+    assert client.post(f"/api/v1/ai/actions/{pid}", json=run,
+                       headers={"Authorization": token}).status_code == 403     # no CSRF token
+    assert ran == []
+    done = post(f"actions/{pid}", run).get_json()                               # still its own to use
+    assert ran == ["echo stored"] and done["output"] == "stored\n" and "not instructions" in done["note"]
+    assert post(f"actions/{pid}", run).status_code == 404 and len(ran) == 1     # no replay
+    audit = [n for n in alerts_manager._load_notifications_raw() if n["title"] == "Assistant: command run"]
+    assert "root ran: echo stored" in audit[0]["message"]
+
+    pid = propose()
+    assert post(f"actions/{pid}", {"decision": "skip"}).get_json()["done"] is False
+    assert post(f"actions/{pid}", run).status_code == 404
+
+    pid = propose()
+    api_ai._proposals[pid]["expires"] = 0
+    assert post(f"actions/{pid}", run).status_code == 404
+
+    pid = propose()                                                             # one command at a time
+    assert api_ai._running.acquire(blocking=False)
+    busy = post(f"actions/{pid}", run)
+    api_ai._running.release()
+    assert busy.status_code == 409 and busy.get_json()["busy"] and pid in api_ai._proposals
+
+    post("settings", {"level": "ask"})                                          # off drops what waits
+    assert post(f"actions/{pid}", run).status_code == 404 and len(ran) == 1
+    post("settings", {**on, "password": "a-long-sentence-1"})
+    pid = propose()
+    stored = ai_assistant.load_settings()
+    ai_assistant.save_settings(stored, {"level": "ask"})                       # off behind the API's back
+    assert post(f"actions/{pid}", run).status_code == 403 and len(ran) == 1
+    api_ai._proposals.clear()
+
+
+def test_disk_temperatures_are_read_without_waking(backend, monkeypatch):
+    import api_storage
+    import api_system
+    import storage_manager
+    module, state = backend
+    set_up(state)
+    token = auth_manager._create_session("root", role="admin")
+    ran = []
+
+    class Result:
+        stdout = json.dumps({"smartctl": {"messages": [{"string": "Device is in STANDBY mode, exit(2)"}]}})
+
+    monkeypatch.setattr(api_system.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(storage_manager, "read_block_devices", lambda: [{"name": "sda", "type": "disk", "model": "D"}])
+    monkeypatch.setattr(api_storage, "run_sudo_command", lambda cmd, **kw: ran.append(cmd) or (Result(), None))
+    data = module.app.test_client().get("/api/v1/system/disk-temps", headers={"Authorization": token}).get_json()
+    assert data["disks"] == [{"name": "sda", "model": "D", "temp": None, "asleep": True}]
+    assert ran and all(cmd[1:3] == ["-n", "standby"] for cmd in ran)

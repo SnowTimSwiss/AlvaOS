@@ -78,8 +78,8 @@ class ScreensTest {
 
     private fun signedIn(apps: Int = 2, albums: Set<String> = emptySet()) {
         Store(ctx).apply {
-            server = "http://192.168.0.143:8090"
-            addresses = listOf(server, "https://nas.timserver.uk")
+            server = "http://nas.invalid.local:8090"       // resolves nowhere: tests talk to nobody
+            addresses = listOf(server, "https://nas.example.invalid")
             token = "test"
             user = "tim"
             nasName = "cygnus"
@@ -168,6 +168,64 @@ class ScreensTest {
                 assertTrue(shown.toString(), shown.any { it.startsWith("At home") })
             }
             picture(scenario, "4-settings")
+        }
+    }
+
+    /** Settings has screens of its own: back goes one step, and one stays on a screen after a change. */
+    @Test
+    fun settingsHasScreensOfItsOwnAndBackGoesOneStep() {
+        signedIn(apps = 4, albums = setOf("Camera"))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun shown(): List<String> {
+                var list = emptyList<String>()
+                scenario.onActivity { list = texts(it.window.decorView) }
+                return list
+            }
+            fun tap(label: String) { scenario.onActivity { assertTrue(label, clickText(it.window.decorView, label)) }; idle() }
+            fun back() { scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }; idle() }
+            openTab(scenario, MainActivity.TAB_SETTINGS)
+            tap("Photo backup")
+            assertTrue(shown().toString(), "Only on Wi-Fi" in shown())
+            tap("Only on Wi-Fi")
+            assertTrue("stays after a change", "Only on Wi-Fi" in shown())
+            assertEquals(false, Store(ctx).wifiOnly)
+            picture(scenario, "4-settings-backup")
+            // Android rebuilding the screen keeps the place too.
+            scenario.recreate()
+            idle()
+            assertTrue(shown().toString(), "Only on Wi-Fi" in shown())
+            back()
+            assertTrue(shown().toString(), "Sign out" in shown() && "Connection" in shown())
+            tap("Connection")
+            assertTrue(shown().toString(), "Away from home" in shown())
+            picture(scenario, "4-settings-connection")
+            back()
+            tap("Customize the bar")
+            assertTrue("a tool stays in Settings", "Customize the bar" in shown() && "Sign out" !in shown())
+            back()
+            tap("Devices")
+            assertTrue("a tool stays in Settings", "Devices" in shown() && "Sign out" !in shown())
+            scenario.onActivity { a ->
+                assertEquals(MainActivity.TAB_SETTINGS, find(a.window.decorView, BottomNavigationView::class.java)!!.selectedItemId)
+            }
+            back()
+            assertTrue(shown().toString(), "Sign out" in shown())
+        }
+    }
+
+    @Test
+    fun anotherOrderOfTheAppsKeepsTheSameAppOpen() {
+        signedIn()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            idle()
+            openTab(scenario, MainActivity.TAB_FIRST_APP + 1)                    // Photos
+            Store(ctx).hubApps = Store(ctx).hubApps.reversed()
+            scenario.recreate()
+            idle()
+            scenario.onActivity { a ->
+                val nav = find(a.window.decorView, BottomNavigationView::class.java)!!
+                assertEquals("Photos", nav.menu.findItem(nav.selectedItemId).title.toString())
+            }
         }
     }
 

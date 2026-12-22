@@ -1,0 +1,6 @@
+[Unit]
+Description=Update the boot menu after a restore point changed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/alvaos-boot/alvaos-boot menu

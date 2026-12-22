@@ -4,13 +4,17 @@
 //! Keychain, the Secret Service on Linux); only where there is none they are kept in a file
 //! that only this user can read.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 pub const SESSION: &str = "session";
 pub const LINK_KEY: &str = "link-key";
+/// The key to check the NAS at home with (nas_proof::ProofKey as JSON).
+pub const PROOF_KEY: &str = "proof-key";
 const SERVICE: &str = "AlvaOS";
 const HUB_PORT: u16 = 18090;
 const DAV_PORT: u16 = 18091;
@@ -119,6 +123,9 @@ impl Config {
 pub struct Store {
     dir: PathBuf,
     keyring: bool,
+    /// What was read or written: the key store (Secret Service: D-Bus, maybe a locked key ring)
+    /// is slow, and the connection check needs the session every 20 seconds.
+    known: Mutex<HashMap<String, String>>,
 }
 
 impl Store {
@@ -131,7 +138,7 @@ impl Store {
     }
 
     pub fn at(dir: PathBuf, keyring: bool) -> Self {
-        Self { dir, keyring }
+        Self { dir, keyring, known: Mutex::default() }
     }
 
     pub fn dir(&self) -> &Path {
@@ -158,6 +165,15 @@ impl Store {
     }
 
     pub fn secret(&self, name: &str) -> Option<String> {
+        if let Some(value) = self.known.lock().unwrap().get(name) {
+            return Some(value.clone());
+        }
+        let value = self.stored_secret(name)?;
+        self.known.lock().unwrap().insert(name.into(), value.clone());
+        Some(value)
+    }
+
+    fn stored_secret(&self, name: &str) -> Option<String> {
         if self.keyring {
             if let Ok(value) = keyring::Entry::new(SERVICE, name).and_then(|e| e.get_password()) {
                 return Some(value);
@@ -167,6 +183,7 @@ impl Store {
     }
 
     pub fn set_secret(&self, name: &str, value: &str) -> Result<()> {
+        self.known.lock().unwrap().remove(name);
         if self.keyring && keyring::Entry::new(SERVICE, name).and_then(|e| e.set_password(value)).is_ok() {
             self.drop_file_secret(name)?;
             return Ok(());
@@ -176,15 +193,21 @@ impl Store {
         write_private(&self.dir, "secrets.json", &serde_json::to_string(&all)?)
     }
 
-    /// Signing out on this computer: the session goes, the settings go back to the start.
-    /// The Link key stays (the NAS forgets it when the device is removed there).
-    pub fn forget(&self) -> Result<()> {
+    pub fn drop_secret(&self, name: &str) -> Result<()> {
+        self.known.lock().unwrap().remove(name);
         if self.keyring {
-            if let Ok(entry) = keyring::Entry::new(SERVICE, SESSION) {
+            if let Ok(entry) = keyring::Entry::new(SERVICE, name) {
                 let _ = entry.delete_credential();
             }
         }
-        self.drop_file_secret(SESSION)?;
+        self.drop_file_secret(name)
+    }
+
+    /// Signing out on this computer: the session goes, the settings go back to the start.
+    /// The Link key stays (the NAS forgets it when the device is removed there).
+    pub fn forget(&self) -> Result<()> {
+        self.drop_secret(SESSION)?;
+        self.drop_secret(PROOF_KEY)?;
         let keep = self.load();
         self.save(&Config { hub_port: keep.hub_port, dav_port: keep.dav_port, dav_tls_port: keep.dav_tls_port, ..Config::default() })
     }
@@ -209,7 +232,7 @@ impl Store {
 }
 
 /// Written whole (never half), readable only by this user.
-fn write_private(dir: &Path, name: &str, text: &str) -> Result<()> {
+pub fn write_private(dir: &Path, name: &str, text: &str) -> Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("cannot make {}", dir.display()))?;
     let tmp = dir.join(format!(".{name}.tmp"));
     {

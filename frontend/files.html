@@ -27,7 +27,12 @@
         .hub-app-text { flex: 1; min-width: 0; }
         .hub-app-text strong, .hub-app-text span { display: block; }
         .hub-app .toggle { flex: none; }
-        .hub-dialog .hub-part { margin-top: 16px; }
+        .hub-dialog .hub-part { margin-top: 14px; }
+        /* A line between the parts of a dialog. */
+        .hub-dialog .hub-part + .hub-part, .hub-dialog .hub-muted + .hub-part { padding-top: 14px; border-top: 1px solid var(--border-default); }
+        .hub-dialog .hub-chat, .hub-dialog .hub-office { padding-top: 14px; border-top: 1px solid var(--border-default); }
+        .hub-dialog .hub-off { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+        .hub-dialog .hub-off h3 { margin: 0; }
         .hub-dialog .hub-part h3 { font-size: 0.95rem; margin: 0 0 6px; }
         .hub-dialog .hub-part > .hub-muted { margin: 0 0 8px; }
         .hub-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }

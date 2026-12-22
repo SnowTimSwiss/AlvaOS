@@ -5,6 +5,7 @@
 //! - [`proxy`]: the NAS as addresses on this computer (`127.0.0.1:<port>`) for the app's window,
 //!   the browser and other programs; every connection goes through Link.
 //! - [`hub`]: the few calls to the Hub the app makes itself.
+//! - [`nas_proof`]: a plain http address at home proves it is the NAS before it gets the session.
 //! - [`config`]: what is kept: settings in a file, the keys in the system's key store.
 //! - [`drive`]: Files as a drive of the computer (WebDAV).
 
@@ -16,6 +17,7 @@ pub mod fusefs;
 #[cfg(windows)]
 pub mod cloudfiles;
 pub mod link;
+pub mod nas_proof;
 pub mod ondemand;
 pub mod pairlink;
 pub mod proxy;

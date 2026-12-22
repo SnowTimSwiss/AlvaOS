@@ -231,6 +231,7 @@ function openHostnameModal() {
             <label class="setting-label" for="m-hostname-input">Name</label>
             <input type="text" id="m-hostname-input" class="mono-text" style="width:100%;"
                 value="${escapeHtml(currentHostname)}" placeholder="e.g. alvaos">
+            <p class="sys-modal-text" id="m-hostname-passkeys" hidden>Passkeys stop working under the new name. You then sign in with the password and add them again.</p>
         `,
         onConfirm: async ({ confirmBtn }) => {
             const input = panel.querySelector('#m-hostname-input');
@@ -239,6 +240,17 @@ function openHostnameModal() {
         }
     });
     panel.querySelector('#m-hostname-input')?.focus();
+    warnAboutPasskeys(panel.querySelector('#m-hostname-passkeys'));
+}
+
+// A passkey belongs to the name it was made under (docs/PASSKEYS.md).
+async function warnAboutPasskeys(note) {
+    try {
+        const res = await fetch(`${API_BASE}/auth/passkeys`, { headers: getHeaders() });
+        const data = res.ok ? await res.json() : null;
+        // `anyone`: people's passkeys count too, where the NAS says so.
+        if (note && data && (data.anyone || data.passkeys?.length)) note.hidden = false;
+    } catch (_e) { /* no warning rather than a wrong one */ }
 }
 
 async function updateHostname(newHostname, confirmBtn) {
@@ -607,14 +619,51 @@ async function telegramApi(path, body) {
     return data;
 }
 
+// The three steps of the Telegram dialog; also used to size the dialog for all of them.
+const TELEGRAM_VIEWS = {
+    token: () => ({
+        body: `
+            <p class="sys-modal-text">Step 1 of 2. AlvaOS sends messages through a Telegram bot of your own.</p>
+            <ol class="tg-how">
+                <li>In Telegram, open <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>.</li>
+                <li>Send <code>/newbot</code> and pick a name.</li>
+                <li>Copy the token it answers with.</li>
+            </ol>
+            <label class="pw-field">Bot token
+                <input type="password" id="tg-token" placeholder="123456789:AA…" autocomplete="off"></label>
+            <div class="pw-error" id="tg-error" role="alert"></div>`,
+        actions: '<button type="button" class="btn-primary" id="tg-next" disabled>Save and continue</button>',
+    }),
+    pair: (command) => ({
+        body: `
+            <p class="sys-modal-text">Step 2 of 2. Open your bot in Telegram, send it this message, then check.</p>
+            <div class="tg-code"><code>${escapeHtml(command || '…')}</code>
+                <button type="button" class="btn-secondary" id="tg-copy">Copy</button></div>
+            <button type="button" class="btn-quiet" id="tg-other">Use another token</button>
+            <div class="pw-error" id="tg-error" role="alert"></div>`,
+        actions: '<button type="button" class="btn-primary" id="tg-check">Check pairing</button>',
+    }),
+    done: (chat, enabled) => ({
+        body: `
+            <p class="sys-modal-text">Problems that need action are sent to <strong>${escapeHtml(chat || 'your chat')}</strong>.</p>
+            <label class="tg-switch"><span>Send messages</span>
+                <span class="toggle"><input type="checkbox" id="tg-enabled" ${enabled ? 'checked' : ''}><span class="toggle-slider"></span></span></label>
+            <p class="pw-ok" id="tg-ok" role="status"></p>
+            <div class="pw-error" id="tg-error" role="alert"></div>`,
+        actions: `<button type="button" class="btn-secondary btn-quiet" id="tg-off">Disconnect</button>
+            <button type="button" class="btn-primary" id="tg-test">Send a test</button>`,
+    }),
+};
+
 function openTelegramModal() {
-    const dlg = openDialog({ title: 'Telegram', body: '', actions: ' ' });
+    const dlg = openDialog({ title: 'Telegram', body: '', actions: ' ',
+        steps: [TELEGRAM_VIEWS.token(), TELEGRAM_VIEWS.pair('/start 0000000000000000'), TELEGRAM_VIEWS.done('', true)] });
     const actions = dlg.dialog.querySelector('.modal-actions');
     const telegram = () => currentAlertSettings?.telegram || {};
     const pairing = () => currentAlertSettings?.pairing || {};
 
-    const show = (body, buttons) => {
-        dlg.body.innerHTML = `${body}<div class="pw-error" id="tg-error" role="alert"></div>`;
+    const show = ({ body, actions: buttons }) => {
+        dlg.body.innerHTML = body;
         actions.innerHTML = buttons;
     };
     const fail = (error) => {
@@ -639,16 +688,7 @@ function openTelegramModal() {
     };
 
     const tokenStep = () => {
-        show(`
-            <p class="sys-modal-text">Step 1 of 2. AlvaOS sends messages through a Telegram bot of your own.</p>
-            <ol class="tg-how">
-                <li>In Telegram, open <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>.</li>
-                <li>Send <code>/newbot</code> and pick a name.</li>
-                <li>Copy the token it answers with.</li>
-            </ol>
-            <label class="pw-field">Bot token
-                <input type="password" id="tg-token" placeholder="123456789:AA…" autocomplete="off"></label>`,
-        '<button type="button" class="btn-primary" id="tg-next" disabled>Save and continue</button>');
+        show(TELEGRAM_VIEWS.token());
         const input = dlg.$('#tg-token');
         const next = dlg.$('#tg-next');
         input.addEventListener('input', () => { next.disabled = !input.value.trim(); });
@@ -672,12 +712,7 @@ function openTelegramModal() {
             try { await newCode(); } catch (error) { problem = error; }
         }
         const command = pairing().command || '';
-        show(`
-            <p class="sys-modal-text">Step 2 of 2. Open your bot in Telegram, send it this message, then check.</p>
-            <div class="tg-code"><code>${escapeHtml(command || '…')}</code>
-                <button type="button" class="btn-secondary" id="tg-copy">Copy</button></div>
-            <button type="button" class="btn-quiet" id="tg-other">Use another token</button>`,
-        '<button type="button" class="btn-primary" id="tg-check">Check pairing</button>');
+        show(TELEGRAM_VIEWS.pair(command));
         if (problem) fail(problem);
         dlg.$('#tg-other').addEventListener('click', tokenStep);
         dlg.$('#tg-copy').addEventListener('click', async () => {
@@ -699,13 +734,7 @@ function openTelegramModal() {
     };
 
     const doneStep = () => {
-        show(`
-            <p class="sys-modal-text">Problems that need action are sent to <strong>${escapeHtml(telegram().paired_chat || 'your chat')}</strong>.</p>
-            <label class="tg-switch"><span>Send messages</span>
-                <span class="toggle"><input type="checkbox" id="tg-enabled" ${telegram().enabled ? 'checked' : ''}><span class="toggle-slider"></span></span></label>
-            <p class="pw-ok" id="tg-ok" role="status"></p>`,
-        `<button type="button" class="btn-secondary btn-quiet" id="tg-off">Disconnect</button>
-         <button type="button" class="btn-primary" id="tg-test">Send a test</button>`);
+        show(TELEGRAM_VIEWS.done(telegram().paired_chat, telegram().enabled));
         const toggle = dlg.$('#tg-enabled');
         toggle.addEventListener('change', async () => {
             try {
@@ -732,39 +761,13 @@ function openTelegramModal() {
     };
 
     if (!currentAlertSettings) {
-        show('<p class="sys-modal-text">The NAS did not answer. Close this and try again in a moment.</p>', '<button type="button" class="btn-primary" data-close>Close</button>');
+        show({ body: '<p class="sys-modal-text">The NAS did not answer. Close this and try again in a moment.</p>', actions: '<button type="button" class="btn-primary" data-close>Close</button>' });
     } else if (telegram().paired) {
         doneStep();
     } else if (telegram().bot_token_configured) {
         pairStep();
     } else {
         tokenStep();
-    }
-}
-
-// --- Power actions ---
-
-async function sendPowerAction(action) {
-    const question = action === 'reboot'
-        ? 'Restart the NAS?\nShares and apps are away for a minute or two. This page reconnects by itself.'
-        : 'Shut down the NAS?\nShares, apps and backups stop until you turn it on again with its power button.';
-    if (!await showConfirm(question, { confirmLabel: action === 'reboot' ? 'Restart' : 'Shut down', focusCancel: true })) return;
-
-    try {
-        const res = await fetch(`${API_BASE}/system/power`, {
-            method: 'POST',
-            headers: getHeaders(),
-            body: JSON.stringify({ action })
-        });
-
-        // On success app.js shows the restarting or shutting-down screen.
-        if (!res.ok) {
-            const err = await res.json().catch(() => ({}));
-            showError(err.error || (action === 'reboot' ? 'The NAS did not restart.' : 'The NAS did not shut down.'));
-        }
-    } catch (e) {
-        console.error('Power action error:', e);
-        showError('The NAS did not answer. Try again in a moment.');
     }
 }
 
@@ -1148,8 +1151,8 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('configure-telegram-btn')?.addEventListener('click', openTelegramModal);
     document.getElementById('configure-ups-btn')?.addEventListener('click', openUpsModal);
 
-    document.getElementById('reboot-btn')?.addEventListener('click', () => sendPowerAction('reboot'));
-    document.getElementById('shutdown-btn')?.addEventListener('click', () => sendPowerAction('shutdown'));
+    document.getElementById('reboot-btn')?.addEventListener('click', () => alvaosPower('reboot'));
+    document.getElementById('shutdown-btn')?.addEventListener('click', () => alvaosPower('shutdown'));
 
     els.tfaEnableBtn?.addEventListener('click', setup2fa);
     els.tfaInstallBtn?.addEventListener('click', install2faLibrary);

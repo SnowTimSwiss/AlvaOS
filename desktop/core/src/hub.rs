@@ -2,11 +2,13 @@
 //! or in the browser. `base` is where the Hub answers: the local proxy (through Link) or, for a
 //! NAS without Link, its address at home.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
+use crate::nas_proof::ProofKey;
 use crate::{DeviceInfo, Paired};
 
 pub const COOKIE: &str = "alvaos_files";
@@ -35,6 +37,28 @@ impl std::fmt::Display for NeedsCode {
 
 impl std::error::Error for NeedsCode {}
 
+/// One client for the whole app: making one reads the root certificates and sets up TLS, and the
+/// connection to the NAS is checked every 20 seconds. `home`: the NAS at home has a certificate of
+/// its own, not one of a public authority.
+fn client(home: bool) -> reqwest::Client {
+    static CLIENTS: OnceLock<(reqwest::Client, reqwest::Client)> = OnceLock::new();
+    let (public, own) = CLIENTS.get_or_init(|| {
+        let build = |accept: bool| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .connect_timeout(Duration::from_secs(8))
+                .user_agent(format!("AlvaOSDesktop/{}", crate::VERSION))
+                .danger_accept_invalid_certs(accept)
+                // No connection is kept: after a reconnect the old one would be dead.
+                .pool_max_idle_per_host(0)
+                .build()
+                .expect("an HTTP client")
+        };
+        (build(false), build(true))
+    });
+    if home { own.clone() } else { public.clone() }
+}
+
 pub struct Hub {
     base: String,
     http: reqwest::Client,
@@ -43,14 +67,7 @@ pub struct Hub {
 impl Hub {
     pub fn new(base: &str) -> Self {
         let host = url::Url::parse(base).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .connect_timeout(Duration::from_secs(8))
-            .user_agent(format!("AlvaOSDesktop/{}", crate::VERSION))
-            // The NAS at home has a certificate of its own, not one of a public authority.
-            .danger_accept_invalid_certs(is_home(&host))
-            .build()
-            .expect("an HTTP client");
+        let http = client(is_home(&host));
         Self { base: base.trim_end_matches('/').to_string(), http }
     }
 
@@ -102,6 +119,12 @@ impl Hub {
     pub async fn register_link(&self, token: &str, key: &str) -> Result<String> {
         let value = self.call(reqwest::Method::POST, "/api/devices/link", Some(token), Some(json!({"key": key}))).await?;
         Ok(value.get("link").and_then(Value::as_str).unwrap_or("").to_string())
+    }
+
+    /// A key of this computer's own to check the NAS with (crate::nas_proof).
+    pub async fn proof_key(&self, token: &str) -> Result<ProofKey> {
+        let value = self.call(reqwest::Method::POST, "/api/devices/proof-key", Some(token), Some(json!({}))).await?;
+        Ok(serde_json::from_value(value)?)
     }
 
     /// Who is signed in, the NAS's name, the Hub apps.

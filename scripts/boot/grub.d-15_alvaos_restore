@@ -1,0 +1,65 @@
+#!/bin/sh
+# Boot menu entries for system restore points. Choosing one swaps the system back
+# to it (initramfs script "alvaos"); data pools are not touched.
+set -e
+
+dir=/var/lib/alvaos/system-snapshots
+[ -d "$dir" ] && [ -n "${GRUB_DEVICE_UUID:-}" ] || exit 0
+. /usr/share/grub/grub-mkconfig_lib
+
+# Newest first; the names start with the UTC time.
+names=$(for snap in "$dir"/[0-9]*; do [ -d "$snap" ] && basename "$snap"; done \
+    | grep -E '^[0-9]{8}-[0-9]{6}-[A-Za-z0-9._-]+$' | sort -r || true)
+[ -n "$names" ] || exit 0
+
+current=$(ls -1 /boot/vmlinuz-* 2>/dev/null | sed 's,.*/vmlinuz-,,' | sort -V | tail -n 1)
+rel=$(grub-mkrelpath "$dir")
+
+when() {
+    stamp=$(echo "$1" | sed 's/^\(....\)\(..\)\(..\)-\(..\)\(..\).*/\1-\2-\3 \4:\5 UTC/')
+    date -d "$stamp" '+%-d %b %Y, %H:%M' 2>/dev/null || echo "$stamp"
+}
+
+entry() { # NAME TITLE INDENT
+    snap=$dir/$1
+    [ -f "$snap/etc/fstab" ] || return 0
+    kernel=""
+    # The restore point's own kernel, when its initramfs can do the restore.
+    if [ -f "$snap/etc/initramfs-tools/scripts/local-premount/alvaos" ]; then
+        version=$(ls -1 "$snap"/boot/vmlinuz-* 2>/dev/null | sed 's,.*/vmlinuz-,,' | sort -V | tail -n 1)
+        if [ -n "$version" ] && [ -f "$snap/boot/initrd.img-$version" ]; then
+            kernel=$rel/$1/boot/vmlinuz-$version
+            initrd=$rel/$1/boot/initrd.img-$version
+        fi
+    fi
+    # Otherwise today's kernel does the restore and starts again.
+    if [ -z "$kernel" ]; then
+        [ -n "$current" ] && [ -f "/boot/initrd.img-$current" ] || return 0
+        kernel=$(grub-mkrelpath "/boot/vmlinuz-$current")
+        initrd=$(grub-mkrelpath "/boot/initrd.img-$current")
+    fi
+    sed "s/^/$3/" <<END
+menuentry '$(echo "$2" | grub_quote)' --class alvaos --id 'alvaos-restore-$1' {
+	load_video
+	insmod gzio
+	insmod part_gpt
+	insmod btrfs
+	search --no-floppy --fs-uuid --set=root $GRUB_DEVICE_UUID
+	echo 'Going back ...'
+	linux $kernel root=UUID=$GRUB_DEVICE_UUID ro rootflags=subvol=@ alvaos.restore=$1 ${GRUB_CMDLINE_LINUX:-} ${GRUB_CMDLINE_LINUX_DEFAULT:-}
+	initrd $initrd
+}
+END
+}
+
+main=$(echo "$names" | grep -- '-before-update$' | head -n 1 || true)
+if [ -n "$main" ]; then
+    entry "$main" "Go back to before the last update ($(when "$main"))" ""
+fi
+others=$(echo "$names" | grep -vxF "${main:-none}" | head -n 3 || true)
+[ -n "$others" ] || exit 0
+echo "submenu 'Older restore points' --id 'alvaos-restore-older' {"
+for name in $others; do
+    entry "$name" "Go back to $(when "$name")" "	"
+done
+echo "}"

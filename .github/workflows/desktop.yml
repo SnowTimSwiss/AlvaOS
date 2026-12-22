@@ -2,7 +2,7 @@ name: Desktop app
 
 # AlvaOS for computers (desktop/, docs/DESKTOP.md). Every push or pull request
 # that touches it: the core is tested (also against the real Link daemon of
-# the NAS) and the app is built for Linux. An AlvaOS release, or a run by
+# the NAS), the app is tested and built for Linux, and linted on Windows and macOS. An AlvaOS release, or a run by
 # hand, builds the packages for Windows (.msi, setup .exe), macOS (.dmg) and
 # Linux (.deb, .rpm, .AppImage, Flatpak) and adds them to the release.
 on:
@@ -29,7 +29,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  LINUX_DEPS: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev libsecret-1-dev patchelf
+  LINUX_DEPS: libdbus-1-dev pkg-config desktop-file-utils
 
 jobs:
   test:
@@ -40,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
 
-      - name: Libraries for the window (WebKitGTK) and the tray
+      - name: Libraries to build against (the key store)
         run: sudo apt-get update -q && sudo apt-get install -y -q $LINUX_DEPS
 
       # The core's Link test talks to the real daemon of the NAS (backend/link_daemon.py).
@@ -55,8 +55,8 @@ jobs:
           cargo fmt --all --check || echo "::notice::cargo fmt would change some lines"
           cargo clippy --all-targets -- -D warnings
 
-      - name: Test the core
-        run: cargo test -p alvaos-core
+      - name: Test the core and the app
+        run: cargo test
 
       - name: Build the app
         run: cargo build -p alvaos-desktop
@@ -71,8 +71,21 @@ jobs:
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
       - name: Lint
         run: cargo clippy --all-targets -- -D warnings
-      - name: Test the core
-        run: cargo test -p alvaos-core --lib
+      - name: Test the core and the app
+        run: |
+          cargo test -p alvaos-core --lib
+          cargo test -p alvaos-desktop
+
+  # macOS: it compiles (the menu bar icon has its own code there).
+  macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+      - name: Lint
+        run: cargo clippy -p alvaos-desktop --all-targets -- -D warnings
 
   packages:
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
@@ -85,26 +98,21 @@ jobs:
         include:
           # 22.04: the Linux packages run on older systems too (glibc of 22.04 and newer).
           - os: ubuntu-22.04
-            args: --bundles deb,rpm,appimage
-          - os: windows-latest
-            args: --bundles msi,nsis
+          - os: windows-2022    # has WiX 3 and NSIS
           - os: macos-latest
-            args: --target universal-apple-darwin --bundles dmg
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
-        working-directory: desktop/app
+        working-directory: desktop
     steps:
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-
       - name: Libraries (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q $LINUX_DEPS rpm
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q $LINUX_DEPS
+          cargo install cargo-deb@3.8.0 cargo-generate-rpm@0.21.1 --locked
 
       - name: Both kinds of Mac (Apple silicon and Intel)
         if: runner.os == 'macOS'
@@ -115,19 +123,34 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name || inputs.release }}
         run: |
-          name="${TAG:-$(cat ../../VERSION)}"
+          name="${TAG:-$(cat ../VERSION)}"
           echo "VERSION_NUMBER=$(echo "$name" | sed -E 's/^[a-z-]*v//; s/[^0-9.].*$//')" >> "$GITHUB_ENV"
 
-      - name: Build the packages
-        run: |
-          npx --yes @tauri-apps/cli@2.12.4 build ${{ matrix.args }} --config "{\"version\": \"$VERSION_NUMBER\"}"
+      - name: Build the Linux packages
+        if: runner.os == 'Linux'
+        run: ./app/package/linux.sh "$VERSION_NUMBER"
 
-      - name: Collect them
+      - name: Build the macOS package
+        if: runner.os == 'macOS'
+        run: ./app/package/macos.sh "$VERSION_NUMBER"
+
+      # The file names are the ones of every release: _x64-setup.exe and _x64_en-US.msi.
+      - name: Build the Windows installers
+        if: runner.os == 'Windows'
         run: |
-          mkdir -p ../out
-          find ../target -path '*/bundle/*' -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.dmg' \) \
-            -exec cp {} ../out/ \;
-          ls -l ../out
+          cargo build --release --locked -p alvaos-desktop
+          mkdir -p out
+          exe="$(cygpath -w "$PWD/target/release/alvaos.exe")"
+          out="$(cygpath -w "$PWD/out")"
+          cd app/package
+          "/c/Program Files (x86)/NSIS/makensis.exe" "-DVERSION=$VERSION_NUMBER" "-DEXE=$exe" \
+            "-DOUTFILE=$out\\AlvaOS_${VERSION_NUMBER}_x64-setup.exe" installer.nsi
+          "$WIX/bin/candle.exe" -nologo -arch x64 -ext WixUtilExtension "-dVersion=$VERSION_NUMBER" "-dExe=$exe" \
+            -out "$out\\installer.wixobj" installer.wxs
+          "$WIX/bin/light.exe" -nologo -ext WixUtilExtension -cultures:en-us \
+            -out "$out\\AlvaOS_${VERSION_NUMBER}_x64_en-US.msi" "$out\\installer.wixobj"
+          rm -f ../../out/installer.wixobj ../../out/*.wixpdb
+          ls -l ../../out
 
       - uses: actions/upload-artifact@5d5d22a31266ced268874388b861e4b58bb5c2f3 # v4.3.1
         with:
@@ -140,7 +163,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.release }}
-        run: gh release upload "$TAG" ../out/* --clobber
+        run: gh release upload "$TAG" out/* --clobber
 
   # Flatpak, from the .deb of the Linux build (desktop/flatpak/).
   flatpak:
@@ -152,14 +175,12 @@ jobs:
     steps:
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
 
-      - name: The .deb of the Linux build, and the tray library's recipe
+      - name: The .deb of the Linux build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download ${{ github.run_id }} --name alvaos-desktop-Linux --dir desktop/flatpak/in
           cp desktop/flatpak/in/*.deb desktop/flatpak/alvaos.deb
-          git clone -q https://github.com/flathub/shared-modules desktop/flatpak/shared-modules
-          git -C desktop/flatpak/shared-modules checkout -q d1ab132e6480acefc5c510ee13d8d586d36cab19
 
       - name: Flatpak tools and the GNOME runtime
         run: |

@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="calendar.css">
     <link rel="stylesheet" href="contacts.css">
     <link rel="stylesheet" href="chat.css">
+    <link rel="stylesheet" href="player.css">
 </head>
 <body>
     <!-- Sign in -->
@@ -21,10 +22,11 @@
             <h1>AlvaOS Hub</h1>
             <p class="signin-sub" id="signin-sub">Sign in with your name and password.</p>
             <div class="notice" id="signin-error" role="alert"></div>
-            <label class="field" id="field-user">Name<input id="in-user" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+            <label class="field" id="field-user">Name<input id="in-user" autocomplete="username webauthn" autocapitalize="none" spellcheck="false" required></label>
             <label class="field" id="field-pass">Password<input id="in-pass" type="password" autocomplete="current-password" required></label>
             <label class="field" id="field-code" hidden>Code from your authenticator app<input id="in-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
             <button type="submit" class="btn primary wide" id="signin-btn">Sign in</button>
+            <button type="button" class="btn ghost wide" id="passkey-btn" hidden>Sign in with a passkey</button>
         </form>
     </main>
 
@@ -61,6 +63,7 @@
             <div class="space" id="space" hidden></div>
             <div class="side-foot">
                 <div class="me"><span class="avatar" id="me-avatar"></span><span id="me-name"></span></div>
+                <button type="button" class="link" data-passkeys hidden>Passkeys</button>
                 <button type="button" class="link" id="signout">Sign out</button>
             </div>
         </aside>
@@ -69,6 +72,7 @@
         <div class="view cal" id="calendar-view" hidden></div>
         <div class="view contacts" id="contacts-view" hidden></div>
         <div class="view chat" id="chat-view" hidden></div>
+        <div class="view media" id="media-view" hidden></div>
         <div class="view appwin" id="appwin-view" hidden></div>
 
         <main class="main" id="main">
@@ -159,10 +163,13 @@
     <div class="toasts" id="toasts" aria-live="polite"></div>
 
     <script src="demo.js"></script>
+    <script src="dialogs.js"></script>
     <script src="gestures.js"></script>
+    <script src="/passkey-client.js"></script>
     <script src="app.js"></script>
     <script src="calendar.js"></script>
     <script src="contacts.js"></script>
     <script src="chat.js"></script>
+    <script src="player.js"></script>
 </body>
 </html>

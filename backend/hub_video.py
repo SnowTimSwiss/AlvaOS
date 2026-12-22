@@ -156,7 +156,9 @@ def open_image(data: bytes, name: str):
     """A Pillow image from the bytes, or None; HEIC through pillow-heif or heif-convert."""
     from PIL import Image
     try:
-        return Image.open(BytesIO(data))
+        img = Image.open(BytesIO(data))
+        # EPS is drawn by running Ghostscript on it: never for a file somebody uploaded.
+        return None if img.format == 'EPS' else img
     except Exception:  # noqa: BLE001
         pass
     if not name.lower().endswith(HEIF_TYPES):
@@ -192,12 +194,20 @@ def jpeg(data: bytes, name: str, side: int, quality: int = 80) -> bytes | None:
         if source is None:
             return None
         with source:
+            # A JPEG can be decoded at a half, quarter or eighth of its size, which is many times
+            # faster. Ask before the EXIF turn, which decodes the whole picture.
+            source.draft('RGB', (side, side))
             img = ImageOps.exif_transpose(source)
             img.thumbnail((side, side))
+            if img.mode in ('RGBA', 'LA', 'PA') or (img.mode == 'P' and 'transparency' in img.info):
+                # JPEG has no transparency: see-through parts become white, not black.
+                from PIL import Image
+                over = img.convert('RGBA')
+                img = Image.alpha_composite(Image.new('RGBA', over.size, 'white'), over)
             if img.mode not in ('RGB', 'L'):
                 img = img.convert('RGB')
             out = BytesIO()
-            img.save(out, 'JPEG', quality=quality)
+            img.save(out, 'JPEG', quality=quality, progressive=side > 1000)
             return out.getvalue()
     except Exception:  # noqa: BLE001 - a broken picture just has no preview
         return None

@@ -339,6 +339,11 @@ function diskHealthPill(disk) {
     return disk.smart_status === 'healthy' ? '<span class="pill ok">Healthy</span>' : '';
 }
 
+// A sleeping disk is not woken to draw this page: the health shown is its last answer.
+function diskAsleepPill(disk) {
+    return disk.asleep ? '<span class="pill" title="Spun down to save power. Health details wakes it.">Asleep</span>' : '';
+}
+
 function diskActions(disk) {
     const usage = disk.usage || {};
     const name = jsArg(disk.name);
@@ -441,6 +446,7 @@ function renderDiskRow(disk) {
             <div class="disk-row-icon">${window.alvaIcon ? window.alvaIcon(icon, '', 'aria-hidden="true"') : ''}</div>
             <div class="disk-row-name">${diskHealthDot(disk)}${escapeHtml(diskTitle(disk))}</div>
             ${diskProblem(disk) ? diskHealthPill(disk) : ''}
+            ${diskAsleepPill(disk)}
             <div class="disk-row-usage${quiet ? ' muted' : ''}">${escapeHtml(usage.summary || '')}</div>
             ${diskFixHtml(disk)}
             <div class="disk-row-actions">${diskActions(disk)}</div>
@@ -588,17 +594,69 @@ function runningFor(hours) {
     return plural(Math.round(hours / 8760), 'year');
 }
 
-// View Disk Details (SMART)
+// The few numbers that say something about a disk's health, in words.
+function smartFacts(data, disk) {
+    const nvme = data.nvme_smart_health_information_log;
+    const raw = (id) => {
+        const attr = (data.ata_smart_attributes?.table || []).find((a) => Number(a.id) === id);
+        return attr ? Number(attr.raw?.value) : null;
+    };
+    const temp = data.temperature?.current || nvme?.temperature;
+    const hours = data.power_on_time?.hours ?? nvme?.power_on_hours;
+    const count = (value) => (value === 0 ? 'None' : String(value));
+    const facts = [
+        ['Temperature', temp ? `${temp} °C` : ''],
+        ['Running for', hours ? runningFor(Number(hours)) : ''],
+        ['Self-test', selfTestText(disk).replace(/^Self-test /, '').replace(/^Last self-test /, '')],
+        ['Replaced bad sectors', raw(5) === null ? '' : count(raw(5))],
+        ['Sectors waiting', raw(197) === null ? '' : count(raw(197))],
+        ['Unreadable sectors', raw(198) === null ? '' : count(raw(198))],
+    ];
+    if (nvme) {
+        const known = (value) => value !== undefined && value !== null;
+        facts.push(['Wear', known(nvme.percentage_used) ? `${nvme.percentage_used} % used` : ''],
+            ['Spare room', known(nvme.available_spare) ? `${nvme.available_spare} %` : ''],
+            ['Data errors', known(nvme.media_errors) ? count(Number(nvme.media_errors)) : '']);
+    }
+    return facts.filter(([, value]) => value !== '')
+        .map(([name, value]) => [name, value.charAt(0).toUpperCase() + value.slice(1)]);
+}
+
+// Everything the disk reported, as plain text to copy into a message.
+function smartText(data, disk, deviceLine) {
+    const lines = [deviceLine];
+    const attributes = data.ata_smart_attributes?.table || [];
+    if (attributes.length) {
+        lines.push('', 'ID   Attribute                         Raw value      Normalized');
+        attributes.forEach((a) => lines.push(`${String(a.id).padEnd(5)}${String(a.name).padEnd(34)}${String(a.raw?.value ?? '').padEnd(15)}${a.value ?? ''}`));
+    }
+    const nvme = data.nvme_smart_health_information_log;
+    if (nvme) {
+        lines.push('');
+        Object.entries(nvme).forEach(([key, value]) => lines.push(`${key}: ${Array.isArray(value) ? value.join(', ') : value}`));
+    }
+    return lines.join('\n');
+}
+
+// View Disk Details (SMART): what matters on the first step, everything the
+// disk reported as text on the second. Neither makes the dialog scroll.
 async function viewDiskDetails(diskName) {
     const token = localStorage.getItem('alvaos_token');
     const disk = storageDisksCache.find((d) => d.name === diskName) || {};
     const dlg = openDialog({
         title: `Disk health: ${escapeHtml(diskNumber(disk) ? `Disk ${diskNumber(disk)}` : diskModel(disk))}`,
-        size: 'narrow',
+        size: 'wide',
         className: 'smart-dialog',
+        // The report is read from the disk: room for the longest first step.
+        steps: [{
+            body: `<p class="smart-summary">Healthy</p><p class="smart-device">Disk 1, /dev/sda, S/N 0000000000</p>
+                <dl class="smart-facts">${'<div><dt>Temperature</dt><dd>40 °C</dd></div>'.repeat(9)}</dl>`,
+            actions: '<button type="button" class="btn-secondary">All values</button><button type="button" class="btn-secondary">Close</button>',
+        }],
         body: `<p class="smart-loading">Reading the disk's own health report…</p>`,
         actions: '<button type="button" class="btn-secondary" data-close>Close</button>',
     });
+    const actions = dlg.$('.modal-actions');
 
     try {
         const response = await apiFetch(`${API_BASE}/storage/disks/${encodeURIComponent(diskName)}/smart`, {
@@ -622,40 +680,37 @@ async function viewDiskDetails(diskName) {
             || (data.smart_status?.passed === false ? { severity: 'critical', text: 'The disk reports that it is failing. Replace it soon.' } : null);
         const status = !problem ? 'Healthy' : problem.severity === 'critical' ? 'Failing' : 'Reports errors';
         const tone = !problem ? 'ok' : problem.severity === 'critical' ? 'bad' : 'warn';
-
-        // Handle NVMe vs ATA structures
-        const temp = data.temperature?.current || data.nvme_smart_health_information_log?.temperature;
-        const hours = data.power_on_time?.hours ?? data.nvme_smart_health_information_log?.power_on_hours;
-        const attributes = data.ata_smart_attributes?.table || [];
-        const summary = [status, temp ? `${temp} °C` : '', hours ? `running ${runningFor(Number(hours))}` : ''].filter(Boolean).join(', ');
         const deviceLine = [diskTitle(disk), disk.path || `/dev/${diskName}`, disk.serial && disk.serial !== 'N/A' ? `S/N ${disk.serial}` : '']
             .filter(Boolean).join(' · ');
-
-        dlg.body.innerHTML = `
-            <p class="smart-summary ${tone}">${escapeHtml(summary)}</p>
+        const facts = smartFacts(data, disk);
+        const summary = `
+            <p class="smart-summary ${tone}">${status}</p>
             ${problem ? `<p class="smart-problem">${escapeHtml(problem.text)}</p>` : ''}
-            <details class="smart-attrs">
-                <summary>Details</summary>
-                <p class="field-hint">${escapeHtml(deviceLine)}</p>
-                <p class="field-hint">${escapeHtml([hours ? `${hours} hours running` : '', selfTestText(disk)].filter(Boolean).join(' · '))}</p>
-                ${attributes.length > 0 ? `
-                    <div class="table-scroll">
-                        <table class="smart-table">
-                            <thead><tr><th>ID</th><th>Attribute</th><th class="num">Raw value</th><th class="num">Normalized</th></tr></thead>
-                            <tbody>
-                                ${attributes.map(attr => `
-                                    <tr>
-                                        <td class="mono-text">${escapeHtml(attr.id)}</td>
-                                        <td>${escapeHtml(attr.name)}</td>
-                                        <td class="num mono-text">${escapeHtml(attr.raw?.value)}</td>
-                                        <td class="num mono-text">${escapeHtml(attr.value)}</td>
-                                    </tr>
-                                `).join('')}
-                            </tbody>
-                        </table>
-                    </div>
-                ` : ''}
-            </details>`;
+            <p class="smart-device">${escapeHtml(deviceLine)}</p>
+            <dl class="smart-facts">${facts.map(([name, value]) => `<div><dt>${escapeHtml(name)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl>`;
+        const text = smartText(data, disk, deviceLine);
+
+        const first = () => {
+            dlg.body.innerHTML = summary;
+            actions.innerHTML = `<button type="button" class="btn-secondary btn-quiet smart-all">All values</button><span class="flow-spacer"></span><button type="button" class="btn-secondary" data-close>Close</button>`;
+            actions.querySelector('.smart-all').addEventListener('click', all);
+        };
+        const all = () => {
+            dlg.body.innerHTML = `<textarea class="smart-raw" readonly rows="10" aria-label="Everything the disk reported"></textarea>`;
+            const area = dlg.body.querySelector('textarea');
+            area.value = text;
+            actions.innerHTML = `<button type="button" class="btn-secondary btn-quiet smart-back">Back</button><span class="flow-spacer"></span><button type="button" class="btn-secondary smart-copy">Copy</button><button type="button" class="btn-secondary" data-close>Close</button>`;
+            actions.querySelector('.smart-back').addEventListener('click', first);
+            actions.querySelector('.smart-copy').addEventListener('click', async (event) => {
+                const button = event.currentTarget;
+                area.select();
+                // The clipboard API needs https; the older way works on the plain address too.
+                let copied = document.execCommand && document.execCommand('copy');
+                if (!copied && navigator.clipboard) copied = await navigator.clipboard.writeText(text).then(() => true, () => false);
+                button.textContent = copied ? 'Copied' : 'Select and copy';
+            });
+        };
+        first();
     } catch (error) {
         dlg.body.innerHTML = `<div class="smart-note warn"><strong>Could not read the health report</strong><p>${escapeHtml(error.message)}</p></div>`;
     }
@@ -806,6 +861,12 @@ async function showCreatePoolDialog(preselect = []) {
     const dlg = openDialog({
         title: 'Create pool',
         size: 'wide',
+        // Choosing other disks can add the warning and a longer explanation.
+        steps: [({ $ }) => {
+            $('#mixed-warning').hidden = false;
+            $('#layout-area').innerHTML = layoutSummaryHtml('raid1', [1e12, 1e12]);
+            $('#pool-create-hint').textContent = 'Choose at least one disk.';
+        }],
         body: `
             <div class="form-field">
                 <span class="field-label">Which disks should it use?</span>

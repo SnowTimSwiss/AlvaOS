@@ -203,13 +203,17 @@ def _compact_smart_error(error_text):
     return text
 
 
-def _collect_smart_report(disk_name, detailed=False, timeout=6):
+def _collect_smart_report(disk_name, detailed=False, timeout=6, wake=True):
+    """smartctl's report as (payload, unsupported reason, error). With wake=False
+    a sleeping disk is left asleep and the payload is {'power_mode': 'STANDBY'}."""
     disk = str(disk_name or '').strip()
     if not disk:
         return None, '', 'Invalid disk name'
     disk_path = f'/dev/{disk}'
 
     base_args = ['-a'] if detailed else ['-H', '-A']
+    if not wake:
+        base_args = ['-n', 'standby'] + base_args
     attempts = [list(base_args)]
     if not disk.startswith('nvme'):
         attempts.append(list(base_args) + ['-d', 'sat'])
@@ -223,6 +227,9 @@ def _collect_smart_report(disk_name, detailed=False, timeout=6):
         result, err = run_sudo_command(cmd, timeout=timeout)
         payload = _json_or_none((result.stdout if result else '') or '')
         messages = _smartctl_messages(payload)
+        # Asked to leave a sleeping disk alone: it did, so no other way is tried.
+        if not wake and not _smartctl_has_payload(payload) and 'standby' in ' '.join(messages).lower():
+            return {'power_mode': 'STANDBY'}, '', ''
 
         msg_text = ' '.join(messages).lower()
         err_text = str(err or '').lower()

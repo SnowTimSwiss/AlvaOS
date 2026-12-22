@@ -16,6 +16,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -29,6 +30,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.android.material.progressindicator.LinearProgressIndicator
+import org.alvaos.photos.hubAppOf
 import org.json.JSONObject
 
 /**
@@ -45,6 +47,8 @@ class HubPage(
     private val unreachable: () -> Unit,
     private val openBackup: () -> Unit = {},
     private val signedOut: () -> Unit = {},
+    private val toolClosed: () -> Unit = {},
+    private val crashed: () -> Unit = {},
 ) {
     val view = FrameLayout(ctx)
     private val web = WebView(ctx)
@@ -81,12 +85,26 @@ class HubPage(
                 .toString()
         }
 
+        /** The player plays or pauses: {title, artist, playing}. */
         @JavascriptInterface
-        fun openBackup() { if (fromNas()) Handler(Looper.getMainLooper()).post { this@HubPage.openBackup() } }
+        fun media(json: String) {
+            if (!fromNas()) return
+            val track = PlayerService.Track.parse(json) ?: return
+            main.post { if (!destroyed) PlayerService.update(ctx.applicationContext, track) }
+        }
+
+        @JavascriptInterface
+        fun mediaStop() { if (fromNas()) main.post { PlayerService.stop(ctx.applicationContext) } }
+
+        @JavascriptInterface
+        fun openBackup() { if (fromNas()) main.post { this@HubPage.openBackup() } }
 
         /** The Hub says this phone's session ended (signed out on the NAS): the app shows its connect screen. */
         @JavascriptInterface
-        fun signedOut() { if (fromNas()) Handler(Looper.getMainLooper()).post { this@HubPage.signedOut() } }
+        fun toolClosed() { if (fromNas()) main.post { this@HubPage.toolClosed() } }
+
+        @JavascriptInterface
+        fun signedOut() { if (fromNas()) main.post { this@HubPage.signedOut() } }
     }
 
     init {
@@ -96,6 +114,16 @@ class HubPage(
         offline.setBackgroundColor(ui.color(com.google.android.material.R.attr.colorSurface))
         web.setBackgroundColor(ui.color(com.google.android.material.R.attr.colorSurface))   // no white flash in the dark
         web.addJavascriptInterface(Bridge(), "AlvaApp")
+        // The buttons of the "Playing" notification go to the page's player.
+        PlayerService.control = { command ->
+            main.post {
+                handover.command(command)
+                if (!destroyed) web.evaluateJavascript("window.HubPlayer&&window.HubPlayer.command(${JSONObject.quote(command)})", null)
+            }
+        }
+
+        // Keep the page alive while another app is in front, so coming back shows it at once.
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
 
         web.settings.apply {
             javaScriptEnabled = true
@@ -115,10 +143,28 @@ class HubPage(
             }
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 pageUrl = url
+            }
+            override fun onPageFinished(view: WebView, url: String) {
+                if (failed || loadedFor.isEmpty()) return
                 offline.visibility = View.GONE
+                if (ready) return
+                ready = true
+                if (app.isNotEmpty() && app != shownApp) openInPage(app)
+                handover.script()?.let { web.evaluateJavascript(it, null) }
+                waiting.forEach { web.evaluateJavascript(it, null) }
+                waiting.clear()
+            }
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                PlayerService.stop(ctx.applicationContext)
+                main.post { crashed() }                       // Android ended the page to free memory: a new one
+                return true
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) showOffline()
+                if (request.isForMainFrame) {
+                    failed = true
+                    loadedFor = ""                             // the next try loads again
+                    showOffline()
+                }
             }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -162,47 +208,165 @@ class HubPage(
         }
     }
 
-    private var app = ""
+    private val main = Handler(Looper.getMainLooper())
+    private var app = ""                    // the Hub app the person asked for
+    private var shownApp = ""               // the one the page shows
+    private var toolShown = false           // a tool was opened over it: open the app anew next time
+    private var ready = false               // the page is there and takes scripts
+    private var failed = false
+    private var connecting = false
+    private var loadedAddress = ""          // where the page came from
+    private var destroyed = false
+    private val handover = PlayerHandover()
+    private val waiting = mutableListOf<String>()      // scripts for when the page is ready
+
+    /** A page address to come back to (the folder or app from before Android closed the app). */
+    var restore = ""
 
     /**
-     * Shows one Hub app (files, photos, calendar, chat): switched inside the page when
-     * it is loaded, else the page opens with it (#app=…).
+     * Shows one Hub app (files, photos, calendar, chat): switched inside the page when it is loaded, else the
+     * page opens with it (#app=…). Going back to the app that is already shown keeps it as it was.
      */
     fun open(appId: String) {
         app = appId
-        if (loadedFor == key()) {
-            web.evaluateJavascript("window.Hub && window.Hub.open(${org.json.JSONObject.quote(appId)})", null)
+        if (loadedFor == key() && ready) {
+            if (shownApp != appId || toolShown) openInPage(appId)
         } else {
             load()
         }
     }
 
-    /** Opens the Hub, signed in with the app's session (again only if the address or session changed). */
+    /** The tab of the app that is shown, tapped again: back to its start. */
+    fun home() {
+        if (ready && app.isNotEmpty()) openInPage(app)
+    }
+
+    private fun openInPage(appId: String) {
+        shownApp = appId
+        toolShown = false
+        web.evaluateJavascript("window.Hub && window.Hub.open(${JSONObject.quote(appId)})", null)
+    }
+
     /** What the loaded page was loaded for: the demo, or an address and a session. */
     private fun key() = if (store.demo) "demo" else store.server + store.token
 
+    /**
+     * Opens the Hub, signed in with the app's session (again only if the address or session changed). First the
+     * way to the NAS is found, so the page is never loaded from an address that does not answer.
+     */
     fun load(force: Boolean = false) {
-        val key = key()
-        if (!force && key == loadedFor) return
-        loadedFor = key
+        if (!force && key() == loadedFor) return
         if (store.demo) {
             // The demo: the app's own copy of the Hub, which answers with sample data (frontend/files-app/demo.js).
-            val tool = pendingTool
-            pendingTool = ""
-            web.loadUrl("file:///android_asset/hub/index.html#demo" + if (app.isNotEmpty()) "&app=$app" else "")
-            if (tool.isNotEmpty()) web.postDelayed({ openTool(tool) }, 1500)
+            start("file:///android_asset/hub/index.html#demo" + if (app.isNotEmpty()) "&app=$app" else "")
             return
         }
+        if (connecting) return
+        connecting = true
+        val fresh = loadedFor.isEmpty() || force
+        if (fresh) showConnecting()
+        Thread {
+            val found = store.connect()
+            main.post {
+                connecting = false
+                if (destroyed) return@post
+                when {
+                    !found -> if (fresh) showOffline()
+                    force || key() != loadedFor -> loadNow()
+                    else -> offline.visibility = View.GONE
+                }
+            }
+        }.start()
+    }
+
+    /**
+     * The page talks to a home address that has not proven itself on this network: it may talk to nobody
+     * until it has (its requests would carry the session).
+     */
+    fun holdIfUnproven(): Boolean {
+        if (store.demo || destroyed || loadedFor.isEmpty()) return false
+        // By the form of the address alone: this runs on the main thread, where no name may be looked up.
+        val unproven = store.proofKey != null && loadedAddress.startsWith("http://") &&
+            !LinkService.isProxy(loadedAddress) && !store.proven(loadedAddress)
+        if (unproven) web.settings.blockNetworkLoads = true
+        return unproven
+    }
+
+    /** The phone changed networks: the other way to the NAS may be needed now. */
+    fun networkChanged() {
+        if (store.demo || destroyed) return
+        if (loadedFor.isEmpty()) { load(); return }
+        val held = holdIfUnproven()
+        val before = loadedAddress
+        Thread {
+            val found = store.connect()
+            // A public address is never proven and never needs to be.
+            val free = held && !store.guards(before)
+            main.post {
+                if (destroyed) return@post
+                when {
+                    !held -> if (found) load()
+                    free || (found && store.server == before) -> {
+                        web.settings.blockNetworkLoads = false
+                        if (found) load()
+                    }
+                    else -> {
+                        // Leave the old page before it may use the network again.
+                        restore = place()
+                        // The page stays without network until it is gone; asking it what plays needs none.
+                        keepPlayer {
+                            if (!handover.waiting) PlayerService.stop(ctx.applicationContext)
+                            web.loadUrl("about:blank")
+                            loadedFor = ""
+                            ready = false
+                            web.settings.blockNetworkLoads = false
+                            if (found) load() else showOffline()
+                        }
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** Before the page goes away: remembers what its player plays, then goes on with [then]. */
+    private fun keepPlayer(then: () -> Unit) {
+        if (PlayerService.current == null || !ready) { then(); return }
+        var done = false
+        val goOn = { answer: String? ->
+            if (!done && !destroyed) {
+                done = true
+                handover.take(answer)
+                then()
+            }
+        }
+        web.evaluateJavascript(PlayerHandover.CAPTURE) { goOn(it) }
+        main.postDelayed({ goOn(null) }, 1500)           // a page that does not answer must not hold up
+    }
+
+    private fun start(url: String) {
+        // A new page: the old one's player is gone, unless the new one is to go on with it.
+        if (!handover.waiting) PlayerService.stop(ctx.applicationContext)
+        loadedFor = key()
+        loadedAddress = store.server
+        ready = false
+        failed = false
+        shownApp = app
+        web.loadUrl(url)
+    }
+
+    private fun loadNow() = keepPlayer { loadPage() }
+
+    private fun loadPage() {
         val cookies = CookieManager.getInstance()
         cookies.setAcceptCookie(true)
-        for (address in (store.addresses + store.server).distinct()) {
-            cookies.setCookie(address, "${org.alvaos.photos.HubClient.COOKIE}=${store.token}; Path=/")
-        }
+        // Only for the address that just answered (and, at home, proved to be the NAS).
+        cookies.setCookie(store.server, "${org.alvaos.photos.HubClient.COOKIE}=${store.token}; Path=/")
         cookies.flush()
-        val tool = pendingTool
-        pendingTool = ""
-        web.loadUrl(store.server.trimEnd('/') + "/" + if (app.isNotEmpty()) "#app=$app" else "")
-        if (tool.isNotEmpty()) web.postDelayed({ openTool(tool) }, 1500)
+        offline.visibility = View.GONE
+        if (restore.isEmpty() && ready) restore = place()        // the other way to the NAS: the same folder or app
+        val back = restore.takeIf { it.isNotEmpty() && (app.isEmpty() || hubAppOf(it) == app) }
+        restore = ""
+        start(store.server.trimEnd('/') + "/" + (back ?: if (app.isNotEmpty()) "#app=$app" else ""))
         // Away from home, the apps that open in the Hub's window get their ports on this phone (through Link).
         Thread {
             try {
@@ -212,7 +376,23 @@ class HubPage(
         }.start()
     }
 
+    /** The part of the page's address after "#", to come back to later. */
+    fun place(): String = web.url?.let { if ('#' in it) "#" + it.substringAfter('#') else "" }.orEmpty()
+
+    private fun showConnecting() {
+        offline.removeAllViews()
+        offline.visibility = View.VISIBLE
+        val box = ui.page(offline)
+        box.gravity = Gravity.CENTER_HORIZONTAL
+        ui.space(box, 120)
+        ui.logo(box, 56)
+        ui.body(box, "Connecting to ${store.nasName.ifEmpty { "your NAS" }}…", 16).gravity = Gravity.CENTER
+        ui.progress(box, 0, 1, 16, indeterminate = true)
+    }
+
     private fun showOffline() {
+        // Waiting for a way to the NAS: the notification shows pause until the new page plays again.
+        if (handover.waiting) PlayerService.current?.let { PlayerService.update(ctx.applicationContext, it.copy(playing = false)) }
         offline.removeAllViews()
         offline.visibility = View.VISIBLE
         val box = ui.page(offline)
@@ -223,11 +403,29 @@ class HubPage(
         ui.body(box, "Is the phone online? At home it uses ${store.addresses.firstOrNull() ?: store.server}; " +
             if (store.linkNas.isNotEmpty() && LinkService.available) "away it goes through AlvaOS Link, which may take a moment."
             else "away it needs AlvaOS Link: turn it on in the NAS settings (AlvaOS Link) and scan a new QR code.").gravity = Gravity.CENTER
+        if (store.proofKey != null) {
+            ui.caption(box, "Was the NAS set up anew? Then sign out under Settings and connect again.", 12).gravity = Gravity.CENTER
+        }
         ui.button(box, "Try again", top = 20) { unreachable() }
     }
 
-    fun canGoBack() = web.canGoBack()
+    /** Back inside the page: closes its window or goes up a folder, but never back into another app. */
+    fun canGoBack(): Boolean {
+        val history = web.copyBackForwardList()
+        val at = history.currentIndex
+        if (at <= 0 || !web.canGoBack()) return false
+        return hubAppOf(history.getItemAtIndex(at - 1).url) == hubAppOf(history.getItemAtIndex(at).url)
+    }
+
     fun goBack() = web.goBack()
+
+    /** Back while a tool is shown: closes the window on top of it, else [leave]. */
+    fun backInTool(leave: () -> Unit) {
+        if (!ready) { leave(); return }
+        web.evaluateJavascript("(function(){var d=document.getElementById('dialog');return !!d&&!d.hidden})()") { open ->
+            if (open == "true" && web.canGoBack()) web.goBack() else leave()
+        }
+    }
 
     fun inFullscreen() = custom != null
 
@@ -244,22 +442,48 @@ class HubPage(
         }
     }
 
-    /** One of the Hub's tools in the Files app: "trash", "links" or "devices". */
+    /**
+     * One of the Hub's tools in the Files app: "trash", "links" or "devices". When its window closes, the app
+     * is told (the trash is not a window: it stays until the person goes back).
+     */
     fun openTool(tool: String) {
-        val script = "window.Hub && window.Hub.tool(${JSONObject.quote(tool)})"
-        if (loadedFor == key()) web.evaluateJavascript(script, null)
-        else { pendingTool = tool; load() }
+        app = "files"
+        // The windows of Devices and Links open over Files; the trash brings Files up itself.
+        if (ready && shownApp != "files" && tool != "trash") openInPage("files")
+        run(toolScript(tool))
+        toolShown = true
     }
 
-    private var pendingTool = ""
+    /** Closes whatever the page has open over its app. */
+    fun closeTool() {
+        if (ready) web.evaluateJavascript(
+            "(function(){var d=document.getElementById('dialog');if(d&&!d.hidden){d.hidden=true;d.innerHTML=''}})()", null)
+    }
+
+    /** Runs a script in the Hub's page, at once or when it is loaded. */
+    fun run(script: String) {
+        if (ready && loadedFor == key()) web.evaluateJavascript(script, null)
+        else { waiting += script; load() }
+    }
 
     fun destroy() {
+        destroyed = true
+        PlayerService.control = null
+        PlayerService.stop(ctx.applicationContext)
         CookieManager.getInstance().removeAllCookies(null)
         (view.parent as? ViewGroup)?.removeView(view)
         web.destroy()
     }
 
     companion object {
+        /** Opens a tool of the Hub and tells the app when its window closes. */
+        fun toolScript(tool: String): String {
+            val name = JSONObject.quote(tool)
+            return "(function(){var d=document.getElementById('dialog');window.Hub&&window.Hub.tool($name);" +
+                "if($name!=='trash'&&d&&window.AlvaApp){new MutationObserver(function(_,o){if(d.hidden){o.disconnect();" +
+                "window.AlvaApp.toolClosed&&window.AlvaApp.toolClosed()}}).observe(d,{attributes:true})}})()"
+        }
+
         fun appVersion(ctx: Context): String = try {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
         } catch (e: Exception) {

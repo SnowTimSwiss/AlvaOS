@@ -191,6 +191,13 @@
         }
 
         .pw-form { display: flex; flex-direction: column; gap: 14px; }
+        .pw-check { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; min-height: 32px; }
+        .pk-list { display: flex; flex-direction: column; }
+        .pk-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border-default); }
+        .pk-item strong { display: block; font-size: 0.9rem; overflow-wrap: anywhere; }
+        .pk-item small { display: block; font-size: 0.85rem; color: var(--text-secondary); }
+        .pk-why { margin: 0; }
+        .pk-why a { overflow-wrap: anywhere; }
         .pw-field { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; font-weight: 600; }
         .pw-field input { width: 100%; }
         .pw-field small { font-weight: 400; color: var(--text-secondary); font-size: 0.85rem; }
@@ -281,6 +288,10 @@
         .ai-model-add input { flex: 1; min-width: 0; }
         .ai-found { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; font-size: 0.86rem; font-weight: 400; color: var(--text-secondary); }
         .ai-dlg-note { margin: 0; font-size: 0.86rem; color: var(--text-secondary); }
+        .ai-dlg .ai-level .choice { padding: 5px 12px; margin-bottom: 4px; }
+        .ai-dlg.pw-form, .ai-dlg .pw-form { gap: 8px; }
+        #ai-cmd-error:empty { display: block; }
+        .ai-dlg-risk { color: var(--accent-danger); font-weight: 600; }
         .ai-dlg-remove { margin-right: auto; color: var(--accent-danger); }
         .term-root-warn { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 10px 12px; border-radius: var(--radius-default, 10px); background: color-mix(in srgb, var(--accent-warning) 12%, transparent); color: var(--text-primary); font-size: 0.9rem; }
         .term-root .term-screen { outline: 2px solid var(--accent-warning); outline-offset: -2px; }
@@ -446,6 +457,14 @@
                             <button id="tfa-enable-btn" class="btn-secondary" style="display:none;">Turn on</button>
                             <button id="tfa-install-btn" class="btn-secondary" style="display:none;">Add two-step sign-in</button>
                             <button id="tfa-disable-btn" class="btn-secondary" style="display:none;">Turn off</button>
+                        </div>
+                    </div>
+                    <div class="set-row" id="passkey-row" hidden>
+                        <div class="set-text"><div class="set-label">Passkeys</div><div class="set-desc" id="passkey-desc">Sign in with Face ID, Windows Hello or your phone.</div></div>
+                        <div class="set-value" id="passkey-count"></div>
+                        <div class="set-action">
+                            <button type="button" id="passkey-manage-btn" class="btn-secondary" hidden>Manage</button>
+                            <button type="button" id="passkey-https-btn" class="btn-secondary" hidden>Set up HTTPS</button>
                         </div>
                     </div>
                     <div class="set-row">
@@ -725,6 +744,7 @@
     <script src="fields.js"></script>
     <script src="system.js"></script>
     <script src="sessions.js"></script>
+    <script src="passkey-client.js"></script>
     <script src="settings.js"></script>
     <script src="settings-email.js"></script>
     <script src="settings-disks.js"></script>

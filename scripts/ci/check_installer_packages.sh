@@ -1,12 +1,12 @@
 #!/bin/sh
-# Every package installer/install-system.sh installs must exist in the Debian
-# release it installs (run inside that release, after apt-get update). One
-# wrong name and apt-get stops the whole installation.
+# Every package an installation takes (installer/packages.list, and the boot
+# loader packages) must exist in the Debian release it installs (run inside that
+# release, after apt-get update). One wrong name stops the whole installation.
 set -eu
 cd "$(dirname "$0")/../.."
-packages=$(sed -n '/apt-get install -y \\$/,/>>/p' installer/install-system.sh \
-    | tr -d '\\' | tr ' \t' '\n\n' \
-    | grep -E '^[a-z0-9][a-z0-9.+-]+$' | grep -v -E '^(apt-get|install|chroot|env)$' | sort -u)
+packages=$(grep -v '^#' installer/packages.list | tr ' ' '\n' | grep -v '^$')
+packages="$packages
+$(printf '%s\n' grub-efi-amd64 grub-pc grub-efi-amd64-bin grub-efi-amd64-signed grub-pc-bin shim-signed efibootmgr squashfs-tools)"
 # And the ones installed later on request (scripts/ci/optional-packages.txt).
 packages="$packages
 $(grep -v -E '^(#|$)' scripts/ci/optional-packages.txt || true)"

@@ -66,6 +66,13 @@ object LinkService {
         url
     }
 
+    /** The Link way for the race: the local door, if the NAS answers through it. Link's first connection takes a while. */
+    suspend fun probe(store: Store): String? {
+        val url = proxyUrl(store) ?: return null
+        guarded { client }?.check(store.linkNas)
+        return url.takeIf { HubClient(it).probe(3_000, 25_000) }
+    }
+
     /**
      * Away from home the apps that open in the Hub's window need a port each on this phone (the same number as on
      * the NAS), carried through Link. Does nothing at home or without Link.

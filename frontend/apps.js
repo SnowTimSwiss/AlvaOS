@@ -299,6 +299,7 @@ const APP_MARKS = {
     ollama: ['#3b3f46', 'cpu'],
     eurooffice: ['#22609e', 'file-text'],
     wireguard: ['#7a1a1d', 'lock'],
+    tailscale: ['#3b4252', 'network'],
     openwebui: ['#2d3340', 'message-square'],
     syncthing: ['#1f6f8b', 'refresh-cw'],
     navidrome: ['#8a3a7a', 'play'],
@@ -697,7 +698,9 @@ async function renderInspector() {
         <div class="detail-actions">
             ${webUiUrl
                 ? `<a class="btn-primary" href="${escapeHtml(webUiUrl)}" target="_blank" rel="noopener noreferrer">${window.alvaIcon ? window.alvaIcon('external-link') : ''} Open ${escapeHtml(name)}</a>`
-                : '<span class="install-hint">This app has no web page to open.</span>'}
+                : (selected.app_id === 'tailscale'
+                    ? '<button type="button" class="btn-primary" onclick="openTailscaleSignIn()">Sign in to Tailscale</button>'
+                    : '<span class="install-hint">This app has no web page to open.</span>')}
             ${appContainers.length > 0 ? `
                 <button type="button" class="btn-secondary" ${toggling ? 'disabled' : ''}
                     onclick="toggleAppRunning('${jsId}')">${toggling ? 'Working…' : (runningCount > 0 ? 'Stop' : 'Start')}</button>
@@ -760,6 +763,13 @@ async function renderInspector() {
         </div>
     `;
     inspector.querySelectorAll('details.disc').forEach((d, i) => { if (openStates[i]) d.open = true; });
+    // What the app is for (open it, or sign in) goes where every dialog has its main button.
+    const footer = detailDialog?.$('.modal-actions');
+    const primary = inspector.querySelector('.detail-actions > .btn-primary');
+    if (footer) {
+        footer.replaceChildren(...(primary ? [primary] : []));
+        footer.hidden = !primary;
+    }
     if (window.renderAlvaIcons) window.renderAlvaIcons(inspector);
     const title = detailDialog && detailDialog.$('.modal-title span');
     if (title) title.textContent = name;
@@ -924,6 +934,9 @@ function selectInstalledApp(appId) {
         body: '<div id="app-inspector"></div>',
         size: 'wide',
         className: 'app-detail',
+        // The app's main button sits in the footer; the rest loads into the middle.
+        actions: ' ',
+        steps: [{ room: 380 }],
         onClose: () => { detailDialog = null; },
     });
     renderInspector();
@@ -984,6 +997,7 @@ function openComposeDialog() {
         body: document.getElementById('compose-template').innerHTML,
         actions: `<button type="button" class="btn-secondary" data-close>Cancel</button>
             <button type="button" id="compose-deploy-btn" class="btn-primary" disabled>Add app</button>`,
+        steps: [({ $ }) => { const error = $('#compose-yaml-input-error'); error.style.display = 'block'; error.textContent = 'Error'; }],
         onClose: () => { composeDialog = null; },
     });
     composeDialog.$('#compose-app-name').addEventListener('input', updateComposeDeployButtonState);
@@ -1199,7 +1213,13 @@ function planEnvEntry(entry, appName, nasTimezone) {
     const secret = entry?.secret === true || (entry?.secret !== false && /(password|token|secret|key|^pass$)/i.test(key));
     const label = String(entry?.label || '').trim() || humanizeEnvKey(key);
     const plan = { key, required, secret, label, description: String(entry?.description || ''), value: String(entry?.default ?? '') };
-    if (key === 'TZ') {
+    if (entry?.provided === true || entry?.ask === true) {
+        // Something only the person has (a token from another service): never made up, never shown again.
+        plan.provided = true;
+        plan.pattern = String(entry?.pattern || '');
+        plan.patternHint = String(entry?.pattern_hint || '');
+        plan.where = required || entry?.ask === true ? 'ask' : 'advanced';
+    } else if (key === 'TZ') {
         plan.value = nasTimezone || plan.value;
         plan.where = 'advanced';
     } else if (required && secret && entry?.generate === true) {
@@ -1224,6 +1244,14 @@ function planEnvEntry(entry, appName, nasTimezone) {
 function askFieldHtml(plan, idx) {
     const id = `install-env-${idx}`;
     const attrs = `id="${id}" data-env-key="${escapeHtml(plan.key)}" data-env-required="${plan.required}" data-env-label="${escapeHtml(plan.label)}"`;
+    if (plan.provided) {
+        return `
+            <div class="install-field">
+                <label for="${id}">${escapeHtml(plan.label)}</label>
+                <div class="install-field-row"><input ${attrs} type="${plan.secret ? 'password' : 'text'}" autocomplete="off" spellcheck="false" value=""></div>
+                <p class="install-hint">${escapeHtml(plan.description)}</p>
+            </div>`;
+    }
     if (plan.secret) {
         return `
             <div class="install-field">
@@ -1340,6 +1368,8 @@ function openInstallDialog() {
     installDialog = openDialog({
         title: 'Install app',
         className: 'install-dialog',
+        // The app's questions, the progress and the last step come later.
+        steps: [{ room: 300 }],
         body: document.getElementById('install-template').innerHTML,
         actions: `<button class="btn-secondary close-modal-btn" type="button">Cancel</button>
             <button id="confirm-install-btn" class="btn-primary" type="button" disabled>Install</button>`,
@@ -1396,6 +1426,8 @@ async function showInstallWizard(appId) {
             .sort((a, b) => (Number(b.free_bytes) || 0) - (Number(a.free_bytes) || 0));
         const poolOptions = usable.map((p) => `<option value="${escapeHtml(p.mount_point)}">${escapeHtml(p.name)}${p.free_bytes ? ` (${escapeHtml(window.alvaosFormatBytes(p.free_bytes))} free)` : ''}</option>`).join('');
         const askParts = [];
+        // What should be known before installing (public on the internet, a token from elsewhere).
+        if (app.notice) askParts.push(`<p class="install-notice">${escapeHtml(app.notice)}</p>`);
         if (usable.length > 1) {
             askParts.push(`
                 <div class="install-field">
@@ -1432,7 +1464,10 @@ async function showInstallWizard(appId) {
             // Nothing to install onto yet: the way there is the only action.
             nopool.hidden = false;
             ask.hidden = true;
-            confirmBtn.hidden = true;
+            confirmBtn.hidden = false;
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = 'Set up storage';
+            confirmBtn.onclick = () => { window.location.href = 'storage.html'; };
             return;
         }
         ask.hidden = false;
@@ -1455,6 +1490,12 @@ async function showInstallWizard(appId) {
                 }
                 if (value !== '') environmentVars[key] = inputEl.value;
             });
+            const wrong = plans.find((p) => p.pattern && environmentVars[p.key] && !new RegExp(p.pattern).test(environmentVars[p.key]));
+            if (wrong) {
+                dlg.$(`[data-env-key="${wrong.key}"]`)?.focus();
+                showNotification(`${wrong.label}: ${wrong.patternHint}`, 'warning');
+                return;
+            }
             if (missing.length) {
                 if (missing.some((el) => advanced.contains(el))) advanced.open = true;
                 missing.forEach((el) => { el.style.borderColor = 'var(--accent-warning)'; });
@@ -1687,6 +1728,47 @@ function showAppDetails(appId) {
         return;
     }
     showInstallWizard(appId);
+}
+
+// Tailscale has no page of its own: its sign-in link is only in its log, so
+// the NAS picks it out (backend/api_tailscale.py).
+function openTailscaleSignIn() {
+    let timer = null;
+    const dlg = openDialog({
+        title: 'Sign in to Tailscale',
+        size: 'narrow',
+        body: '<div id="ts-sign-in" aria-live="polite"><p>Asking Tailscale…</p></div>',
+        actions: '<button type="button" class="btn-secondary" data-close>Close</button><a class="btn-primary" id="ts-open" target="_blank" rel="noopener noreferrer" hidden>Open the sign-in page</a>',
+        // The longest answers, so that the window is tall enough for them.
+        steps: [{ room: 110 }],
+        onClose: () => clearTimeout(timer),
+    });
+    const show = async () => {
+        let html = '';
+        let url = '';
+        try {
+            const res = await apiFetch(`${API_BASE}/tailscale/sign-in`, { headers: { 'Authorization': authToken } });
+            const data = await res.json();
+            if (!res.ok) html = `<p>${escapeHtml(data.error || 'Tailscale did not answer.')}</p>`;
+            else if (data.state === 'connected') html = '<p>This NAS is signed in to Tailscale.</p><p class="install-hint">If you entered an address to share, approve its route in the Tailscale admin console.</p>';
+            else if (data.url) {
+                url = data.url;
+                html = `<p>Open the sign-in page and sign in there.</p>
+                <p class="install-hint">A link lasts about a minute. This window always shows the newest one.</p>`;
+            }
+            else html = '<p>Tailscale is starting…</p>';
+        } catch (_error) {
+            html = '<p>The NAS did not answer. Trying again…</p>';
+        }
+        if (dlg.closed) return;
+        const box = dlg.$('#ts-sign-in');
+        if (box && box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+        const link = dlg.$('#ts-open');
+        if (url) link.href = url;
+        link.hidden = !url;
+        timer = setTimeout(show, 5000);
+    };
+    show();
 }
 
 async function installApp(appId) {

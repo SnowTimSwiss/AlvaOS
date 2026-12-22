@@ -203,7 +203,8 @@ def read_store(state_file: str = STATE_FILE, root: str = DATA_ROOT) -> str:
     if not store:
         raise VmError('Virtual machines are not set up yet.')
     store = clean_path(str(store), root)
-    if os.path.islink(store) or not os.path.isdir(store):
+    # The root side works below this folder: no link anywhere on the way there.
+    if os.path.realpath(store) != os.path.abspath(store) or not os.path.isdir(store):
         raise VmError('The folder for virtual machines is not there. Check Storage › Shares.')
     return store
 

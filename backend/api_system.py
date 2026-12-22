@@ -17,6 +17,7 @@ from flask import Blueprint, jsonify, request
 
 # ── AlvaOS managers ───────────────────────────────────────────────────────────
 import health_checks
+import monitor_history
 from common import (
     CMD, PRIV_HELPER, run_sudo_command, build_privileged_cmd, is_root_user,
     _utc_now, _now_iso, _parse_iso,
@@ -72,6 +73,28 @@ def _io_counters():
     except Exception:  # noqa: BLE001 - disk counters are optional, system info must render without them
         pass
     return info
+
+
+@bp.route('/api/v1/system/history', methods=['GET'])
+@require_auth(require_admin=True)
+def get_system_history():
+    """Load and temperature of the last hours (the Monitoring page)."""
+    return jsonify({'success': True, 'interval': monitor_history.INTERVAL_SECONDS,
+                    'samples': monitor_history.samples()})
+
+
+@bp.route('/api/v1/system/disk-temps', methods=['GET'])
+@require_auth(require_admin=True)
+def get_disk_temperatures():
+    """Disk temperatures for the Monitoring page, without waking sleeping disks."""
+    from api_storage import _read_smart
+    from storage_manager import read_block_devices
+    try:
+        devices = read_block_devices() if platform.system() == 'Linux' else []
+    except Exception as e:  # noqa: BLE001 - no disk list is no temperatures, not a broken page
+        print(f'Warning: disk list for temperatures failed: {e}')
+        devices = []
+    return jsonify({'success': True, 'disks': monitor_history.disk_temperatures(devices, _read_smart)})
 
 
 @bp.route('/api/v1/system/info', methods=['GET'])
