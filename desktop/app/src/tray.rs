@@ -101,7 +101,7 @@ mod system {
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
             let image = icon();
             // ARGB, as the protocol asks.
-            let data = image.rgba.chunks_exact(4).flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
+            let data = image.rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
             vec![ksni::Icon { width: image.width as i32, height: image.height as i32, data }]
         }
         fn tool_tip(&self) -> ksni::ToolTip {
