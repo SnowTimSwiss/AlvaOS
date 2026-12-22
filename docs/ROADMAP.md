@@ -10,7 +10,7 @@ check it on a real machine is in [TESTING.md](TESTING.md).
 - [~] Done, but still needs a run on real hardware or a real phone
 - [ ] Not done yet
 
-Current version: **v1.0.0-rc1** (release candidate; 1.0 comes after the checks on real hardware)
+Current version: **v1.0.0-rc2** (release candidate; 1.0 comes after the checks on real hardware)
 
 ---
 

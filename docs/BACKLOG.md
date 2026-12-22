@@ -29,6 +29,7 @@ Findings from the owner's test on real hardware, and what was still missing.
 - **Android**: connects faster (all ways are tried at once), its own settings screens, a calendar widget, music keeps playing with the screen off. At home it first checks that the address really is the NAS before sending the sign-in.
 - **Desktop app**: rewritten in Rust with egui instead of a web view (`DESKTOP.md`). Sign-in and sync folders of the old app stay. Licence: GPLv3, like the rest.
 - **Starting the NAS** (`BOOT.md`): with mirrored system disks either disk can start it, a boot menu with the AlvaOS name, going back to before the last update from that menu. The installer copies a ready system image and is faster. In virtual machines: starting with one disk missing (UEFI and BIOS), going back from the menu and from the web page (UEFI), installing from the image (UEFI, mirrored). An update no longer stops when a restore point exists; that last fix was not run in a virtual machine again.
+- **v1.0.0-rc2** carries this round, so the update itself can be tested on real hardware. The Flatpak build unpacks the new `.deb` (cargo-deb packs with xz).
 - **Passkeys** are built but switched off in 1.0, until a security review and tests on real devices (`PASSKEYS.md`).
 - **Updates from a USB stick** install AlvaOS only; other packages go through the administrator terminal.
 - **Security review fixes**: stricter rules for the privileged helper; wrong sign-ins are counted per name, wrong two-step codes per account.
