@@ -179,6 +179,18 @@ It gives each one the same frame, a title with a close button, focus kept inside
 Escape and a click beside it to close, and focus back where it was.
 
 - The title and the buttons stay in view; only the fields in between scroll.
+- Each dialog may have its own size, but takes the size of its largest step from
+  the start and keeps it while open; spare room stays above the buttons. Name
+  later steps and late content in `steps` (`openFlow`: `measure`); what does not
+  fit scrolls in the middle. Measured again only when the window is resized.
+  Main buttons sit in the footer, never in the body.
+  Check with `scripts/dev/check_dialog_sizes.js`.
+- Opening the Storage page never wakes a sleeping disk: it says "Asleep" and
+  shows the last answer. Health details and self-tests may wake it.
+- The close button is an outlined square (`.modal-close-x`), 44px on phones.
+- Parts of a long dialog are separated by a line; a button that turns something
+  off or destroys it is outlined (`.btn-danger-outline`).
+- Raw values go on their own step as text with "Copy", not into a long table.
 - Details ("More options") open in place, inside the part that scrolls.
 - Short fields go side by side with `.modal-row` (one column on a phone).
 - On a phone the buttons share one row instead of stacking.
@@ -206,6 +218,10 @@ Animations are minimal and slow.
 The dashboard is:
 - a health overview
 - not a control panel
+
+The four live numbers open **Monitoring** (`monitoring.html`): graphs of the
+last hours, temperatures, graphics cards and "About this NAS" on one flat page,
+with no expanders. It has no menu entry of its own.
 
 Requirements:
 - All critical system states visible at a glance
@@ -280,7 +296,8 @@ No full configuration on mobile required.
 
 ### Top bar (decided)
 
-- Only the bell (notifications) and the account menu (appearance, password, log out)
+- Only the bell (notifications) and the account menu (appearance, password,
+  restart, shut down, log out)
 - The page names itself with a big heading (`.page-head`: `<h1>` and one sentence);
   the top bar shows the page name only on phones, where that heading is smaller
 - No clock, no breadcrumbs, no search: a NAS has few pages and this keeps it quiet

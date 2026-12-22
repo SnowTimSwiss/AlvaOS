@@ -27,6 +27,68 @@ The app has the version of AlvaOS: the release's name, between releases the
 `VERSION` file (`beta-v0.2.0`). The version code Google Play needs is
 counted up by CI on its own (minutes since 2026); nobody needs to see it.
 
+## How the app finds the NAS
+
+All ways are asked at once: the address that worked last, the other addresses
+of the QR code and AlvaOS Link (`Store.connect`, `core/.../photos/Connect.kt`).
+The first that answers is used; while a better one is still being asked, it gets
+half a second more, so at home the direct address wins over Link. A way that
+does not answer therefore costs no waiting. The Hub page is only loaded from a
+way that just answered, stays loaded while another app is in front, and is
+asked for again when the phone changes networks. Before Link is used again
+after a pause, its kept connection is checked and renewed if it is dead.
+
+## The session and plain http at home
+
+At home the app talks to the NAS over plain http. In a foreign network another
+device may have that very address. So before the session goes to a plain http
+address of a home network (or to a name that leads to one), the app asks the
+address to prove that it is the NAS: it sends a random number, without cookie or
+token, and only the NAS can answer with the key of this phone
+(`backend/hub_proof.py`, `core/.../photos/NasProof.kt`). The answer also names
+the address the NAS was asked at and the one it saw the phone at, and the NAS
+only answers addresses of home networks. It is asked again on every new
+network; until then the Hub page may not use the network. HTTPS and AlvaOS Link
+need no such check. The key is handed out at pairing and sign-in; phones
+connected earlier get it over Link or HTTPS the next time the app is open.
+
+What remains:
+
+- A phone without AlvaOS Link and without HTTPS that was connected before this
+  check existed has no key: it behaves as before until it is connected again.
+- Someone who is in the home network itself (or on the path to it) can read
+  plain http anyway, with or without the check. Only HTTPS or Link helps there.
+- Someone who can pass the question on to the real NAS *and* make the NAS see the
+  phone's own address could still pass the check. Phones without Link also accept
+  an answer naming another phone address (a VPN may change it), so for them
+  passing on from another home network the NAS accepts is enough.
+- A network change in the very moment of a request, and downloads already handed
+  to Android's download manager, are not covered.
+- A NAS that was set up anew has a new secret: sign out in the app and connect
+  again.
+
+## Calendar widget
+
+Long press the home screen › Widgets › AlvaOS › Calendar. It lists the next
+two weeks (events, repeating events, birthdays, open tasks with a date), from
+every calendar the person can see (also ones hidden in the Hub's calendar).
+It uses the app's sign-in and keeps the NAS's last answer on the phone, so it
+shows offline; signing out empties it. It is renewed about once an hour, when
+the app is left and when it is added (WorkManager; no background service).
+A tap opens the calendar, **+** opens a new event.
+
+It asks the Hub page for `window.HubApps.calendar.create(day)` and
+`openEvent(id, day)`; with a NAS from before these, **+** presses the page's
+Create button and tapping an event just opens the calendar.
+
+**Settings › Customize the bar** opens the Hub's own window for it; the app's
+bar at the bottom follows the order when the window closes.
+
+## Music and audiobooks
+
+The Hub's Media app plays on with the screen off, with a notification (previous, play/pause, next, close). See
+[MEDIA.md](MEDIA.md).
+
 ## AlvaOS in the Files app
 
 Once the phone is connected, the system's Files app (and every app that opens or saves a file: "Open from…", "Save to…") shows **AlvaOS – <NAS name>** in its side menu, with the shared folders of the person in it. Open and save files, make and rename folders, move and delete. It goes through the Hub (and AlvaOS Link away from home) with the phone's own session (`AlvaDocuments.kt`, a Storage Access Framework provider).

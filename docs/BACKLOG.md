@@ -15,6 +15,27 @@ How to add an entry:
 
 ---
 
+## Last round before 1.0 (2026-12-22)
+
+Findings from the owner's test on real hardware, and what was still missing.
+
+- **Web pages**: a Monitoring page (processor, memory, network, disks, temperature of the last six hours). Dialogs keep their size while you move through them. First setup asks for the pool's name. User cards show space used against the limit. Restart and Shut down are in the account menu. Users can show a QR code with the Hub's address for a person's phone.
+- **Disks and updates**: opening Storage no longer wakes sleeping disks (they show "Asleep" with their last values). Debian updates (all of them, not only security) are on unless the admin had chosen otherwise; the NAS still never restarts by itself.
+- **Import from SD card or USB drive**: the NAS offers it, copies only new photos and videos by year and month, and changes nothing on the card (`USB_IMPORT.md`).
+- **Tailscale and Cloudflare Tunnel** as apps, with plain warnings and hidden tokens. Neither is needed for remote access.
+- **Assistant**: with a switch that is off by default, it can suggest one terminal command; nothing runs until the person presses "Run", and never as root (`ADMIN-TERMINAL.md`).
+- **Buddy Backup**: accounts and settings travel with every send, sealed, and a fresh install can restore them (`BUDDY_BACKUP.md`). Before, a buddy without a backup password was sent nothing; the pages now say so and ask for one. "Protected" shows only when the copy at the buddy is known to be there and recent.
+- **Hub**: pictures load much faster (small versions, a few at a time, zoom for the original). Calendar: drag across days, hold to move by touch, share a calendar with a person. New **Media** app for music, audiobooks and videos (`MEDIA.md`).
+- **Android**: connects faster (all ways are tried at once), its own settings screens, a calendar widget, music keeps playing with the screen off. At home it first checks that the address really is the NAS before sending the sign-in.
+- **Desktop app**: rewritten in Rust with egui instead of a web view (`DESKTOP.md`). Sign-in and sync folders of the old app stay. Licence: GPLv3, like the rest.
+- **Starting the NAS** (`BOOT.md`): with mirrored system disks either disk can start it, a boot menu with the AlvaOS name, going back to before the last update from that menu. The installer copies a ready system image and is faster. In virtual machines: starting with one disk missing (UEFI and BIOS), going back from the menu and from the web page (UEFI), installing from the image (UEFI, mirrored). An update no longer stops when a restore point exists; that last fix was not run in a virtual machine again.
+- **Passkeys** are built but switched off in 1.0, until a security review and tests on real devices (`PASSKEYS.md`).
+- **Updates from a USB stick** install AlvaOS only; other packages go through the administrator terminal.
+- **Security review fixes**: stricter rules for the privileged helper; wrong sign-ins are counted per name, wrong two-step codes per account.
+- **Note for next time**: none of this round was tried on real hardware or a real phone. `TESTING.md` starts with the checklist; its "must" lines block 1.0.
+
+---
+
 ## UX pass 3 (2026-12-21)
 
 A critique of the whole web UI: what it says when something is wrong, and settings that lay on pages.

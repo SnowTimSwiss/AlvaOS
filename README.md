@@ -2,43 +2,74 @@
 
 [Contributing](docs/CONTRIBUTING.md) · [AI disclosure](AI_DISCLOSURE.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [License: GPLv3](LICENSE)
 
-**AlvaOS** is a calm NAS operating system for storage, apps and offsite backup: simple by default, powerful when needed, light enough for old hardware. It is in **beta** (see Project Status).
+**AlvaOS** turns an old PC into a calm home NAS: storage for the household, apps, and an offsite copy at a friend's. Simple by default, powerful when needed. It is a **release candidate**: the newest work has not been tried on real hardware yet (see [Project status](#project-status)).
+
+**For whom:** families and people who want their files and photos at home without becoming a system administrator, and who have a spare PC.
+
+![The dashboard of the admin page](docs/images/dashboard.png)
+
+![The calendar in the Hub, with events over several days](docs/images/hub-calendar.png)
+
+*Screenshots with sample data.*
+
+## What you need
+
+* A 64-bit PC (amd64; no ARM). 2 GB RAM is enough to start; apps, Office and virtual machines need more.
+* A small system disk (16 GB or more), one or more data disks. Two of a kind let AlvaOS keep a second copy.
+* A wired home network. A screen and keyboard only for installing.
+* For Buddy Backup: a second AlvaOS at a friend's or family member's.
+
+## How to try it
+
+1. Use a spare PC or a virtual machine. **The installer erases the disks you choose.**
+2. Get the ISO from the [releases](../../releases) and write it to a USB stick.
+3. Install, then open `http://alvaos.local:8080` (or the address on the screen) and follow the setup.
+
+[docs/TESTING.md](docs/TESTING.md) walks through everything. The interface is in English.
 
 ---
 
 ## What sets it apart
 
-Three things come built in, with nothing to install, no account and no router setting:
-
 ### AlvaOS Link: your NAS from anywhere
 
-Phones, computers and a second NAS reach your NAS from anywhere, even behind a strict router or a mobile network. No port forwarding, no VPN to set up, no account with us. Every device you paired is proven by its own key, the connection is end-to-end encrypted, direct where possible and through a relay (that only passes on encrypted packets) otherwise. On by default, one switch to turn it off. Built on [iroh](https://www.iroh.computer).
+Phones, computers and a second NAS reach your NAS from anywhere, also behind a strict router or a mobile network. No port forwarding, no VPN to set up, no account with us. Every paired device is proven by its own key, the connection is end-to-end encrypted, direct where possible and otherwise through a public relay of the [iroh](https://www.iroh.computer) project, which only passes on encrypted packets. On by default, one switch to turn it off.
 
 ### Buddy Backup: a copy that survives a fire
 
-An encrypted, incremental copy of your data on a friend's or family member's AlvaOS, over AlvaOS Link, sent by itself on the schedule you choose: nothing to open in either router, and only you can read it. If your NAS is lost, a fresh install gets everything back with the recovery kit. No cloud bill, nobody else's servers.
+An encrypted, incremental copy of your shared folders on a friend's or family member's AlvaOS, sent by itself on your schedule. They cannot read it. Accounts and settings go with it: a fresh install gets them back with your recovery kit and backup password.
 
 ### The Hub: what the household uses every day
 
-One address, one sign-in per person, in the browser, in the Android app and in the desktop app. You choose which apps are on and who sees each one.
+One address and one sign-in per person, in the browser, the Android app and the desktop app. You choose which apps each person sees.
 
-* **Files**: shared folders in the browser, search by name and inside documents (PDF, Office, text), links with an expiry and a download limit, activity (who changed what), rename many at once, trash, previous versions, several files as one ZIP, WebDAV.
-* **Photos**: backup from the phone, albums (also shared with the household), favourites, a timeline.
-* **Calendar and Contacts**: week, month and schedule, family calendars and shared address books, CalDAV/CardDAV so phones sync on their own.
-* **Chat**: a simple page in front of a local or cloud model, with pictures and documents, web search and a daily limit per person.
-* Installed catalog apps show up as tiles.
+* **Files**: shared folders, search by name and inside documents, links with expiry and download limit, activity, trash, previous versions, ZIP, WebDAV, and an optional Office editor (EuroOffice).
+* **Photos**: backup from the phone, albums, favourites, a timeline.
+* **Media**: music, audiobooks and videos from your own folders; books and videos go on where you left them.
+* **Calendar and Contacts**: family and shared calendars and address books, CalDAV/CardDAV.
+* **Chat**: a simple page in front of a local or cloud model you set up.
 
 ---
 
 ## And the NAS underneath
 
-* **Storage**: Btrfs pools that grow disk by disk, shared folders (SMB, NFS), people with their own folders and limits, restore points, health monitoring.
-* **Apps**: Docker and Docker Compose, a catalog with one-click install and updates, graphics cards for apps and VMs.
-* **Virtual machines**: QEMU/KVM with the screen in the browser (Windows 11 with UEFI and TPM), snapshots.
-* **Android app**: the whole Hub, photo backup in the background, your shared folders in the system's Files app.
-* **Desktop app** (Windows, Linux): the NAS from anywhere on the computer, also in its browser; the Hub apps in a window; a sync folder that only downloads what you open (Windows: experimental).
-* **Clean web UI**: dark and light, works on a phone, API-driven.
-* **Stable base**: Debian, conservative defaults, signed updates with rollback.
+* **Storage**: Btrfs pools that grow disk by disk, shared folders (SMB, NFS), people with space limits, restore points, disk health and monitoring. Import from SD cards and USB drives.
+* **System disk**: can be mirrored; a boot menu can go back to before the last update.
+* **Apps**: Docker with a one-click catalog (Jellyfin, Immich, Tailscale, Cloudflare Tunnel and more), graphics cards for apps and VMs.
+* **Virtual machines**: QEMU/KVM with the screen in the browser, snapshots.
+* **Android app**: the Hub, photo backup, your folders in the Files app, a calendar widget, music with the screen off.
+* **Desktop app** (Windows, Linux): the NAS from anywhere, sync folders, files on demand. Not code-signed yet.
+* **Assistant** (optional, your own AI service): answers questions about the NAS; changes only after you confirm.
+* Debian underneath, signed updates, no telemetry.
+
+## What it does not do
+
+* No automatic failover and no standby NAS yet.
+* No face recognition or photo maps (install Immich for that), no converting films on the fly (install Jellyfin), no playlists.
+* No iPhone app: iPhones use the browser and CalDAV/CardDAV.
+* No passkeys in 1.0: built, but switched off until reviewed.
+* Share links are not reachable from the internet through Link; only paired devices get in from outside.
+* No "forgot the admin password" yet. Write it down.
 
 ---
 
@@ -92,9 +123,9 @@ AlvaOS is licensed under the **GPLv3**. You are free to use, modify and distribu
 
 ## Project status
 
-AlvaOS is in active development and heading for a first public beta. APIs, formats and behavior may still change before a stable release. Please test on a spare machine first and keep a backup.
+Version 1.0.0 release candidate. APIs, formats and behaviour may still change. Test on a spare machine and keep another copy of anything that matters.
 
-Not yet tested on real hardware, so treat as **experimental**: the Windows desktop app's sync folder and network drive, and the Android app's entry in the system's Files app. [docs/TESTING.md](docs/TESTING.md) says how to check them.
+Automated tests and virtual machines cover a lot, real hardware does not yet. **Treat as new and untested**: starting from the second system disk and the boot menu's going back, restoring a whole NAS from a buddy, import from SD/USB, Media, the Office editor, the new desktop app and the newest Android changes. The Windows sync folder and network drive have never run on a real Windows; macOS builds are untried. The checklist at the top of [docs/TESTING.md](docs/TESTING.md) shows what is still open.
 
 ---
 
