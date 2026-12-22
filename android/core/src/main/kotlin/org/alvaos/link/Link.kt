@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.alvaos.photos.DeviceInfo
@@ -78,6 +79,22 @@ class LinkClient(secretKey: ByteArray? = null, private val directOnly: Boolean =
         val conn = withTimeout(30_000) { ep.connect(addr, ALPN.toByteArray()) }
         connections[nas] = conn
         conn
+    }
+
+    /**
+     * A connection kept from before may be dead without knowing it (the phone slept or changed networks):
+     * ask the NAS shortly, and connect anew next time when it does not answer.
+     */
+    suspend fun check(nas: String, timeoutMs: Long = 2_500) {
+        lock.withLock { connections[nas] } ?: return
+        val alive = try {
+            withTimeoutOrNull(timeoutMs) { ping(nas) } != null
+        } catch (e: IOException) {
+            false
+        }
+        if (!alive) lock.withLock {
+            connections.remove(nas)?.let { runCatching { it.close(0, "stale".toByteArray()) } }
+        }
     }
 
     /** A stream to a service of the NAS; its first line is already sent. */

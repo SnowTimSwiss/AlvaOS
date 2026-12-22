@@ -10,6 +10,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -59,6 +60,16 @@ class Ui(private val ctx: Context) {
             LinearLayout.LayoutParams(match, 0, 1f))
         into.addView(outer, ViewGroup.LayoutParams(match, match))
         return column
+    }
+
+    /** A screen with the top bar and, under it, a view of its own (a tool of the Hub): returns that room. */
+    fun hosted(into: ViewGroup, title: String, back: () -> Unit): FrameLayout {
+        val outer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        outer.addView(topBar(title, back, emptyList()), LinearLayout.LayoutParams(match, wrap))
+        val room = FrameLayout(ctx)
+        outer.addView(room, LinearLayout.LayoutParams(match, 0, 1f))
+        into.addView(outer, ViewGroup.LayoutParams(match, match))
+        return room
     }
 
     /** A page without a top bar (signing in). */

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
@@ -49,6 +50,8 @@ import org.alvaos.photos.Me
 import org.alvaos.photos.Paired
 import org.alvaos.photos.PairLink
 import org.alvaos.photos.SyncEngine
+import org.alvaos.photos.Way
+import org.alvaos.photos.firstWay
 import org.alvaos.photos.albumProgress
 import com.google.android.material.R as M
 
@@ -69,6 +72,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusBar: View
     private var hub: HubPage? = null
     private var tab = TAB_HUB
+    private lateinit var settings: SettingsScreen
+    private var restorePlace = ""                      // the Hub page from before Android closed the app
+    private var network: Network? = null
+    private val onNetwork = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(now: Network) {
+            runOnUiThread {
+                if (network != null && network != now) hub?.networkChanged()
+                network = now
+            }
+        }
+
+        override fun onLost(gone: Network) {
+            runOnUiThread { NasTrust.clear(); hub?.holdIfUnproven() }
+        }
+    }
     private val tabApps = mutableMapOf<Int, String>()   // tab → the Hub app it shows
     private var appsOpen: String? = null               // a Hub app opened from the Apps tab
     private var navKey = ""
@@ -92,6 +110,10 @@ class MainActivity : AppCompatActivity() {
         const val TAB_SETTINGS = 3
         const val TAB_APPS = 4
         const val TAB_FIRST_APP = 100
+        /** From the calendar widget: "open" (the calendar, or one event of it) or "new". */
+        const val EXTRA_CALENDAR = "calendar"
+        const val EXTRA_EVENT = "event"
+        const val EXTRA_DAY = "day"
     }
 
     private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -119,7 +141,18 @@ class MainActivity : AppCompatActivity() {
         gallery = Gallery(this)
         ui = Ui(this)
         wizard = Wizard(this, ui)
+        settings = SettingsScreen(this, store, ui, gallery, settingsHost)
+        savedInstanceState?.let {
+            tab = it.getInt("tab", tab)
+            it.getString("tab_app")?.let { app -> tabApps[tab] = app }
+            appsOpen = it.getString("apps_open")
+            settings.page = it.getString("settings").orEmpty()
+            restorePlace = it.getString("place").orEmpty()
+            welcomed = it.getBoolean("welcomed")
+        }
         SyncWorker.channels(this)
+        // For as long as the app lives, not only in front: a page in the background must hold still too.
+        getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(onNetwork)
 
         frame = FrameLayout(this)
         statusBar = View(this)
@@ -133,8 +166,18 @@ class MainActivity : AppCompatActivity() {
             val tint = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(on, off))
             itemIconTintList = tint
             itemTextColor = tint
-            setOnItemSelectedListener { item -> tab = item.itemId; choosing = false; appsOpen = null; show(); true }
-            setOnItemReselectedListener { if (appsOpen != null || choosing) { appsOpen = null; choosing = false; show() } }
+            setOnItemSelectedListener { item ->
+                if (item.itemId != TAB_SETTINGS) settings.leave()
+                tab = item.itemId; choosing = false; appsOpen = null; show(); true
+            }
+            // Tapping the tab one is on goes back to its start.
+            setOnItemReselectedListener {
+                when {
+                    tab == TAB_SETTINGS && settings.page.isNotEmpty() -> { settings.leave(); settings.page = ""; show() }
+                    appsOpen != null || choosing -> { appsOpen = null; choosing = false; show() }
+                    showsHub() -> hub?.home()
+                }
+            }
         }
         buildNav()
         val line = View(this).apply { setBackgroundColor(ui.color(M.attr.colorOutlineVariant)) }
@@ -162,6 +205,9 @@ class MainActivity : AppCompatActivity() {
                 when {
                     page != null && page.inFullscreen() -> page.exitFullscreen()
                     store.signedIn && store.wizard == "albums" -> { store.wizard = "backup"; show() }
+                    // In a tool of the Hub: first close what is open over it, then back to Settings.
+                    tab == TAB_SETTINGS && settings.showsTool && page != null -> page.backInTool { settings.back() }
+                    tab == TAB_SETTINGS && settings.page.isNotEmpty() -> settings.back()
                     choosing -> { choosing = false; show() }
                     showsHub() && page != null && page.canGoBack() -> page.goBack()
                     appsOpen != null -> { appsOpen = null; show() }
@@ -184,7 +230,33 @@ class MainActivity : AppCompatActivity() {
             }
         }
         show()
-        handle(intent)
+        if (savedInstanceState == null) handle(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("tab", tab)
+        outState.putString("tab_app", tabApps[tab])
+        outState.putString("apps_open", appsOpen)
+        outState.putString("settings", settings.page)
+        outState.putString("place", hub?.place() ?: restorePlace)
+        outState.putBoolean("welcomed", welcomed)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // The network may have changed while the app slept.
+        if (hub?.holdIfUnproven() == true) hub?.networkChanged()
+    }
+
+    override fun onDestroy() {
+        runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(onNetwork) }
+        super.onDestroy()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (store.signedIn && !store.demo) CalendarWidget.refresh(this)     // what was just changed shows on the widget
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -195,14 +267,15 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (!store.signedIn) return
-        if (!showsHub() && store.wizard.isEmpty()) show()
+        // Only the Backup tab is drawn again (its numbers moved on); Settings stays as it was, scrolled where it was.
+        if (tab == TAB_BACKUP && !choosing && store.wizard.isEmpty()) show()
         if (store.demo) return                                    // no NAS to ask, nothing to back up
         if (store.backupOn) SyncWorker.schedule(this)         // the watchers survive an update of the app
         deleteWhatTheNasDeleted()
         // Which apps the person has now, or signed out on the NAS (Devices › Sign out, a new password)?
         lifecycleScope.launch {
             val answer: Any? = withContext(Dispatchers.IO) {
-                try { store.pickServer(); LinkService.register(store, store.hub()); store.hub().me() }
+                try { store.pickServer(); LinkService.register(store, store.hub()); store.learnProof(); store.hub().me() }
                 catch (e: HubException) { if (e.signedOut) "out" else null }
                 catch (e: Exception) { null }
             }
@@ -219,14 +292,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun pad() {
         val i = bars.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        // With the keyboard open the content ends above it and the bar at the bottom makes room.
+        val keyboard = bars.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        val visible = if (hasBar && keyboard == 0) View.VISIBLE else View.GONE
+        nav.visibility = visible
+        (nav.tag as? View)?.visibility = visible
+        (frame.parent as? View)?.setPadding(0, 0, 0, keyboard)
         // The bar's colour continues under the status bar.
         statusBar.layoutParams = (statusBar.layoutParams as LinearLayout.LayoutParams).apply { height = i.top }
         statusBar.setBackgroundColor(ui.color(
             if (store.signedIn) M.attr.colorSurfaceContainerHigh else M.attr.colorSurface))
-        frame.setPadding(i.left, 0, i.right, if (nav.visibility == View.VISIBLE) 0 else i.bottom)
+        frame.setPadding(i.left, 0, i.right, if (hasBar || keyboard > 0) 0 else i.bottom)
     }
 
     private fun handle(intent: Intent?) {
+        if (intent?.hasExtra(EXTRA_CALENDAR) == true) { openCalendar(intent); return }
         val link = intent?.data?.toString()?.let { PairLink.parse(it) } ?: return
         intent.data = null
         confirmConnect(link)
@@ -246,7 +326,27 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** The calendar widget: the calendar, one of its events, or a new one. */
+    private fun openCalendar(intent: Intent) {
+        val what = intent.getStringExtra(EXTRA_CALENDAR)
+        intent.removeExtra(EXTRA_CALENDAR)
+        if (!store.signedIn || (!store.demo && store.wizard.isNotEmpty())) return
+        if (store.hubApps.none { it.id == "calendar" }) return
+        val direct = tabApps.entries.firstOrNull { it.value == "calendar" }?.key
+        settings.leave()
+        tab = direct ?: TAB_APPS
+        choosing = false
+        appsOpen = if (direct == null) "calendar" else null
+        show()
+        val day = intent.getStringExtra(EXTRA_DAY).orEmpty()
+        val event = intent.getStringExtra(EXTRA_EVENT).orEmpty()
+        if (what == "new") hub?.run(CalendarPage.create(day))
+        else if (event.isNotEmpty()) hub?.run(CalendarPage.event(event, day))
+    }
+
     // ── Which screen ─────────────────────────────────────────────────────
+
+    private var hasBar = false
 
     private fun show(message: String = "") {
         frame.removeAllViews()
@@ -254,8 +354,7 @@ class MainActivity : AppCompatActivity() {
         albumsHost = null
         val signed = store.signedIn
         val setup = signed && !store.demo && store.wizard.isNotEmpty()
-        nav.visibility = if (signed && !setup) View.VISIBLE else View.GONE
-        (nav.tag as? View)?.visibility = nav.visibility
+        hasBar = signed && !setup
         pad()
         if (!signed) {
             signIn(message)
@@ -273,7 +372,7 @@ class MainActivity : AppCompatActivity() {
         nav.menu.findItem(tab)?.isChecked = true
         when (tab) {
             TAB_BACKUP -> if (choosing) chooseAlbums() else backupTab()
-            TAB_SETTINGS -> settingsTab()
+            TAB_SETTINGS -> settings.show(frame)
             TAB_APPS -> appsOpen?.let { hubTab(it) } ?: appsTab()
             else -> hubTab(tabApps[tab])
         }
@@ -286,6 +385,7 @@ class MainActivity : AppCompatActivity() {
         "image" -> R.drawable.ic_tab_photos
         "calendar" -> R.drawable.ic_tab_calendar
         "contact" -> R.drawable.ic_tab_contacts
+        "music" -> R.drawable.ic_tab_media
         "message-circle" -> R.drawable.ic_tab_chat
         else -> R.drawable.ic_tab_hub
     }
@@ -302,6 +402,8 @@ class MainActivity : AppCompatActivity() {
         val key = direct.joinToString { it.id } + "|" + more
         if (key == navKey && nav.menu.size() > 0) return false
         navKey = key
+        // The person may have put their apps in another order (the Hub's bar): stay with the app, not the place.
+        val shown = tabApps[tab]
         tabApps.clear()
         nav.menu.clear()
         if (direct.isEmpty()) nav.menu.add(0, TAB_HUB, 0, "Hub").setIcon(R.drawable.ic_tab_hub)
@@ -312,6 +414,11 @@ class MainActivity : AppCompatActivity() {
         if (more) nav.menu.add(0, TAB_APPS, 10, "Apps").setIcon(R.drawable.ic_tab_hub)
         nav.menu.add(0, TAB_BACKUP, 11, "Backup").setIcon(R.drawable.ic_tab_backup)
         nav.menu.add(0, TAB_SETTINGS, 12, "Settings").setIcon(R.drawable.ic_tab_settings)
+        if (shown != null) {
+            val now = tabApps.entries.firstOrNull { it.value == shown }?.key
+            if (now != null) tab = now
+            else if (more && apps.any { it.id == shown }) { tab = TAB_APPS; appsOpen = shown }
+        }
         if (nav.menu.findItem(tab) == null) tab = nav.menu.getItem(0).itemId
         return true
     }
@@ -338,19 +445,6 @@ class MainActivity : AppCompatActivity() {
         ui.caption(card, "In the demo nothing is backed up and the app does not ask to see your pictures.", 12)
     }
 
-    private fun demoSettingsTab() {
-        val page = ui.screen(frame, "Settings")
-        val card = ui.card(page, 4)
-        ui.badge(card, R.drawable.ic_tab_settings, 52)
-        ui.title(card, "This is the demo", 14)
-        ui.body(card, "Everything here is sample data, and nothing is sent or saved. Connect your own NAS to use the app for real.")
-        ui.button(card, "Exit the demo", top = 16) { signedOut("") }
-        val tools = ui.group(page, 14)
-        ui.item(tools, R.drawable.ic_phone, "Devices", "See and sign out the connected phones") { hubTool("devices") }
-        ui.item(tools, R.drawable.ic_trash, "Trash", "Deleted files, kept for 30 days") { hubTool("trash") }
-        ui.caption(page, "AlvaOS app ${HubPage.appVersion(this)}", 24).gravity = Gravity.CENTER
-    }
-
     /**
      * One 401 can be a moment (the NAS restarting, a proxy in between). Ask again a little later and
      * only leave the NAS when it still says so; a failed or answered call keeps the phone signed in.
@@ -375,6 +469,8 @@ class MainActivity : AppCompatActivity() {
         hub = null
         tab = TAB_HUB
         appsOpen = null
+        settings.page = ""
+        CalendarWidget.signedOut(this)
         show(message)
     }
 
@@ -433,7 +529,9 @@ class MainActivity : AppCompatActivity() {
                     val user = name.text.toString().trim().lowercase()
                     busy("Signing in…") {
                         val token = HubClient(server).signIn(user, password.text.toString(), code.text.toString().trim(), device())
+                        store.proofKey = null
                         store.server = server; store.addresses = listOf(server); store.user = user; store.token = token
+                        store.learnProofFrom(HubClient(server, token))
                         store.nasName = Uri.parse(server).host.orEmpty()
                         try { store.remember(store.hub().me()) } catch (e: Exception) { /* later */ }
                     }
@@ -460,7 +558,8 @@ class MainActivity : AppCompatActivity() {
     /** The QR code (or typed code): find the address that answers, then trade the code for a session. */
     private fun connect(link: PairLink) {
         busy("Connecting to ${link.nas.ifEmpty { "your NAS" }}…") {
-            val server = link.addresses.firstOrNull { HubClient(it).reachable() }
+            // All the addresses of the QR code at once: one that does not answer costs no time.
+            val server = firstWay(link.addresses.map { a -> Way(1) { a.takeIf { HubClient(it).probe() } } }, graceMs = 0)
             val paired: Paired
             val base: String
             if (server != null) {
@@ -475,12 +574,14 @@ class MainActivity : AppCompatActivity() {
                     "Is the phone in the same network as the NAS (Wi-Fi)?")
             }
             store.linkRegistered = false
+            store.proofKey = null           // another NAS may be another key
             if (link.link.isNotEmpty()) store.linkNas = link.link
             store.server = base
             store.addresses = link.addresses
             store.token = paired.token
             store.user = paired.user.ifEmpty { link.user }
             store.nasName = paired.nas_name.ifEmpty { link.nas }
+            store.learnProofFrom(HubClient(base, paired.token))
             if (server != null) LinkService.register(store, store.hub())
             try { store.remember(store.hub().me()) } catch (e: Exception) { /* the tabs come on the next start */ }
         }
@@ -489,8 +590,8 @@ class MainActivity : AppCompatActivity() {
     /** Shows phone and NAS connecting, does the work, and goes on with the setup, or says what went wrong. */
     private fun busy(label: String, work: suspend () -> Unit) {
         frame.removeAllViews()
-        nav.visibility = View.GONE
-        (nav.tag as? View)?.visibility = View.GONE
+        hasBar = false
+        pad()
         val page = ui.page(frame)
         page.gravity = Gravity.CENTER_HORIZONTAL
         wizard.steps(page, 0)
@@ -532,35 +633,31 @@ class MainActivity : AppCompatActivity() {
 
     // ── The Hub tabs ─────────────────────────────────────────────────────
 
+    private fun hubPage(): HubPage = hub ?: HubPage(this, store, ui,
+        pickFiles = { intent, callback ->
+            fileCallback?.onReceiveValue(null)
+            fileCallback = callback
+            try { fileChooser.launch(intent) } catch (e: Exception) { fileCallback = null; callback.onReceiveValue(null) }
+        },
+        unreachable = { hub?.load(force = true) },
+        openBackup = {
+            val backup = nav.menu.findItem(TAB_BACKUP)
+            if (backup != null) nav.selectedItemId = backup.itemId
+        },
+        signedOut = { confirmSignedOut() },
+        toolClosed = { if (tab == TAB_SETTINGS && settings.showsTool) settings.back() },
+        crashed = {
+            restorePlace = hub?.place().orEmpty()
+            hub?.destroy()
+            hub = null
+            if (showsHub() || settings.showsTool) show()
+        }).also { hub = it; it.restore = restorePlace; restorePlace = "" }
+
     private fun hubTab(appId: String?) {
-        val page = hub ?: HubPage(this, store, ui,
-            pickFiles = { intent, callback ->
-                fileCallback?.onReceiveValue(null)
-                fileCallback = callback
-                try { fileChooser.launch(intent) } catch (e: Exception) { fileCallback = null; callback.onReceiveValue(null) }
-            },
-            unreachable = {
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) { store.pickServer() }
-                    hub?.load(force = true)
-                }
-            },
-            openBackup = {
-                val backup = nav.menu.findItem(TAB_BACKUP)
-                if (backup != null) nav.selectedItemId = backup.itemId
-            },
-            signedOut = { confirmSignedOut() }).also { hub = it }
+        val page = hubPage()
         (page.view.parent as? ViewGroup)?.removeView(page.view)
         frame.addView(page.view)
         if (appId != null) page.open(appId) else page.load()
-    }
-
-    /** Opens a Hub app and one of its tools (Trash, Devices) in it. */
-    private fun hubTool(tool: String) {
-        tab = tabApps.entries.firstOrNull { it.value == "files" }?.key ?: nav.menu.getItem(0).itemId
-        appsOpen = null
-        show()
-        hub?.openTool(tool)
     }
 
     // ── The Apps tab (more Hub apps, and the App Store apps) ─────────────
@@ -851,8 +948,8 @@ class MainActivity : AppCompatActivity() {
         if (System.currentTimeMillis() - albumsAt > 2500 || backupProgress == null) loadAlbums()
     }
 
-    private fun chooseAlbums() {
-        val page = ui.screen(frame, "What to back up", back = { choosing = false; show() })
+    private fun chooseAlbums(into: FrameLayout = frame, done: () -> Unit = { choosing = false; show() }) {
+        val page = ui.screen(into, "What to back up", back = done)
         ui.caption(page, "Choose the albums of this phone. Each one becomes an album in Photos on your NAS.", 0)
         val read = gallery.countsOrNull()
         val counts = read.orEmpty()
@@ -879,12 +976,11 @@ class MainActivity : AppCompatActivity() {
             if (chosen.isEmpty()) { Snack.show(frame, "Choose at least one album."); return@button }
             store.albums = chosen
             store.backupOn = true
-            choosing = false
             albums = null
             SyncWorker.schedule(this)
             SyncWorker.now(this)
+            done()
             if (Build.VERSION.SDK_INT >= 31 && !gallery.maySilentlyDelete() && !store.askedManageMedia) askManageMedia()
-            else show()
         }
     }
 
@@ -918,9 +1014,18 @@ class MainActivity : AppCompatActivity() {
 
     /** Pictures already on the NAS and older than a month go from the phone; they stay on the NAS. */
     private fun freeUp() {
-        val monthAgo = System.currentTimeMillis() - 30L * 24 * 3600 * 1000
-        val engine = SyncEngine(store.hub(), gallery, store)
-        val ids = engine.backedUp(gallery.photos(store.albums)).filter { it.modified < monthAgo }.map { it.id }
+        lifecycleScope.launch {
+            val engine = SyncEngine(store.hub(), gallery, store)
+            // Looking through the whole gallery takes a while on a full phone: not on the main thread.
+            val ids = withContext(Dispatchers.IO) {
+                val monthAgo = System.currentTimeMillis() - 30L * 24 * 3600 * 1000
+                engine.backedUp(gallery.photos(store.albums)).filter { it.modified < monthAgo }.map { it.id }
+            }
+            freeUp(engine, ids)
+        }
+    }
+
+    private fun freeUp(engine: SyncEngine, ids: List<String>) {
         if (ids.isEmpty()) {
             Snack.show(frame, "Nothing older than a month to free up.")
             return
@@ -945,81 +1050,41 @@ class MainActivity : AppCompatActivity() {
 
     // ── The Settings tab ─────────────────────────────────────────────────
 
-    /** "At home" for an address in the home network, "Through AlvaOS Link" for the Link door, else "Over the internet". */
-    private fun where(): String {
-        if (LinkService.isProxy(store.server)) return "Through AlvaOS Link"
-        val host = Uri.parse(store.server).host.orEmpty()
-        val home = Regex("^(192\\.168\\.|10\\.|172\\.(1[6-9]|2\\d|3[01])\\.|100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.)").containsMatchIn(host) ||
-            host.endsWith(".local") || host == "localhost"
-        return if (home) "At home" else "Over the internet"
-    }
-
-    private fun settingsTab() {
-        if (store.demo) { demoSettingsTab(); return }
-        val page = ui.screen(frame, "Settings")
-
-        val account = ui.card(page, 4)
-        val who = ui.row(account, 0)
-        ui.avatar(who, store.user)
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        who.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(14) })
-        ui.title(texts, store.user)
-        ui.caption(texts, "on ${store.nasName.ifEmpty { "your NAS" }}", 1)
-        ui.caption(account, if (LinkService.isProxy(store.server)) where() else "${where()} · ${Uri.parse(store.server).host.orEmpty()}", 14)
-        ui.caption(account, "AlvaOS Link: ${LinkService.describe(store)}", 2)
-        val others = store.addresses.filter { it != store.server }
-        if (others.isNotEmpty()) ui.caption(account, "Also tries ${others.joinToString(", ") { Uri.parse(it).host.orEmpty() }}", 2)
-
-        val tools = ui.group(page, 14)
-        ui.item(tools, R.drawable.ic_phone, "Devices", "See and sign out the connected phones") { hubTool("devices") }
-        ui.item(tools, R.drawable.ic_trash, "Trash", "Deleted files, kept for 30 days") { hubTool("trash") }
-        ui.item(tools, R.drawable.ic_link, "Shared links", "Links you made to files and folders") { hubTool("links") }
-
-        ui.section(page, "Photo backup")
-        val backup = ui.group(page)
-        ui.switchItem(backup, R.drawable.ic_tab_backup, "Only on Wi-Fi", "Not on mobile data", store.wifiOnly) {
-            store.wifiOnly = it
-            if (store.backupOn) SyncWorker.schedule(this)
+    private val settingsHost = object : SettingsScreen.Host {
+        override fun redraw() = show()
+        override fun showTool(room: FrameLayout, tool: String) {
+            val page = hubPage()
+            (page.view.parent as? ViewGroup)?.removeView(page.view)
+            room.addView(page.view)
+            page.openTool(tool)
         }
-        ui.switchItem(backup, R.drawable.ic_charge, "Only while charging", "Easier on the battery", store.chargingOnly) {
-            store.chargingOnly = it
-            if (store.backupOn) SyncWorker.schedule(this)
-        }
-        ui.switchItem(backup, R.drawable.ic_trash, "Deleting here deletes on the NAS too",
-            "Into the NAS's trash, for 30 days", store.deleteOnNas) { store.deleteOnNas = it }
-        if (Build.VERSION.SDK_INT >= 31) {
-            if (gallery.maySilentlyDelete()) {
-                ui.item(backup, R.drawable.ic_check, "Deleting in sync without asking", "On: what is deleted on the NAS goes from this phone")
-            } else {
-                ui.item(backup, R.drawable.ic_check, "Delete in sync without asking", "Android asks each time until you allow it") { allowManageMedia() }
+        override fun closeTool() { hub?.closeTool() }
+        override fun refreshApps() {
+            lifecycleScope.launch {
+                val me = withContext(Dispatchers.IO) { runCatching { store.hub().me() }.getOrNull() } ?: return@launch
+                store.remember(me)
+                if (buildNav()) show()
             }
         }
-        if (store.backupOn) {
-            ui.item(backup, R.drawable.ic_x, "Stop backing up", "The pictures on the NAS stay there") {
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("Stop backing up?")
-                    .setMessage("Pictures that are on the NAS stay there. You can set it up again at any time.")
-                    .setPositiveButton("Stop") { _, _ -> store.backupOn = false; SyncWorker.stop(this); show() }
-                    .setNegativeButton("Cancel", null)
-                    .show()
+        override fun chooseAlbums(room: FrameLayout, back: () -> Unit) = this@MainActivity.chooseAlbums(room, back)
+        override fun hasGalleryAccess() = this@MainActivity.hasGalleryAccess()
+        override fun openBackupTab() { nav.selectedItemId = TAB_BACKUP }
+        override fun allowManageMedia() = this@MainActivity.allowManageMedia()
+        override fun backupChanged() { if (store.backupOn) SyncWorker.schedule(this@MainActivity) }
+        override fun stopBackup() { store.backupOn = false; SyncWorker.stop(this@MainActivity); show() }
+        override fun checkConnection() {
+            lifecycleScope.launch {
+                val found = withContext(Dispatchers.IO) { store.connect() }
+                if (tab != TAB_SETTINGS) return@launch
+                show()
+                Snack.show(frame, if (found) "Connected." else "${store.nasName.ifEmpty { "Your NAS" }} cannot be reached.")
             }
         }
-
-        ui.section(page, "This phone")
-        val phone = ui.group(page)
-        ui.item(phone, R.drawable.ic_logout, "Sign out", "Leave ${store.nasName.ifEmpty { "your NAS" }}", danger = true) {
-            MaterialAlertDialogBuilder(this)
-                .setTitle("Sign out?")
-                .setMessage("This phone leaves ${store.nasName.ifEmpty { "your NAS" }}: no Hub and no backup until you connect it again. " +
-                    "Pictures on the NAS stay there.")
-                .setPositiveButton("Sign out") { _, _ ->
-                    val client = store.hub()
-                    lifecycleScope.launch(Dispatchers.IO) { client.signOut() }
-                    signedOut("")
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
+        override fun signOut() {
+            val client = store.hub()
+            lifecycleScope.launch(Dispatchers.IO) { client.signOut() }
+            signedOut("")
         }
-        ui.caption(page, "AlvaOS app ${HubPage.appVersion(this)}", 24).gravity = Gravity.CENTER
+        override fun exitDemo() = signedOut("")
     }
 }

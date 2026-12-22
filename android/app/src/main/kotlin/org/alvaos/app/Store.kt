@@ -2,13 +2,33 @@ package org.alvaos.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.Uri
+import android.os.SystemClock
 import org.alvaos.photos.HubApp
 import org.alvaos.photos.HubClient
 import org.alvaos.photos.Me
+import org.alvaos.photos.NasProof
+import org.alvaos.photos.ProofKey
 import org.alvaos.photos.StoreTile
 import org.alvaos.photos.SyncState
+import org.alvaos.photos.Way
+import org.alvaos.photos.firstWay
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** The addresses that proved to be the NAS, per network and only for a while. Gone with the process. */
+object NasTrust {
+    private const val FRESH_MS = 10 * 60_000L
+    private val seen = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun key(address: String, proof: ProofKey?, network: Long) = "$network ${proof?.id} $address"
+    fun add(address: String, proof: ProofKey, network: Long) { seen[key(address, proof, network)] = SystemClock.elapsedRealtime() }
+    fun has(address: String, proof: ProofKey?, network: Long, anyAge: Boolean = false): Boolean =
+        seen[key(address, proof, network)]?.let { anyAge || SystemClock.elapsedRealtime() - it < FRESH_MS } == true
+    fun clear() = seen.clear()
+}
 
 /** Everything the app remembers, in its private preferences. */
 class Store(context: Context) : SyncState {
@@ -108,19 +128,81 @@ class Store(context: Context) : SyncState {
 
     val signedIn: Boolean get() = demo || (server.isNotEmpty() && token.isNotEmpty())
 
-    fun hub() = HubClient(server, token)
+    /** This phone's key to check that a plain http address at home is the NAS (core NasProof), or null. */
+    var proofKey: ProofKey?
+        get() = ProofKey(prefs.getString("proof_id", "").orEmpty(), prefs.getString("proof_key", "").orEmpty())
+            .takeIf { it.id.isNotEmpty() && it.key.isNotEmpty() }
+        set(v) = prefs.edit().putString("proof_id", v?.id.orEmpty()).putString("proof_key", v?.key.orEmpty()).apply()
+
+    /** Whether the session may only go to [address] after it proved to be the NAS. Looks the name up. */
+    fun guards(address: String): Boolean = proofKey != null && address.startsWith("http://") && !LinkService.isProxy(address) &&
+        NasProof.atHome(Uri.parse(address).host.orEmpty())
+
+    /** Proven on the network the phone is on now, however long ago (for the page that is already open). */
+    fun proven(address: String): Boolean = NasTrust.has(address, proofKey, networkNow(), anyAge = true)
+
+    private fun networkNow(): Long =
+        appContext.getSystemService(ConnectivityManager::class.java)?.activeNetwork?.networkHandle ?: 0
+
+    /** Asks [address] to prove itself (no cookie goes with the question). Not on the main thread. */
+    private suspend fun prove(address: String, key: ProofKey): Boolean {
+        val network = networkNow()
+        // Through Link there is always another way, so a question passed on by someone else is refused.
+        val good = NasProof.check(address, key, sameClient = linkNas.length == 64 && LinkService.available)
+        if (good) NasTrust.add(address, key, network)
+        return good
+    }
+
+    /** The Hub at [address] with the app's session, which only goes where it may. */
+    fun hub(address: String = server): HubClient {
+        val key = proofKey          // as it is now: signing out right after must not open the way
+        val guarded = key != null && address.startsWith("http://") && !LinkService.isProxy(address)
+        return HubClient(address, token, trusted = {
+            !guarded || key == null || !NasProof.atHome(Uri.parse(address).host.orEmpty()) ||
+                NasTrust.has(address, key, networkNow()) || runBlocking { prove(address, key) }
+        })
+    }
 
     /**
-     * The address that answers now: the last one if it still does, else the next
-     * (at home the NAS's own address, away the internet one). Not on the main thread.
+     * A phone that connected before the check existed gets its key, but only over a way that is already
+     * proven: AlvaOS Link or HTTPS. Without either it gets one when it is connected again. Not on the main thread.
      */
-    fun pickServer(): String {
-        val direct = (listOf(server) + addresses).filter { it.isNotEmpty() && !LinkService.isProxy(it) }.distinct()
-        val found = direct.firstOrNull { HubClient(it).reachable() }
-            ?: LinkService.proxyUrl(this)?.takeIf { HubClient(it).reachable() }     // away: through AlvaOS Link
-            ?: return server
+    fun learnProof() {
+        if (demo || !signedIn || proofKey != null) return
+        val way = server.takeIf { LinkService.isProxy(it) || it.startsWith("https://") }
+            ?: (if (linkNas.length == 64) LinkService.proxyUrl(this) else null) ?: return
+        learnProofFrom(HubClient(way, token))
+    }
+
+    /** Only for a connection that is trusted: a new pairing, a sign-in, or see [learnProof]. */
+    fun learnProofFrom(client: HubClient) {
+        try { proofKey = client.proofKey() } catch (e: Exception) { /* an older NAS, or later */ }
+    }
+
+    /**
+     * Finds the way that works now (at home the NAS's own address, away Link or the internet one), all
+     * asked at once, and keeps it in `server`. False when none answers. Not on the main thread.
+     */
+    fun connect(): Boolean = runBlocking {
+        val current = server
+        val ways = (listOf(current) + addresses).filter { it.isNotEmpty() && !LinkService.isProxy(it) }.distinct()
+            .map { address ->
+                Way(if (address == current) 0 else 1) {
+                    val key = proofKey
+                    address.takeIf { if (key != null && guards(it)) prove(it, key) else HubClient(it).probe() }
+                }
+            }
+            .toMutableList()
+        if (linkNas.length == 64) ways += Way(2) { LinkService.probe(this@Store) }
+        val found = firstWay(ways) ?: return@runBlocking false
         if (found != server) server = found
-        return found
+        true
+    }
+
+    /** The address to use now: the one [connect] found, else the last one. Not on the main thread. */
+    fun pickServer(): String {
+        connect()
+        return server
     }
 
     override var phoneId: String
@@ -149,7 +231,8 @@ class Store(context: Context) : SyncState {
 
     /** Signed out (here or on the NAS): the session goes, the rest stays for signing in again. */
     fun signOut() {
-        prefs.edit().remove("token").remove("demo").remove("wizard").apply()
+        prefs.edit().remove("token").remove("demo").remove("wizard")
+            .remove("proof_id").remove("proof_key").apply()
         AlvaDocuments.rootsChanged(appContext)
     }
 

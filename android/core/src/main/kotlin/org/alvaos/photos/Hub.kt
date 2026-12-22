@@ -1,8 +1,11 @@
 package org.alvaos.photos
 
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -13,6 +16,7 @@ import okio.BufferedSink
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 /** What went wrong, in a sentence for the person (the NAS writes them). */
 class HubException(message: String, val status: Int = 0) : IOException(message) {
@@ -135,6 +139,8 @@ class HubClient(
     baseUrl: String,
     var token: String = "",
     private val http: OkHttpClient = defaultHttp(),
+    /** Whether the session may go to this address now ([NasProof]); asked before every request that carries it. */
+    private val trusted: () -> Boolean = { true },
 ) : HubApi {
     private val base = baseUrl.trimEnd('/')
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -154,7 +160,12 @@ class HubClient(
 
     private fun request(path: String): Request.Builder = Request.Builder().url(base + path)
         .header("X-AlvaOS-Files", "1")
-        .apply { if (token.isNotEmpty()) header("Cookie", "$COOKIE=$token") }
+        .apply {
+            if (token.isNotEmpty()) {
+                if (!trusted()) throw IOException("What answers at this address did not prove that it is your NAS.")
+                header("Cookie", "$COOKIE=$token")
+            }
+        }
 
     private fun send(builder: Request.Builder): String = http.newCall(builder.build()).execute().use { res ->
         val body = res.body?.string().orEmpty()
@@ -222,6 +233,9 @@ class HubClient(
         post("/api/devices/link", LinkKey(key))
     }
 
+    /** This phone's key to check the NAS with; only ask over a connection that is already trusted. */
+    fun proofKey(): ProofKey = json.decodeFromString(post("/api/devices/proof-key", emptyMap<String, String>()))
+
     /** Ends this phone's session on the NAS (it leaves the Hub's device list). */
     fun signOut() {
         try { post("/api/logout", emptyMap<String, String>()) } catch (e: IOException) { /* signed out here anyway */ }
@@ -234,6 +248,30 @@ class HubClient(
     } catch (e: Exception) {
         false
     }
+
+    /**
+     * The same question as [reachable] for the race between the ways to the NAS: it can be cancelled, so the
+     * loser stops at once.
+     */
+    suspend fun probe(connectMs: Long = 3_000, readMs: Long = 6_000): Boolean = suspendCancellableCoroutine { waiting ->
+        val call = try {
+            http.newBuilder().connectTimeout(connectMs, TimeUnit.MILLISECONDS).readTimeout(readMs, TimeUnit.MILLISECONDS)
+                .build().newCall(Request.Builder().url("$base/api/me").build())
+        } catch (e: IllegalArgumentException) {
+            waiting.resume(false)
+            return@suspendCancellableCoroutine
+        }
+        waiting.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { waiting.resume(false) }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { waiting.resume(it.code == 200 || it.code == 401) }
+            }
+        })
+    }
+
+    /** The calendar as the Hub's page gets it (JSON); the home screen widget keeps it for offline. */
+    fun calendar(): String = send(request("/api/calendar"))
 
     /** Who is signed in and which Hub apps they have; HubException(401) when signed out. */
     fun me(): Me = json.decodeFromString(send(request("/api/me")))
