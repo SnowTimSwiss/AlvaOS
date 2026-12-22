@@ -1,0 +1,2 @@
+// A GRUB package update writes only the first disk's EFI partition: copy it to the other one.
+DPkg::Post-Invoke { "if [ -x /usr/local/lib/alvaos-boot/alvaos-boot ]; then /usr/local/lib/alvaos-boot/alvaos-boot esp || true; fi"; };

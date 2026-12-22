@@ -103,6 +103,7 @@ locales
 console-setup
 kbd
 debootstrap
+squashfs-tools
 EOF
 
 # ------------------------------------------------------------
@@ -114,6 +115,7 @@ mkdir -p config/includes.chroot/opt/alvaos
 
 [ -f "${SCRIPT_DIR}/install-system.sh" ] || error "install-system.sh missing"
 cp "${SCRIPT_DIR}/install-system.sh" config/includes.chroot/opt/alvaos/install.sh
+cp "${SCRIPT_DIR}/packages.list" config/includes.chroot/opt/alvaos/packages.list
 chmod +x config/includes.chroot/opt/alvaos/install.sh
 
 # VERSION file
@@ -140,6 +142,14 @@ echo "4989c7b8f6ab2ebe7afc0c2cf55b7608f7fd05f02bffee1af8d937e05de0e768  ${SCRIPT
 python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
   "${SCRIPT_DIR}/.cache/wheels/${IROH_WHEEL}" config/includes.chroot/opt/alvaos/vendor
 
+# Passkeys (backend/passkeys.py): python3-fido2, the same way (see scripts/package/build-deb.sh).
+FIDO2_WHEEL="fido2-1.2.0-py3-none-any.whl"
+[ -f "${SCRIPT_DIR}/.cache/wheels/${FIDO2_WHEEL}" ] || python3 -m pip download "fido2==1.2.0" --no-deps --only-binary=:all: \
+  -d "${SCRIPT_DIR}/.cache/wheels"
+echo "f7c8ee62e359aa980a45773f9493965bb29ede1b237a9218169dbfe60c80e130  ${SCRIPT_DIR}/.cache/wheels/${FIDO2_WHEEL}" | sha256sum -c - >/dev/null
+python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+  "${SCRIPT_DIR}/.cache/wheels/${FIDO2_WHEEL}" config/includes.chroot/opt/alvaos/vendor
+
 # NVIDIA's apt key, for its container toolkit (backend/gpu_manager.py)
 mkdir -p config/includes.chroot/opt/alvaos/keys
 cp "${SCRIPT_DIR}/../keys/nvidia-container-toolkit.asc" config/includes.chroot/opt/alvaos/keys/
@@ -156,6 +166,10 @@ if [ -d "${SCRIPT_DIR}/../frontend" ]; then
   # Everything, also the AlvaOS Files app in frontend/files-app/.
   cp -r "${SCRIPT_DIR}/../frontend/"* config/includes.chroot/opt/alvaos/webui/
 fi
+
+# Boot loader, boot menu and restore points
+rm -rf config/includes.chroot/opt/alvaos/boot
+cp -r "${SCRIPT_DIR}/../scripts/boot" config/includes.chroot/opt/alvaos/boot
 
 # Update scripts (optional)
 mkdir -p config/includes.chroot/opt/alvaos/scripts
@@ -269,6 +283,17 @@ Local:
   Installer starts automatically
 =====================================
 EOF
+
+# ------------------------------------------------------------
+# The ready system image, beside the live system on the medium
+# ------------------------------------------------------------
+# The installer unpacks it instead of downloading everything. Without it (or
+# with ALVAOS_SKIP_ROOTFS=1, a much smaller ISO) it installs from the internet.
+if [ "${ALVAOS_SKIP_ROOTFS:-0}" != 1 ]; then
+  log "Building the system image..."
+  mkdir -p config/includes.binary/alvaos
+  "${SCRIPT_DIR}/build-rootfs.sh" "${BUILD_DIR}/config/includes.binary/alvaos/rootfs.squashfs"
+fi
 
 # ------------------------------------------------------------
 # 7. Build

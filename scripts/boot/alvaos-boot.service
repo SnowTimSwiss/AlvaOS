@@ -1,0 +1,11 @@
+[Unit]
+Description=AlvaOS boot loader upkeep (both system disks, boot menu)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/alvaos-boot/alvaos-boot sync
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+#!/bin/sh
+PREREQ="btrfs"
+prereqs() { echo "$PREREQ"; }
+case "${1:-}" in prereqs) prereqs; exit 0 ;; esac
+. /usr/share/initramfs-tools/hook-functions
+
+# Restoring a restore point needs GNU mv (--exchange); busybox's cannot.
+copy_exec /usr/bin/mv /sbin/alvaos-mv
+mkdir -p "$DESTDIR/scripts"
+cp /usr/local/lib/alvaos-boot/system-restore.sh "$DESTDIR/scripts/alvaos-restore.sh"

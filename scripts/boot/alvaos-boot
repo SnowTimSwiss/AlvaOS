@@ -1,0 +1,450 @@
+#!/bin/bash
+# AlvaOS boot upkeep for the system disk(s). Runs as root.
+#
+#   alvaos-boot setup          install or update the boot pieces (package update, installer)
+#   alvaos-boot sync           at every start: both disks' loaders, the boot menu
+#   alvaos-boot esp            copy the EFI partition to the other system disk
+#   alvaos-boot menu           write the boot menu again
+#   alvaos-boot restore-point  make a "before update" system restore point
+#   alvaos-boot restore NAME   put a restore point back; takes effect at the next start
+#
+# It only touches a system with the layout the installer makes (Btrfs root in
+# the subvolume "@", restore points in "system-snapshots"). On any doubt it
+# changes nothing and says why in /var/log/alvaos/boot.log. A step that fails
+# keeps what was there before.
+set -u
+export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+HERE=$(dirname "$(readlink -f "$0")")
+LIB=/usr/local/lib/alvaos-boot
+STATE=/var/lib/alvaos-boot
+SNAPSHOTS=/var/lib/alvaos/system-snapshots
+LOG=${ALVAOS_BOOT_LOG:-/var/log/alvaos/boot.log}
+ESP_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
+BIOS_TYPE=21686148-6449-6e6f-744e-656564454649
+KEEP_BEFORE_UPDATE=3
+
+log() {
+    mkdir -p "$(dirname "$LOG")" 2>/dev/null
+    echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*" >> "$LOG" 2>/dev/null
+    echo "alvaos-boot: $*"
+}
+
+layout_ok() {
+    command -v btrfs >/dev/null && command -v update-grub >/dev/null \
+        || { log "btrfs or update-grub missing"; return 1; }
+    [ "$(findmnt -no FSTYPE /)" = btrfs ] || { log "the system is not on Btrfs"; return 1; }
+    [ "$(findmnt -no FSROOT /)" = /@ ] || { log "the system is not in the subvolume @"; return 1; }
+    if mountpoint -q /boot; then log "/boot is a separate partition"; return 1; fi
+    btrfs subvolume list / 2>/dev/null | grep -q ' top level 5 path system-snapshots$' \
+        || { log "there is no system-snapshots subvolume"; return 1; }
+    [ -f /boot/grub/grub.cfg ] || [ "${INSTALLING:-0}" = 1 ] || { log "there is no GRUB menu"; return 1; }
+}
+
+# ── System disks ─────────────────────────────────────────────────────────────
+
+# The disks (sda, nvme0n1) the system filesystem is on, present ones only.
+system_disks() {
+    btrfs filesystem show / 2>/dev/null | awk '/devid/ {print $NF}' | grep '^/dev/' | while read -r part; do
+        lsblk -ndo PKNAME "$part" | head -n 1
+    done | sort -u
+}
+
+# The partition of a disk with the given GPT type, as /dev/...
+partition_of_type() { # DISK TYPE
+    local dir name
+    for dir in "/sys/class/block/$1/$1"*; do
+        [ -e "$dir" ] || continue
+        name=${dir##*/}
+        if [ "$(blkid -p -s PART_ENTRY_TYPE -o value "/dev/$name" 2>/dev/null)" = "$2" ]; then
+            echo "/dev/$name"
+            return 0
+        fi
+    done
+    return 1
+}
+
+stable_name() { # DISK
+    local link
+    for link in /dev/disk/by-id/{nvme,ata,scsi,virtio,wwn,usb}-*; do
+        case "$link" in *-part*) continue ;; esac
+        [ -e "$link" ] && [ "$(readlink -f "$link")" = "/dev/$1" ] && { echo "$link"; return; }
+    done
+    echo "/dev/$1"
+}
+
+# ── UEFI: the same loader on every system disk's EFI partition ───────────────
+
+loader_time() { # MOUNTED_ESP: when its loader was written, 0 without one
+    [ -f "$1/EFI/BOOT/BOOTX64.EFI" ] || { echo 0; return; }
+    find "$1/EFI" -iname '*.efi' -type f -printf '%T@\n' | sort -n | tail -n 1 | cut -d. -f1
+}
+
+copy_loader() { # FROM TO
+    local file rel
+    (cd "$1" && find EFI -type f ! -name '*.alvaos-new') | while read -r rel; do
+        file="$2/$rel"
+        cmp -s "$1/$rel" "$file" && continue
+        mkdir -p "$(dirname "$file")" \
+            && cp --preserve=timestamps "$1/$rel" "$file.alvaos-new" \
+            && cmp -s "$1/$rel" "$file.alvaos-new" \
+            && mv -f "$file.alvaos-new" "$file" \
+            || { rm -f "${file:?}.alvaos-new"; log "could not copy $rel"; exit 1; }
+        echo "$rel"
+    done
+}
+
+# EFI firmware also gets an entry for the second disk, behind the existing ones.
+register_disk() { # ESP
+    local uuid order new disk part
+    command -v efibootmgr >/dev/null && [ -d /sys/firmware/efi/efivars ] || return 0
+    uuid=$(blkid -s PARTUUID -o value "$1")
+    [ -n "$uuid" ] || return 0
+    efibootmgr -v 2>/dev/null | grep -qi "$uuid" && return 0
+    disk=$(lsblk -ndo PKNAME "$1")
+    part=$(cat "/sys/class/block/${1#/dev/}/partition" 2>/dev/null) || return 0
+    order=$(efibootmgr 2>/dev/null | sed -n 's/^BootOrder: //p')
+    new=$(efibootmgr -C -d "/dev/$disk" -p "$part" -L "AlvaOS ($disk)" -l '\EFI\BOOT\BOOTX64.EFI' 2>/dev/null \
+        | grep "AlvaOS ($disk)" | tail -n 1 | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p')
+    [ -n "$new" ] && efibootmgr -o "${order:+$order,}$new" >/dev/null 2>&1
+    return 0
+}
+
+sync_efi() {
+    local disk esp esps=() mounts=() times=() i best=-1 work=/run/alvaos-boot changed rc=0
+    for disk in $(system_disks); do
+        esp=$(partition_of_type "$disk" "$ESP_TYPE") || continue
+        [ "$(blkid -p -s TYPE -o value "$esp")" = vfat ] && esps+=("$esp")
+    done
+    [ "${#esps[@]}" -gt 0 ] || { log "no EFI partition on the system disks"; return 1; }
+
+    # The disk in fstab may be the one that is missing: use another, so GRUB
+    # package updates still have somewhere to write.
+    if ! mountpoint -q /boot/efi; then
+        mkdir -p /boot/efi
+        mount -t vfat -o umask=0077 "${esps[0]}" /boot/efi && log "using ${esps[0]} as /boot/efi"
+    fi
+
+    for i in "${!esps[@]}"; do
+        esp=${esps[$i]}
+        if [ "$(findmnt -no SOURCE /boot/efi)" = "$esp" ]; then
+            mounts[$i]=/boot/efi
+        else
+            mounts[$i]=$(findmnt -nro TARGET -S "$esp" | head -n 1)
+            if [ -z "${mounts[$i]}" ]; then
+                mkdir -p "$work/esp$i"
+                mount -t vfat -o umask=0077 "$esp" "$work/esp$i" || { log "cannot open $esp"; mounts[$i]=""; continue; }
+                mounts[$i]=$work/esp$i
+            fi
+        fi
+        times[$i]=$(loader_time "${mounts[$i]}")
+        if [ "${times[$i]}" -gt 0 ] && { [ "$best" -lt 0 ] || [ "${times[$i]}" -gt "${times[$best]}" ]; }; then
+            best=$i
+        fi
+    done
+
+    if [ "$best" -lt 0 ]; then
+        log "no EFI partition has a boot loader, nothing copied"
+        rc=1
+    else
+        for i in "${!esps[@]}"; do
+            [ "$i" = "$best" ] || [ -z "${mounts[$i]:-}" ] && continue
+            if changed=$(copy_loader "${mounts[$best]}" "${mounts[$i]}"); then
+                [ -n "$changed" ] && log "boot loader copied from ${esps[$best]} to ${esps[$i]}"
+                register_disk "${esps[$i]}"
+            else
+                rc=1
+            fi
+        done
+    fi
+    sync
+    for i in "${!esps[@]}"; do
+        [ "${mounts[$i]:-}" = "$work/esp$i" ] && umount "$work/esp$i"
+    done
+    return $rc
+}
+
+# ── BIOS: GRUB on every system disk ──────────────────────────────────────────
+
+sync_bios() {
+    local disk disks=() ids="" stamp version rc=0
+    version=$(dpkg-query -W -f='${Version}' grub-pc-bin 2>/dev/null) || return 0
+    for disk in $(system_disks); do
+        partition_of_type "$disk" "$BIOS_TYPE" >/dev/null || continue
+        disks+=("$disk")
+        ids="${ids:+$ids, }$(stable_name "$disk")"
+    done
+    [ "${#disks[@]}" -gt 0 ] || { log "no system disk has a BIOS boot partition"; return 1; }
+
+    # Debian's own GRUB updates then write every disk that is here now.
+    printf 'grub-pc grub-pc/install_devices multiselect %s\ngrub-pc grub-pc/install_devices_empty boolean false\n' \
+        "$ids" | debconf-set-selections 2>/dev/null || log "could not record the GRUB disks"
+    # grub-install cannot examine the filesystem with a disk missing; the loader
+    # on the remaining disk is the one that just started.
+    degraded && return 0
+
+    stamp="$version $ids"
+    [ "$(cat "$STATE/bios" 2>/dev/null)" = "$stamp" ] && return 0
+    for disk in "${disks[@]}"; do
+        if grub-install --target=i386-pc "/dev/$disk" >> "$LOG" 2>&1; then
+            log "boot loader written to /dev/$disk"
+        else
+            log "grub-install failed for /dev/$disk"
+            rc=1
+        fi
+    done
+    mkdir -p "$STATE"
+    [ $rc = 0 ] && echo "$stamp" > "$STATE/bios"
+    return $rc
+}
+
+sync_loaders() {
+    if [ -d /sys/firmware/efi ]; then
+        # Debian's GRUB updates then also write the fallback path EFI/BOOT.
+        echo 'grub-efi-amd64 grub2/force_efi_extra_removable boolean true' | debconf-set-selections 2>/dev/null
+        sync_efi
+    else
+        sync_bios
+    fi
+}
+
+# After a start without one disk: when it is back (or replaced), make every
+# block have two copies again and let Btrfs check them.
+repair_mirror() {
+    mkdir -p "$STATE"
+    if [ -e /run/alvaos/degraded ]; then
+        : > "$STATE/was-degraded"
+        return 0
+    fi
+    [ -e "$STATE/was-degraded" ] || return 0
+    btrfs filesystem show / | grep -qi missing && return 0
+    log "all system disks are back, checking the mirror"
+    if btrfs filesystem df / | grep -v GlobalReserve | grep -qE ', (single|DUP):'; then
+        btrfs balance start --bg -dconvert=raid1,soft -mconvert=raid1,soft / >> "$LOG" 2>&1 || return 0
+        while btrfs balance status / 2>/dev/null | grep -q 'is running'; do sleep 10; done
+    fi
+    btrfs scrub start / >> "$LOG" 2>&1 && rm -f "${STATE:?}/was-degraded"
+}
+
+# ── Boot menu ────────────────────────────────────────────────────────────────
+
+menu_is_good() {
+    grub-script-check /boot/grub/grub.cfg 2>/dev/null \
+        && grep -qE '^[[:space:]]*linux[[:space:]]+/@/boot/vmlinuz-' /boot/grub/grub.cfg \
+        && grep -q 'rootflags=subvol=@' /boot/grub/grub.cfg
+}
+
+# Also known from the running system: btrfs lists a disk that is not there.
+degraded() {
+    [ -e /run/alvaos/degraded ] || btrfs filesystem show / 2>/dev/null | grep -qi missing
+}
+
+write_menu() {
+    local cfg=/boot/grub/grub.cfg
+    # update-grub cannot examine a Btrfs mirror with a disk missing; the menu
+    # on disk still works, and is written again once the mirror is complete.
+    if degraded; then
+        log "a system disk is missing, keeping the boot menu as it is"
+        return 0
+    fi
+    [ -f "$cfg" ] && cp -p "$cfg" "$cfg.alvaos-bak"
+    if update-grub >> "$LOG" 2>&1 && menu_is_good; then
+        rm -f "${cfg:?}.alvaos-bak"
+        sync
+        return 0
+    fi
+    log "the new boot menu is not usable, keeping the old one"
+    [ -f "$cfg.alvaos-bak" ] && mv -f "$cfg.alvaos-bak" "$cfg"
+    return 1
+}
+
+# ── Setup ────────────────────────────────────────────────────────────────────
+
+put() { # SOURCE TARGET MODE
+    [ -f "$1" ] || { log "missing $1"; return 1; }
+    cmp -s "$1" "$2" && return 0
+    install -D -m "$3" "$1" "$2.alvaos-new" && mv -f "$2.alvaos-new" "$2"
+}
+
+install_files() {
+    local file
+    put "$HERE/alvaos-boot" "$LIB/alvaos-boot" 755 &&
+    put "$HERE/system-restore.sh" "$LIB/system-restore.sh" 644 &&
+    put "$HERE/initramfs-hook" /etc/initramfs-tools/hooks/alvaos 755 &&
+    put "$HERE/initramfs-premount" /etc/initramfs-tools/scripts/local-premount/alvaos 755 &&
+    put "$HERE/grub-defaults.cfg" /etc/default/grub.d/alvaos.cfg 644 &&
+    put "$HERE/grub.d-06_alvaos" /etc/grub.d/06_alvaos 755 &&
+    put "$HERE/grub.d-10_alvaos" /etc/grub.d/10_alvaos 755 &&
+    put "$HERE/grub.d-15_alvaos_restore" /etc/grub.d/15_alvaos_restore 755 &&
+    put "$HERE/alvaos-boot.service" /etc/systemd/system/alvaos-boot.service 644 &&
+    put "$HERE/alvaos-boot-menu.service" /etc/systemd/system/alvaos-boot-menu.service 644 &&
+    put "$HERE/alvaos-boot-menu.path" /etc/systemd/system/alvaos-boot-menu.path 644 &&
+    put "$HERE/apt-hook" /etc/apt/apt.conf.d/99alvaos-boot 644 || return 1
+    for file in theme.txt background.png select_c.png terminal_c.png; do
+        put "$HERE/theme/$file" "/boot/grub/themes/alvaos/$file" 644 || return 1
+    done
+}
+
+# A missing disk must not stop the start at fstab.
+fix_fstab() {
+    local tab=${ALVAOS_FSTAB:-/etc/fstab}
+    local new=$tab.alvaos-new
+    awk '
+        $1 !~ /^#/ && NF >= 4 && $2 == "/boot/efi" && $4 !~ /(^|,)nofail(,|$)/ {
+            $4 = $4 ",nofail,x-systemd.device-timeout=30s" }
+        $1 !~ /^#/ && NF >= 4 && $2 == "/var/lib/alvaos/system-snapshots" && $4 !~ /(^|,)nofail(,|$)/ {
+            $4 = $4 ",nofail" }
+        { print }' "$tab" > "$new" || return 1
+    if cmp -s "$tab" "$new"; then rm -f "${new:?}"; return 0; fi
+    # Same filesystems on the same mount points, only options added.
+    if [ "$(awk '!/^#/ {print $1, $2, $3}' "$tab")" != "$(awk '!/^#/ {print $1, $2, $3}' "$new")" ]; then
+        log "fstab left unchanged"
+        rm -f "${new:?}"
+        return 1
+    fi
+    cp -p "$tab" "$tab.alvaos-bak" && chmod 644 "$new" && mv -f "$new" "$tab" && log "fstab: a missing disk no longer stops the start"
+}
+
+# Rebuilds every initramfs with the AlvaOS scripts, one at a time, and puts the
+# old one back when the new one lacks something.
+update_initramfs() {
+    local kernel version image stamp list
+    stamp=$(cat "$LIB/system-restore.sh" /etc/initramfs-tools/hooks/alvaos \
+        /etc/initramfs-tools/scripts/local-premount/alvaos | sha256sum | cut -d' ' -f1)
+    [ "$(cat "$STATE/initramfs" 2>/dev/null)" = "$stamp" ] && return 0
+    for kernel in /boot/vmlinuz-*; do
+        version=${kernel#/boot/vmlinuz-}
+        image=/boot/initrd.img-$version
+        [ -f "$image" ] || continue
+        cp -p "$image" "$image.alvaos-bak" || { log "no room to rebuild the initramfs"; return 1; }
+        list=""
+        if update-initramfs -u -k "$version" >> "$LOG" 2>&1; then list=$(lsinitramfs "$image" 2>/dev/null); fi
+        if grep -q '^scripts/local-premount/alvaos$' <<< "$list" && grep -q 'alvaos-mv$' <<< "$list" \
+                && grep -q '/btrfs$' <<< "$list"; then
+            rm -f "${image:?}.alvaos-bak"
+        else
+            log "the new initramfs for $version is not usable, keeping the old one"
+            mv -f "$image.alvaos-bak" "$image"
+            return 1
+        fi
+    done
+    mkdir -p "$STATE"
+    echo "$stamp" > "$STATE/initramfs"
+}
+
+# The menu with AlvaOS names: 10_alvaos runs Debian's 10_linux, which is then
+# not run a second time by itself. Undone when the result is not usable.
+update_menu() {
+    local added=0
+    if ! dpkg-statoverride --list /etc/grub.d/10_linux >/dev/null 2>&1; then
+        dpkg-statoverride --update --add root root 0644 /etc/grub.d/10_linux && added=1
+    fi
+    write_menu && return 0
+    if [ $added = 1 ]; then
+        dpkg-statoverride --remove /etc/grub.d/10_linux && chmod 755 /etc/grub.d/10_linux
+        rm -f /etc/grub.d/10_alvaos
+    fi
+    return 1
+}
+
+setup() {
+    local failed=0
+    layout_ok || { log "this system was left as it is"; return 0; }
+    install_files || { log "could not install the boot files"; return 0; }
+    fix_fstab || failed=1
+    update_initramfs || failed=1
+    # A menu that offers a restore needs an initramfs that can do it.
+    if [ -f "$STATE/initramfs" ]; then
+        update_menu || failed=1
+    else
+        failed=1
+    fi
+    sync_loaders || failed=1
+    systemctl enable alvaos-boot.service alvaos-boot-menu.path >> "$LOG" 2>&1 || failed=1
+    if [ -d /run/systemd/system ] && [ "${INSTALLING:-0}" != 1 ]; then
+        systemctl daemon-reload && systemctl start alvaos-boot-menu.path
+    fi
+    if [ $failed = 0 ]; then log "boot setup done"; else log "boot setup finished with problems (see $LOG)"; fi
+    return 0
+}
+
+# ── Restore points ───────────────────────────────────────────────────────────
+
+restore_point() {
+    local name stamp
+    layout_ok || return 1
+    mountpoint -q "$SNAPSHOTS" || { log "$SNAPSHOTS is not mounted"; return 1; }
+    stamp=$(date -u +%Y%m%d-%H%M%S)
+    name=$stamp-before-update
+    btrfs subvolume snapshot -r / "$SNAPSHOTS/$name" >/dev/null || { log "could not make a restore point"; return 1; }
+    python3 - "$SNAPSHOTS" "$name" "$KEEP_BEFORE_UPDATE" <<'PY' || return 1
+import json, os, secrets, subprocess, sys
+from datetime import datetime, timezone
+
+folder, name, keep = sys.argv[1], sys.argv[2], int(sys.argv[3])
+path = os.path.join(os.path.dirname(folder), "backup_snapshots.json")
+try:
+    with open(path) as f:
+        entries = json.load(f)
+    owner = os.stat(path)
+except FileNotFoundError:
+    entries, owner = [], os.stat(os.path.dirname(path))
+if not isinstance(entries, list):
+    sys.exit("backup_snapshots.json is not a list")
+now = datetime.now(timezone.utc)
+entries.append({"id": f"sys-{now:%Y%m%d%H%M%S}-{secrets.token_hex(3)}", "source_path": "/",
+                "snapshot_name": name, "snapshot_path": os.path.join(folder, name),
+                "target_root": folder, "target_base_path": folder, "created_at": now.isoformat(),
+                "trigger": "before-update", "snapshot_class": "system"})
+before = sorted((e for e in entries if e.get("trigger") == "before-update"
+                 and os.path.dirname(str(e.get("snapshot_path"))) == folder),
+                key=lambda e: str(e.get("snapshot_name")), reverse=True)
+for old in before[keep:]:
+    if subprocess.run(["btrfs", "subvolume", "delete", old["snapshot_path"]],
+                      stdout=subprocess.DEVNULL).returncode == 0 or not os.path.exists(old["snapshot_path"]):
+        entries.remove(old)
+with open(path + ".tmp", "w") as f:
+    json.dump(entries, f, indent=2)
+os.chown(path + ".tmp", owner.st_uid, owner.st_gid)
+os.chmod(path + ".tmp", 0o644)
+os.replace(path + ".tmp", path)
+PY
+    log "restore point $name"
+}
+
+restore() { # NAME
+    local top device rc
+    layout_ok || return 1
+    device=$(findmnt -no SOURCE / | sed 's/\[.*//')
+    top=$(mktemp -d /run/alvaos-restore.XXXXXX) || return 1
+    mount -t btrfs -o subvolid=5 "$device" "$top" || { rmdir "${top:?}"; return 1; }
+    . "$LIB/system-restore.sh"
+    alvaos_restore "$top" "$1" /usr/bin/mv
+    rc=$?
+    umount "$top" && rmdir "${top:?}"
+    [ $rc = 0 ] && log "restore point $1 is used from the next start"
+    return $rc
+}
+
+main() {
+    [ "$(id -u)" = 0 ] || { echo "alvaos-boot: must run as root" >&2; return 1; }
+    # The installer runs this before the log folder exists.
+    mkdir -p /run/alvaos-boot "$(dirname "$LOG")"
+    # One at a time: boot, apt hook and package update can meet.
+    if [ "${1:-}" != restore-point ]; then
+        exec 9> /run/alvaos-boot/lock
+        flock -w 600 9 || { log "busy"; return 1; }
+    fi
+    case "${1:-}" in
+        setup) setup ;;
+        sync) layout_ok || return 0; sync_loaders; repair_mirror; write_menu ;;
+        esp) layout_ok || return 0; sync_loaders ;;
+        menu) layout_ok || return 0; write_menu ;;
+        restore-point) restore_point ;;
+        restore) restore "${2:-}" ;;
+        *) echo "usage: alvaos-boot setup|sync|esp|menu|restore-point|restore NAME" >&2; return 2 ;;
+    esac
+}
+
+# Sourced by the tests; run otherwise.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

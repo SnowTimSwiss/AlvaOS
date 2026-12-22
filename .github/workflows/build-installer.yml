@@ -49,6 +49,8 @@ jobs:
             grub-efi-amd64-bin \
             grub-pc-bin \
             squashfs-tools \
+            debootstrap \
+            debian-archive-keyring \
             apt-file
 
       - name: Validate privileged command mappings

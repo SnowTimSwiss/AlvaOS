@@ -1,0 +1,6 @@
+#!/bin/sh
+# Colours of the plain text menu (used when the graphical theme cannot be shown).
+cat <<'END'
+set menu_color_normal=light-gray/black
+set menu_color_highlight=white/blue
+END

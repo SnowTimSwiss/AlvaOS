@@ -209,6 +209,46 @@ debootstrap_with_progress() {
     done
 }
 
+# The ready system image on the installer medium (build-rootfs.sh). Unpacking
+# it takes the place of debootstrap and the package installation.
+ROOT_IMAGE="${ALVAOS_ROOT_IMAGE:-/run/live/medium/alvaos/rootfs.squashfs}"
+PACKAGE_LIST="${ALVAOS_PACKAGE_LIST:-$SCRIPT_DIR/packages.list}"
+
+# True when there is an image, it can be unpacked and it is undamaged; a
+# damaged medium falls back to installing from the internet.
+root_image_usable() {
+    [ -e "$ROOT_IMAGE" ] && command -v unsquashfs >/dev/null || return 1
+    if [ -f "$ROOT_IMAGE.sha256" ]; then
+        (cd "$(dirname "$ROOT_IMAGE")" && sha256sum --quiet -c "$(basename "$ROOT_IMAGE").sha256") \
+            >> "$INSTALL_LOG" 2>&1 || { echo "The system image on the medium is damaged." >> "$INSTALL_LOG"; return 1; }
+    fi
+    unsquashfs -s "$ROOT_IMAGE" >> "$INSTALL_LOG" 2>&1
+}
+
+unpack_with_progress() {
+    local from=$1 to=$2 line last=-1 now
+    unsquashfs -f -percentage -d /mnt "$ROOT_IMAGE" 2>>"$INSTALL_LOG" |
+    while IFS= read -r line; do
+        [[ "$line" =~ ^[0-9]+$ ]] || continue
+        now=$((from + (to - from) * line / 100))
+        [ "$now" -ge "$to" ] && now=$((to - 1))
+        if [ "$now" -ne "$last" ]; then
+            set_gauge "$now" "Unpacking AlvaOS... ${line}%"
+            last=$now
+        fi
+    done
+}
+
+# The image is the same for everybody: what must be a machine's own is made here.
+new_machine_identity() {
+    chroot /mnt systemd-machine-id-setup >> "$INSTALL_LOG" 2>&1
+    ln -sfn /etc/machine-id /mnt/var/lib/dbus/machine-id
+    chroot /mnt ssh-keygen -A >> "$INSTALL_LOG" 2>&1
+    if [ -x /mnt/usr/sbin/make-ssl-cert ]; then
+        chroot /mnt make-ssl-cert generate-default-snakeoil --force-overwrite >> "$INSTALL_LOG" 2>&1 || true
+    fi
+}
+
 netmask_to_prefix() {
     local mask="$1"
     local IFS=.
@@ -589,12 +629,9 @@ rollback_from_snapshot() {
         return 1
     fi
 
-    local snapshot_base="/mnt/var/lib/alvaos/system-snapshots"
+    local snapshot_base="/mnt/system-snapshots"
     if [ ! -d "$snapshot_base" ]; then
-        snapshot_base="/mnt/system-snapshots"
-    fi
-    if [ ! -d "$snapshot_base" ]; then
-        msg "No system snapshot directory found.\n\nExpected:\n- /var/lib/alvaos/system-snapshots\n- /system-snapshots"
+        msg "No system snapshot directory found on this disk."
         return 1
     fi
 
@@ -615,16 +652,8 @@ rollback_from_snapshot() {
         return 0
     fi
 
-    local snapshot_path="$snapshot_base/$selected"
-    local subvol_id
-    subvol_id=$(btrfs subvolume show "$snapshot_path" | awk -F': *' '/Subvolume ID:/ {print $2; exit}')
-    if [ -z "$subvol_id" ]; then
-        msg "Failed to read subvolume ID for snapshot:\n$snapshot_path"
-        return 1
-    fi
-
     local pool_restore_status="not_requested"
-    local manifest_path="/mnt/var/lib/alvaos/full-system-manifests/${selected}.plan"
+    local manifest_path="/mnt/@/var/lib/alvaos/full-system-manifests/${selected}.plan"
     if [ -f "$manifest_path" ]; then
         if confirm "Full backup manifest found for this snapshot.\n\nDo you also want to restore storage pools and data?"; then
             if restore_pools_from_manifest "$manifest_path" "$root_part"; then
@@ -638,12 +667,18 @@ rollback_from_snapshot() {
         fi
     fi
 
-    if ! btrfs subvolume set-default "$subvol_id" /mnt >> "$INSTALL_LOG" 2>&1; then
-        msg "Failed to set default subvolume to snapshot ID $subvol_id."
+    # shellcheck source=../scripts/boot/system-restore.sh
+    . /opt/alvaos/boot/system-restore.sh
+    if ! alvaos_restore /mnt "$selected" mv >> "$INSTALL_LOG" 2>&1; then
+        msg "Failed to go back to snapshot $selected.\nNothing was changed. See: $INSTALL_LOG"
         return 1
     fi
+    # The pool restore wrote its pool list beside the system; it belongs inside.
+    if [ "$pool_restore_status" = restored ] && [ -f /mnt/var/lib/alvaos/pools.json ]; then
+        cp /mnt/var/lib/alvaos/pools.json /mnt/@/var/lib/alvaos/pools.json
+    fi
 
-    msg "Rollback prepared successfully.\n\nSnapshot: $selected\nSubvolume ID: $subvol_id\nPool restore: $pool_restore_status\n\nReboot now to boot into this snapshot."
+    msg "Rollback done.\n\nSnapshot: $selected\nPool restore: $pool_restore_status\n\nReboot now to start it."
     reboot
 }
 
@@ -852,17 +887,25 @@ INTERFACE=$(ip -o link show | awk -F': ' '{print $2}' | grep -vx lo | head -n1 |
         EFI_PART=${EFI_PARTS[0]} # Use first EFI partition for initial mount
     fi
 
-    mkdir -p /mnt/boot/efi
-    mount "$EFI_PART" /mnt/boot/efi >> "$INSTALL_LOG" 2>&1
+    update_progress 5 "Looking at the installer medium..."
+    USE_IMAGE=no
+    if root_image_usable; then
+        USE_IMAGE=yes
+        update_progress 6 "Unpacking AlvaOS..."
+        unpack_with_progress 6 30
+    else
+        update_progress 5 "Checking the internet connection..."
+        if ! wait_for_network 90; then
+            echo "[$(date +%T)] Network preflight failed: no default route or DNS resolution for deb.debian.org." >> "$INSTALL_LOG"
+            exit 1
+        fi
 
-    update_progress 5 "Checking the internet connection..."
-    if ! wait_for_network 90; then
-        echo "[$(date +%T)] Network preflight failed: no default route or DNS resolution for deb.debian.org." >> "$INSTALL_LOG"
-        exit 1
+        update_progress 6 "Downloading the base system..."
+        debootstrap_with_progress 6 30 --arch=amd64 trixie /mnt http://deb.debian.org/debian
     fi
 
-    update_progress 6 "Downloading the base system..."
-    debootstrap_with_progress 6 30 --arch=amd64 trixie /mnt http://deb.debian.org/debian
+    mkdir -p /mnt/boot/efi
+    mount "$EFI_PART" /mnt/boot/efi >> "$INSTALL_LOG" 2>&1
 
     update_progress 30 "Configuring the system..."
     echo "alvaos" > /mnt/etc/hostname
@@ -977,18 +1020,13 @@ APTCONF_EOF
     fi
     cat > /mnt/etc/fstab << FSTAB_EOF
 $ROOT_ID  /          btrfs  defaults,subvol=@  0  1
-$ROOT_ID  /var/lib/alvaos/system-snapshots  btrfs  defaults,subvol=system-snapshots  0  2
+$ROOT_ID  /var/lib/alvaos/system-snapshots  btrfs  defaults,subvol=system-snapshots,nofail  0  2
 FSTAB_EOF
     
-    # EFI partitions in fstab
-    if [ "$INSTALL_MODE" == "SINGLE" ]; then
-        BOOT_UUID=$(blkid -s UUID -o value "$EFI_PART")
-        echo "UUID=$BOOT_UUID  /boot/efi  vfat  defaults  0  2" >> /mnt/etc/fstab
-    else
-        # Mirror: For simplicity, pick first EFI for /boot/efi auto-mount
-        BOOT_UUID=$(blkid -s UUID -o value "${EFI_PARTS[0]}")
-        echo "UUID=$BOOT_UUID  /boot/efi  vfat  defaults  0  2" >> /mnt/etc/fstab
-    fi
+    # The EFI partition in fstab. In a mirror the other disk's partition gets the
+    # same boot loader (alvaos-boot); nofail: a dead disk must not stop the start.
+    BOOT_UUID=$(blkid -s UUID -o value "$EFI_PART")
+    echo "UUID=$BOOT_UUID  /boot/efi  vfat  umask=0077,nofail,x-systemd.device-timeout=30s  0  2" >> /mnt/etc/fstab
 
     update_progress 34 "Preparing the package installation..."
     mount --rbind /dev /mnt/dev >> "$INSTALL_LOG" 2>&1
@@ -997,42 +1035,43 @@ FSTAB_EOF
     mount --make-rslave /mnt/sys >> "$INSTALL_LOG" 2>&1
     mount -t proc proc /mnt/proc >> "$INSTALL_LOG" 2>&1
 
-    # The bootloader packages go into the same apt run as everything else: one download,
-    # one dependency calculation and one round of dpkg triggers (initramfs, grub) instead of two.
-    if [ -d /sys/firmware/efi ]; then
-        BOOT_PACKAGES="grub-efi-amd64 efibootmgr"
+    if [ "$USE_IMAGE" = yes ]; then
+        set_gauge 70 "Preparing this machine..."
+        new_machine_identity
+        # Everything is there but the one package for this machine's firmware.
+        if [ -d /sys/firmware/efi ]; then BOOT_PACKAGE=grub-efi-amd64; else BOOT_PACKAGE=grub-pc; fi
+        chroot /mnt env DEBIAN_FRONTEND=noninteractive sh -c "dpkg -i /var/cache/alvaos-boot/${BOOT_PACKAGE}_*.deb" >> "$INSTALL_LOG" 2>&1
+        rm -rf /mnt/var/cache/alvaos-boot
     else
-        BOOT_PACKAGES="grub-pc"
+        # The bootloader packages go into the same apt run as everything else: one download,
+        # one dependency calculation and one round of dpkg triggers (initramfs, grub) instead of two.
+        if [ -d /sys/firmware/efi ]; then
+            BOOT_PACKAGES="grub-efi-amd64 efibootmgr"
+        else
+            BOOT_PACKAGES="grub-pc"
+        fi
+
+        update_progress 35 "Looking for packages..."
+        cp -L /etc/resolv.conf /mnt/etc/resolv.conf >> "$INSTALL_LOG" 2>&1 || true
+        chroot /mnt apt-get -o Acquire::Retries=3 update >> "$INSTALL_LOG" 2>&1
+
+        update_progress 37 "Downloading packages..."
+        # Both are word lists on purpose.
+        # shellcheck disable=SC2046,SC2086
+        apt_with_progress 37 84 install -y \
+            -o Acquire::Retries=3 \
+            -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
+            $(grep -v '^#' "$PACKAGE_LIST") \
+            $BOOT_PACKAGES
     fi
-
-    update_progress 35 "Looking for packages..."
-    cp -L /etc/resolv.conf /mnt/etc/resolv.conf >> "$INSTALL_LOG" 2>&1 || true
-    chroot /mnt apt-get -o Acquire::Retries=3 update >> "$INSTALL_LOG" 2>&1
-
-    update_progress 37 "Downloading packages..."
-    # BOOT_PACKAGES is a word list on purpose.
-    # shellcheck disable=SC2086
-    apt_with_progress 37 84 install -y \
-        -o Acquire::Retries=3 \
-        -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
-        linux-image-amd64 python3 python3-flask python3-waitress python3-psutil python3-requests python3-packaging python3-yaml python3-cryptography \
-        python3-pyotp python3-qrcode python3-pil python3-h11 samba-vfs-modules miniupnpc ffmpeg libheif-examples poppler-utils \
-        systemd systemd-timesyncd network-manager openssh-server docker.io docker-compose btrfs-progs wireguard-tools nbd-client cryptsetup \
-        curl wget vim sudo smartmontools hdparm nfs-kernel-server samba pciutils iproute2 iputils-ping avahi-daemon \
-        $BOOT_PACKAGES
 
     update_progress 84 "Installing the boot loader..."
     if [ -d /sys/firmware/efi ]; then
-        FIRST_EFI_DISK=1
-        for disk in $TARGET_DISKS; do
-            chroot /mnt grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=AlvaOS --recheck --removable >> "$INSTALL_LOG" 2>&1
-            if [ "$FIRST_EFI_DISK" -eq 1 ]; then
-                # Also register a real NVRAM boot entry (not just the removable fallback path),
-                # so we can point the firmware at it directly below instead of relying on BootOrder.
-                chroot /mnt grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=AlvaOS --recheck >> "$INSTALL_LOG" 2>&1 || true
-                FIRST_EFI_DISK=0
-            fi
-        done
+        # To the first disk only; alvaos-boot (below) copies it to the second one.
+        chroot /mnt grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=AlvaOS --recheck --removable >> "$INSTALL_LOG" 2>&1
+        # Also register a real NVRAM boot entry (not just the removable fallback path),
+        # so we can point the firmware at it directly below instead of relying on BootOrder.
+        chroot /mnt grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=AlvaOS --recheck >> "$INSTALL_LOG" 2>&1 || true
 
         # Force the very next boot to the installed system regardless of current BootOrder
         # (the USB installer is often listed first). This lets EFI users just reboot and
@@ -1056,6 +1095,11 @@ FSTAB_EOF
     fi
     set_gauge 89 "Writing the boot menu..."
     chroot /mnt update-grub >> "$INSTALL_LOG" 2>&1
+    # The second disk's boot loader, the AlvaOS menu with its restore entries and
+    # the starting with a missing disk. A problem here leaves the plain Debian boot.
+    mkdir -p /mnt/opt/alvaos
+    cp -r /opt/alvaos/boot /mnt/opt/alvaos/boot
+    chroot /mnt env INSTALLING=1 /opt/alvaos/boot/alvaos-boot setup >> "$INSTALL_LOG" 2>&1 || true
 
     update_progress 90 "Securing the system..."
     RANDOM_PASS=$(head -c 32 /dev/urandom | base64 | tr -d '/+=' | head -c 24)

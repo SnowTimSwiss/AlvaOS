@@ -30,7 +30,9 @@ fix_state_permissions() {
 
 fix_alvaos_state_permissions() {
   if id -u alvaos >/dev/null 2>&1; then
-    chown -R alvaos:alvaos /var/lib/alvaos /var/log/alvaos 2>/dev/null || true
+    # Never into the system restore points (read-only snapshots).
+    find /var/lib/alvaos -path /var/lib/alvaos/system-snapshots -prune -o -exec chown -h alvaos:alvaos {} + 2>/dev/null || true
+    chown -R alvaos:alvaos /var/log/alvaos 2>/dev/null || true
   fi
 }
 
@@ -144,9 +146,10 @@ restore_backup() {
   if [ -d "$BACKUP_DIR" ]; then
     log "Restoring from backup..."
     if command -v rsync >/dev/null 2>&1; then
-      rsync -a --delete --exclude 'updates/' "$BACKUP_DIR/" /var/lib/alvaos/ || return 1
+      rsync -a --delete --exclude 'updates/' --exclude '/system-snapshots' "$BACKUP_DIR/" /var/lib/alvaos/ || return 1
     else
-      find /var/lib/alvaos -mindepth 1 -maxdepth 1 ! -name 'updates' -exec rm -rf {} + || return 1
+      find /var/lib/alvaos -mindepth 1 -maxdepth 1 ! -name 'updates' ! -name 'system-snapshots' \
+        -exec rm -rf --one-file-system {} + || return 1
       cp -r "$BACKUP_DIR"/. /var/lib/alvaos/ || return 1
     fi
     fix_alvaos_state_permissions
@@ -178,12 +181,14 @@ if [ -d "/var/lib/alvaos" ]; then
     mkdir -p /var/lib/alvaos.bak
     # Use rsync if available for better performance and exclusion support
     if command -v rsync >/dev/null 2>&1; then
-        rsync -a --delete --exclude 'updates/' /var/lib/alvaos/ /var/lib/alvaos.bak/ && BACKUP_CREATED=1 || log "WARNING: Rsync backup failed"
+        # The restore points are whole systems, not settings: never copied.
+        rsync -a --delete --delete-excluded --exclude 'updates/' --exclude '/system-snapshots' /var/lib/alvaos/ /var/lib/alvaos.bak/ && BACKUP_CREATED=1 || log "WARNING: Rsync backup failed"
     else
         # Fallback to cp but exclude updates/ if possible
         rm -rf /var/lib/alvaos.bak/*
         # Simple bash copy excluding updates
-        find /var/lib/alvaos -maxdepth 1 ! -name 'updates' ! -name 'alvaos' -exec cp -r {} /var/lib/alvaos.bak/ \; && BACKUP_CREATED=1 || log "WARNING: CP backup failed"
+        find /var/lib/alvaos -mindepth 1 -maxdepth 1 ! -name 'updates' ! -name 'system-snapshots' \
+          -exec cp -r {} /var/lib/alvaos.bak/ \; && BACKUP_CREATED=1 || log "WARNING: CP backup failed"
     fi
 fi
 
@@ -251,6 +256,12 @@ fi
 
 update_state "installing" "Stopping services" 60
 stop_services
+
+# The boot menu's "Go back to before the last update". An update goes on without it.
+if [ -x /usr/local/lib/alvaos-boot/alvaos-boot ]; then
+  /usr/local/lib/alvaos-boot/alvaos-boot restore-point >> "$LOG_FILE" 2>&1 \
+    || log "WARNING: no restore point before this update"
+fi
 
 install_failed=0
 migration_failed=0

@@ -127,8 +127,25 @@ echo "${IROH_SHA256}  ${BUILD_DIR}/wheels/${IROH_WHEEL}" | sha256sum -c - >/dev/
     || error "The iroh wheel does not match its checksum"
 python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
     "${BUILD_DIR}/wheels/${IROH_WHEEL}" "${PKG_DIR}/opt/alvaos/vendor"
+
+# Passkeys (backend/passkeys.py): python3-fido2 comes along the same way, not as a
+# dependency: updates install with dpkg -i, which cannot fetch one. Pure Python;
+# it needs python3-cryptography (>=2.6, !=35, <45; Debian 13 has 43).
+FIDO2_WHEEL="fido2-1.2.0-py3-none-any.whl"
+FIDO2_SHA256="f7c8ee62e359aa980a45773f9493965bb29ede1b237a9218169dbfe60c80e130"
+if [ ! -f "${BUILD_DIR}/wheels/${FIDO2_WHEEL}" ]; then
+    python3 -m pip download "fido2==1.2.0" --no-deps --only-binary=:all: -d "${BUILD_DIR}/wheels"
+fi
+echo "${FIDO2_SHA256}  ${BUILD_DIR}/wheels/${FIDO2_WHEEL}" | sha256sum -c - >/dev/null \
+    || error "The fido2 wheel does not match its checksum"
+python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+    "${BUILD_DIR}/wheels/${FIDO2_WHEEL}" "${PKG_DIR}/opt/alvaos/vendor"
 cp "${REPO_ROOT}/scripts/alvaos-link.service" "${PKG_DIR}/etc/systemd/system/"
 cp "${REPO_ROOT}/scripts/alvaos-link.service" "${PKG_DIR}/opt/alvaos/scripts/"
+
+# Boot loader, boot menu and restore points (scripts/boot/alvaos-boot)
+cp -r "${REPO_ROOT}/scripts/boot" "${PKG_DIR}/opt/alvaos/boot"
+chmod 755 "${PKG_DIR}/opt/alvaos/boot/alvaos-boot"
 
 # Copy frontend
 cp -r "${REPO_ROOT}/frontend/"* "${PKG_DIR}/opt/alvaos/webui/"
@@ -213,6 +230,55 @@ Description: AlvaOS NAS operating system
   - Clean web-based management UI
 EOF
 
+log "Creating pre-install script..."
+cat > "${PKG_DIR}/DEBIAN/preinst" << 'PREINST'
+#!/bin/bash
+# The first update that brings restore points has nobody to make one before it:
+# do it here, so "Go back to before the last update" works for this one too.
+# On a NAS the installer set up, the first update is an "install" for dpkg: the
+# installer copies the files without registering the package. Never fails the update.
+snapshots=/var/lib/alvaos/system-snapshots
+# Older versions' update script copied the restore points (whole systems) into
+# its settings backup. Only that copy goes; the restore points stay.
+rm -rf --one-file-system /var/lib/alvaos.bak/system-snapshots 2>/dev/null || true
+if { [ "$1" = upgrade ] || [ "$1" = install ]; } && [ -f /opt/alvaos/bin/alvaos-backend.py ] \
+        && [ ! -x /usr/local/lib/alvaos-boot/alvaos-boot ] \
+        && [ "$(findmnt -no FSROOT /)" = /@ ] && mountpoint -q "$snapshots"; then
+    name="$(date -u +%Y%m%d-%H%M%S)-before-update"
+    if btrfs subvolume snapshot / "$snapshots/$name" >/dev/null; then
+        # dpkg has already noted this update as half done. The restore point is
+        # from before it: without this, apt would be broken after going back.
+        grep -lx 'Package: alvaos-system' "$snapshots/$name"/var/lib/dpkg/updates/[0-9]* 2>/dev/null \
+            | xargs -r rm -f
+        btrfs property set -ts "$snapshots/$name" ro true || true
+        python3 - "$snapshots" "$name" <<'PY' || true
+import json, os, secrets, sys
+from datetime import datetime, timezone
+
+folder, name = sys.argv[1], sys.argv[2]
+path = os.path.join(os.path.dirname(folder), "backup_snapshots.json")
+try:
+    with open(path) as f:
+        entries = json.load(f)
+    owner = os.stat(path)
+except FileNotFoundError:
+    entries, owner = [], os.stat(os.path.dirname(path))
+now = datetime.now(timezone.utc)
+entries.append({"id": f"sys-{now:%Y%m%d%H%M%S}-{secrets.token_hex(3)}", "source_path": "/",
+                "snapshot_name": name, "snapshot_path": os.path.join(folder, name),
+                "target_root": folder, "target_base_path": folder, "created_at": now.isoformat(),
+                "trigger": "before-update", "snapshot_class": "system"})
+with open(path + ".tmp", "w") as f:
+    json.dump(entries, f, indent=2)
+os.chown(path + ".tmp", owner.st_uid, owner.st_gid)
+os.replace(path + ".tmp", path)
+PY
+    fi
+fi
+exit 0
+PREINST
+chmod +x "${PKG_DIR}/DEBIAN/preinst"
+
 log "Creating post-install script..."
 cat > "${PKG_DIR}/DEBIAN/postinst" << 'EOF'
 #!/bin/bash
@@ -256,7 +322,9 @@ fi
 # service-writable /opt/alvaos would be a direct path to root.
 chown -R root:root /opt/alvaos
 chmod -R go-w /opt/alvaos
-chown -R alvaos:alvaos /var/lib/alvaos
+# Not into the system restore points: they are read-only snapshots, and one
+# failing chown would fail the whole update.
+find /var/lib/alvaos -path /var/lib/alvaos/system-snapshots -prune -o -exec chown -h alvaos:alvaos {} +
 chown -R alvaos:alvaos /var/log/alvaos
 # Read-only for the service: it only reads the version (the same as the code).
 chown -R root:root /etc/alvaos
@@ -289,6 +357,10 @@ systemctl try-restart alvaos-link.service || true
 if systemctl is-enabled --quiet alvaos-files.service 2>/dev/null; then
     systemctl restart alvaos-files.service || true
 fi
+
+# Boot loader on both system disks, the boot menu and its restore entries. It
+# changes nothing on a system it does not recognise and never fails the update.
+/opt/alvaos/boot/alvaos-boot setup || true
 
 echo "AlvaOS system package installed successfully!"
 echo "To start services: sudo systemctl start alvaos"
