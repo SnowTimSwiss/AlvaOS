@@ -40,9 +40,15 @@ AI tools (chat assistants, code assistants) may be used here, and AlvaOS itself 
 
 Pull requests that are obvious unreviewed AI output (code nobody can explain, made-up APIs, boilerplate comments) are closed with a request to redo them.
 
+See [../AI_DISCLOSURE.md](../AI_DISCLOSURE.md) for the full policy.
+
 ## Testing and support
 - Automated: `pytest` for the backend, `:core:test` for the Android core, CI on every push.
 - Manual: [TESTING.md](TESTING.md) is the checklist for a real installation.
 - **Questions**: open an issue for bugs or start a discussion for ideas.
+
+## Conduct
+
+Be respectful and constructive. See [../CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md).
 
 *Contributions are licensed under the same license as AlvaOS as a whole. Thank you for helping simplify NAS management.*

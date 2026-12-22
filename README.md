@@ -1,5 +1,7 @@
 # AlvaOS
 
+[Contributing](docs/CONTRIBUTING.md) · [AI disclosure](AI_DISCLOSURE.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [License: GPLv3](LICENSE)
+
 **AlvaOS** is a calm NAS operating system for storage, apps and offsite backup: simple by default, powerful when needed, light enough for old hardware. It is in **beta** (see Project Status).
 
 ---
@@ -77,6 +79,8 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/STRUCTURE.md](doc
 | [docs/ROADMAP.md](docs/ROADMAP.md) / [docs/BACKLOG.md](docs/BACKLOG.md) | What is next / what was done |
 | [docs/RELEASE.md](docs/RELEASE.md) | How a release is made |
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | How to help, and our rules on AI-assisted code |
+| [AI_DISCLOSURE.md](AI_DISCLOSURE.md) | How AI tools are used in the project |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community rules and reporting |
 
 ---
 
