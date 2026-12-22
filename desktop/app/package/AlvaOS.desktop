@@ -1,0 +1,9 @@
+[Desktop Entry]
+Categories=Utility;
+Comment=Your AlvaOS NAS from anywhere
+Exec=alvaos
+StartupWMClass=AlvaOS
+Icon=alvaos
+Name=AlvaOS
+Terminal=false
+Type=Application

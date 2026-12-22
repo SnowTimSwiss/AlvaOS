@@ -4,24 +4,90 @@ description = "AlvaOS for your computer: your NAS from anywhere, the Hub apps, F
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-default-run = "alvaos-desktop"
+publish = false
 
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
+[[bin]]
+name = "alvaos"
+path = "src/main.rs"
 
 [dependencies]
 alvaos-core = { path = "../core" }
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
-tauri-plugin-single-instance = "2"
-tauri-plugin-autostart = "2"
-tauri-plugin-opener = "2"
-tauri-plugin-dialog = "2"
+anyhow = "1"
+auto-launch = "0.6"
+dirs = "6"
+egui = "0.38"
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "system_fonts", "glow", "wayland", "x11"] }
 notify = "8"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+open = "5"
+rfd = "0.18"
+ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-anyhow = "1"
-dirs = "6"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["tokio", "background", "settings"] }
+futures-core = "0.3"
 fuser = { version = "0.15", default-features = false }
+ksni = "0.3"
+libc = "0.2"
+
+# Windows draws with DirectX (and its software fallback), so it also works without a graphics driver.
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu"] }
+tray-icon = "0.28"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tray-icon = "0.28"
+winit = "0.30"
+
+[build-dependencies]
+winresource = "0.1"
+
+# The .deb and .rpm keep the names the app has had since its first release (package "alva-os"),
+# so that they update the one that is installed. Libraries the window opens while it runs are not
+# found by looking at the program, so they are listed.
+[package.metadata.deb]
+name = "alva-os"
+maintainer = "AlvaOS"
+section = "net"
+priority = "optional"
+depends = "$auto, fuse3, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2, libgl1, libegl1, libwayland-client0, libwayland-cursor0, libwayland-egl1"
+recommends = "gvfs-backends, xdg-desktop-portal"
+extended-description = "AlvaOS for your computer: it keeps the computer connected to your AlvaOS NAS through AlvaOS Link, from anywhere, with no router settings. The Hub apps (Files, Photos, Calendar, Contacts, Chat), sync folders and Files as a drive."
+assets = [
+    ["target/release/alvaos", "usr/bin/alvaos", "755"],
+    ["package/AlvaOS.desktop", "usr/share/applications/AlvaOS.desktop", "644"],
+    ["package/LICENCES.txt", "usr/share/doc/alva-os/LICENCES.txt", "644"],
+    ["icons/32x32.png", "usr/share/icons/hicolor/32x32/apps/alvaos.png", "644"],
+    ["icons/128x128.png", "usr/share/icons/hicolor/128x128/apps/alvaos.png", "644"],
+    ["icons/128x128@2x.png", "usr/share/icons/hicolor/256x256@2/apps/alvaos.png", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "alva-os"
+summary = "Your AlvaOS NAS from anywhere"
+assets = [
+    { source = "target/release/alvaos", dest = "/usr/bin/alvaos", mode = "755" },
+    { source = "package/AlvaOS.desktop", dest = "/usr/share/applications/AlvaOS.desktop", mode = "644" },
+    { source = "package/LICENCES.txt", dest = "/usr/share/doc/alva-os/LICENCES.txt", mode = "644", doc = true },
+    { source = "icons/32x32.png", dest = "/usr/share/icons/hicolor/32x32/apps/alvaos.png", mode = "644" },
+    { source = "icons/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/alvaos.png", mode = "644" },
+    { source = "icons/128x128@2x.png", dest = "/usr/share/icons/hicolor/256x256@2/apps/alvaos.png", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+fuse3 = "*"
+fontconfig = "*"
+libxkbcommon = "*"
+libxkbcommon-x11 = "*"
+libX11-xcb = "*"
+libXcursor = "*"
+libXi = "*"
+libXrandr = "*"
+libglvnd-glx = "*"
+libglvnd-egl = "*"
+libwayland-client = "*"
+libwayland-cursor = "*"
+libwayland-egl = "*"

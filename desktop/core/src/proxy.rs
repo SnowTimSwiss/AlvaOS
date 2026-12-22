@@ -16,6 +16,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
 use crate::link::Link;
+use crate::nas_proof::Gate;
 
 /// How a connection reaches the NAS.
 #[derive(Clone)]
@@ -24,6 +25,8 @@ pub enum Way {
     Link { link: Arc<Link>, nas: String, service: String, hints: Vec<String> },
     /// Straight to an address on the home network (`192.168.1.20:8090`), when the NAS has Link off.
     Direct(String),
+    /// The same, but each connection only goes out once the NAS has proven to be the one there.
+    Proven(String, Arc<Gate>),
 }
 
 #[derive(Default)]
@@ -104,6 +107,11 @@ async fn carry(mut socket: TcpStream, way: &Way) -> Result<()> {
             let mut stream = tokio::io::join(recv, send);
             // Ends when both are done; a reset by either side is the end of this one connection.
             let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
+        }
+        Way::Proven(address, gate) => {
+            gate.open().await?;
+            let mut nas = TcpStream::connect(address).await.with_context(|| format!("{address} does not answer"))?;
+            let _ = tokio::io::copy_bidirectional(&mut socket, &mut nas).await;
         }
         Way::Direct(address) => {
             let mut nas = TcpStream::connect(address).await.with_context(|| format!("{address} does not answer"))?;

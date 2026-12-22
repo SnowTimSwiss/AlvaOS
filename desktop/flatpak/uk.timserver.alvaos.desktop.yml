@@ -1,5 +1,5 @@
-# AlvaOS for Linux as a Flatpak, made from the .deb of the Tauri build (see .github/workflows/desktop.yml:
-# the job puts it here as alvaos.deb and checks out flathub/shared-modules for the tray library).
+# AlvaOS for Linux as a Flatpak, made from the .deb of the build (see .github/workflows/desktop.yml:
+# the job puts it here as alvaos.deb).
 app-id: uk.timserver.alvaos.desktop
 runtime: org.gnome.Platform
 runtime-version: '48'
@@ -12,12 +12,11 @@ finish-args:
   - --socket=fallback-x11
   - --device=dri
   - --talk-name=org.freedesktop.secrets          # the key store (session and Link key)
-  - --talk-name=org.kde.StatusNotifierWatcher    # the tray icon
+  - --talk-name=org.kde.StatusNotifierWatcher    # the tray icon (no name of its own on the bus)
   - --talk-name=org.gtk.vfs.*                    # Files as a drive (gio, GNOME's gvfs on the computer)
   - --filesystem=xdg-run/gvfs
-  - --filesystem=xdg-download                    # downloads from the Hub's window
+  - --filesystem=~/AlvaOS:create                 # the sync folders; others are chosen in the system's dialog
 modules:
-  - shared-modules/libayatana-appindicator/libayatana-appindicator-gtk3.json
   - name: alvaos
     buildsystem: simple
     sources:
@@ -29,6 +28,7 @@ modules:
       - ar -x alvaos.deb
       - tar -xf data.tar.gz
       - install -Dm755 usr/bin/alvaos /app/bin/alvaos
+      - install -Dm644 usr/share/doc/alva-os/LICENCES.txt /app/share/licenses/uk.timserver.alvaos.desktop/LICENCES.txt
       - install -Dm644 usr/share/icons/hicolor/32x32/apps/alvaos.png /app/share/icons/hicolor/32x32/apps/uk.timserver.alvaos.desktop.png
       - install -Dm644 usr/share/icons/hicolor/128x128/apps/alvaos.png /app/share/icons/hicolor/128x128/apps/uk.timserver.alvaos.desktop.png
       - install -Dm644 usr/share/applications/AlvaOS.desktop /app/share/applications/uk.timserver.alvaos.desktop.desktop

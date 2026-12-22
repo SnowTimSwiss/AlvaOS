@@ -9,12 +9,14 @@ When it is set up, the app asks once what to use (everything can be changed late
 | Building block | What it is |
 |---|---|
 | **Your NAS from anywhere** | Always there. The NAS has addresses on this computer: `http://127.0.0.1:18090` for the Hub (and CalDAV, CardDAV), `http://127.0.0.1:18091` for Files over WebDAV. Every connection to them goes through Link to the NAS: directly on the home network or through the routers, else through a relay that only passes on encrypted packets. |
-| **The Hub apps in a window** | Files, Photos, Calendar, Contacts, Chat, one click from the tray, signed in. |
+| **The Hub in a window** | Files, Photos, Calendar, Contacts, Chat, one click from the tray, signed in, in a window of their own (see below). |
 | **Files as a drive** | The shares of the person in the file manager (Linux: GNOME Files and every app using GIO; macOS: Finder; Windows: a network drive in Explorer, see below). |
 | **A sync folder** | Chosen folders of the NAS kept on this computer (by default in `~/AlvaOS/<share>/<folder>`), also offline. See below. |
-| **Start with the computer** | Quietly, in the tray. |
+| **Start with the computer** | Quietly, in the tray (the same autostart entry as before; in the Flatpak the desktop is asked). |
 
-The tray shows how the computer reaches the NAS ("Connected to cygnus · direct · 12 ms", "through a relay", "cannot be reached") and has: Show AlvaOS (its small window), Open the Hub apps, Open in the browser, Sync now, Open the sync folder, Show Files as a drive, the switch **Connected to the NAS**, Quit. A click on the icon (Windows, macOS) shows the small window; on Linux the menu opens, with Show AlvaOS on top. The window has the status and the sync folders; the gear opens the settings.
+The tray shows how the computer reaches the NAS ("Connected to cygnus · direct · 12 ms", "through a relay", "cannot be reached") and has: Show AlvaOS (the small window), Open the Hub apps, Open in the browser, Sync now, Open the sync folder, Show Files as a drive, the switch **Connected to the NAS**, Quit. A click on the icon shows the small window (on Linux most desktops too; some open the menu, with Show AlvaOS on top). The window has the status, Open AlvaOS, Open in the browser, Open the drive and the sync folders; **Settings** opens a dialog.
+
+The **Hub window** is the computer's own browser showing the Hub as an app (no tabs, no address bar): Edge or Chrome on Windows; Chrome, Chromium, Edge or Brave on Linux and macOS. Without one of these (and in the Flatpak, which cannot start them) the Hub opens in the default browser. Downloads, links to other places and the sign-in are the browser's.
 
 Starting AlvaOS from the launcher (search, start menu, a shortcut) opens the Hub apps' window: right away if the app is already running in the tray, else once it has connected (the small window if the NAS cannot be reached). Starting with the computer stays quiet, in the tray.
 
@@ -34,7 +36,7 @@ Every computer shows under Devices (with a screen icon, Windows/Linux/macOS) and
 
 - `settings.json` in the app's folder (Windows `%APPDATA%\AlvaOS`, Linux `~/.config/AlvaOS`, macOS `~/Library/Application Support/AlvaOS`): the NAS's name and Link address, the person, the ports, the building blocks.
 - The session of this computer and its Link key: in the system's key store (Windows Credential Manager, macOS Keychain, the Secret Service on Linux). Only where there is none (or with `ALVAOS_DESKTOP_DIR`), in `secrets.json` that only the user can read.
-- The Hub's window keeps its own sign-in, like a browser.
+- `ipc.json` and `instance.lock` in the same folder: how the window finds the background app, readable only by the user.
 
 Signing out removes the session; the Link key stays (it is this computer's; the NAS forgets it when the device is removed there).
 
@@ -68,7 +70,7 @@ When adding a sync folder, **Only download what you open** shows the whole folde
 - **Open** a file: it is fetched and kept (a file over 64 MB that is not kept here is read in pieces where it is, so a film starts at once). **Save**: the file goes back to the NAS when the program closes it, and an older file of that name goes to the share's trash. **Make, rename, move, delete** work as in any folder and happen on the NAS (delete: into its trash).
 - **Always keep on this computer** (the folder's "…" window): patterns like Don't sync (`Documents/`, `*.pdf`); those files are fetched ahead and stay, also without a connection. **Free up space** frees every other copy at once; the oldest copies also go by themselves when the folder holds more than 5 GB.
 - What was saved but could not go up yet (no connection) stays marked in the cache, also after a restart, and is sent in the next round. The NAS's folder is looked at again every minute.
-- A share you may only read cannot be changed. The Flatpak cannot mount (its sandbox has no FUSE).
+- A share you may only read cannot be changed. The Flatpak cannot mount (its sandbox has no FUSE); its sync folders are in `~/AlvaOS` or chosen in the system's folder dialog.
 
 ### Windows: the same through Explorer's own cloud folders
 
@@ -80,29 +82,43 @@ On Windows a new sync folder is **always** files on demand (there is no switch):
 - Sync folders made before this (0.6.0, copies of everything) keep working as before. `ALVAOS_CLASSIC_SYNC=1` in the environment brings the old kind of sync folder back for new ones, if the cloud files do not work on a computer.
 - **Files as a drive** (the network drive) stays as it was, for a quick look at everything without a sync folder.
 
+## Without AlvaOS Link: the NAS proves itself at home
+
+With Link off on the NAS the computer talks plain `http://` to its home address, and in another network another device may have that very address. So before a connection goes there, the app asks the address to sign a random number, without cookie or token, with a key only the NAS and this computer have (`backend/hub_proof.py`, `core/src/nas_proof.rs`, the same as on Android, docs/ANDROID.md). Nothing else is sent until the answer is right: not the Hub, not WebDAV, not the apps' ports. An answer counts for 10 seconds while the computer keeps its address. With Link there is nothing to check.
+
+The key is handed out at pairing and sign-in. What remains: a computer paired before this check (and without Link) has no key and behaves as before until it signs out and connects again; a network change within those 10 seconds to one giving the same address; whoever is in the home network itself can read plain http anyway; and someone who can pass the question on to the real NAS would pass, because (for computers behind a VPN) the address the NAS saw is not compared. A NAS set up anew has a new secret: sign out and connect again.
+
 ## Building
 
-The app is in `desktop/`: a Rust workspace with `core` (no window: pairing link, Link client with iroh 1.x, the local proxy, settings and key store, the drive, the Hub calls) and `app` (Tauri 2: the tray, the windows, the commands of the app's own pages in `app/ui/`). Only the app's own pages may call its commands (`app/capabilities/main.json`); the Hub's window may call nothing.
+The app is in `desktop/`: a Rust workspace with `core` (no window: pairing link, Link client with iroh 1.x, the local proxy, settings and key store, the drive, sync, the Hub calls) and `app` (the program `alvaos`, drawn with egui: no web view).
+
+The program runs as two processes. The **background app** (`alvaos`, `alvaos --hidden`) has the tray icon, the connection and the sync folders and draws nothing. The **window** (`alvaos --window`) is started when something is to be seen and ends when it is closed, so it costs no memory while closed. They talk over a loopback connection; `ipc.json` holds the port and a key both sides must prove (`app/src/ipc.rs`). Starting `alvaos` again only tells the running one.
 
 ```sh
-# Linux: sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev
+# Linux: sudo apt install libdbus-1-dev pkg-config   (to run: libxkbcommon-x11-0 and a graphics driver)
 cd desktop
-cargo test -p alvaos-core          # also against the real Link daemon, with: pip install iroh==1.1.0
-cargo run -p alvaos-desktop        # the app (debug)
-cd app && npx @tauri-apps/cli@2.12.4 build --bundles deb,rpm   # packages
+cargo test                          # the core also against the real Link daemon, with: pip install iroh==1.1.0
+cargo run -p alvaos-desktop         # the app (debug)
+./app/package/linux.sh 1.0.0        # .deb, .rpm, .AppImage into out/ (needs cargo-deb, cargo-generate-rpm)
 ```
+
+Linux and Windows draw with OpenGL and DirectX (Windows also without a graphics driver, through DirectX's software renderer). `ALVAOS_THEME=light` or `dark` fixes the look; else it follows the system.
 
 `.github/workflows/desktop.yml` tests and builds on every change; an AlvaOS release (or a run by hand with a release tag) builds the packages and adds them to the release:
 
-| System | Files |
-|---|---|
-| Windows | `AlvaOS_<v>_x64_en-US.msi`, `AlvaOS_<v>_x64-setup.exe` |
-| macOS (Apple silicon and Intel) | `AlvaOS_<v>_universal.dmg` |
-| Linux | `AlvaOS_<v>_amd64.deb`, `AlvaOS-<v>-1.x86_64.rpm`, `AlvaOS_<v>_amd64.AppImage`, `AlvaOS.flatpak` |
+| System | Files | Made with |
+|---|---|---|
+| Windows | `AlvaOS_<v>_x64_en-US.msi`, `AlvaOS_<v>_x64-setup.exe` | WiX 3 (`app/package/installer.wxs`), NSIS (`installer.nsi`) |
+| macOS (Apple silicon and Intel) | `AlvaOS_<v>_universal.dmg` | `macos.sh` |
+| Linux | `AlvaOS_<v>_amd64.deb`, `AlvaOS-<v>-1.x86_64.rpm`, `AlvaOS_<v>_amd64.AppImage`, `AlvaOS.flatpak` | `linux.sh`; the Flatpak from the `.deb` (`desktop/flatpak/`, GNOME 48 runtime) |
 
-The Flatpak is made from the `.deb` (`desktop/flatpak/`, GNOME 48 runtime, the tray library from flathub/shared-modules).
+**Licences:** every package carries `LICENCES.txt` (all crates and the fonts of egui, with their texts; also Settings › Licences). After `Cargo.lock` changed: `python3 app/package/licences.py`; `cargo test` fails until then.
+
+**Updating from the earlier app** (0.8 and before): install the new package over it, the same way. The settings, the sign-in, the Link key, the sync folders and the autostart entry stay. The `.deb`/`.rpm` package is still `alva-os`, the `.msi` keeps its upgrade code, the setup `.exe` installs into the same folder; the installers close the running app. On Linux an app still running from before the update is ended when the new one starts. The app does not update itself and never did.
 
 **Not signed yet:** Windows shows a SmartScreen warning ("More info › Run anyway"), macOS asks to open it from System Settings › Privacy & Security. Signing needs a Windows code signing certificate and an Apple Developer account (notarising); both are for later.
+
+**Limits of egui** (the toolkit): screen readers work through AccessKit (NVDA, Orca), but less completely than in a web page; text in right-to-left and some Indic scripts is laid out simply.
 
 Tests against a NAS on the same machine: `ALVAOS_LINK_HINTS=<addresses of the daemon>` makes the app use Link without relays, on the loopback network only; `ALVAOS_DESKTOP_DIR=<folder>` keeps everything there instead of the key store.
 
