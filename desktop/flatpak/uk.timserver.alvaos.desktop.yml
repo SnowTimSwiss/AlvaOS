@@ -26,7 +26,7 @@ modules:
         path: uk.timserver.alvaos.desktop.metainfo.xml
     build-commands:
       - ar -x alvaos.deb
-      - tar -xf data.tar.gz
+      - tar -xf data.tar.*    # cargo-deb packs with xz
       - install -Dm755 usr/bin/alvaos /app/bin/alvaos
       - install -Dm644 usr/share/doc/alva-os/LICENCES.txt /app/share/licenses/uk.timserver.alvaos.desktop/LICENCES.txt
       - install -Dm644 usr/share/icons/hicolor/32x32/apps/alvaos.png /app/share/icons/hicolor/32x32/apps/uk.timserver.alvaos.desktop.png
